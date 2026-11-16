@@ -59,13 +59,24 @@ Verifikasi MAC memakai `show onu-info all` (parser yang sudah dipakai poller), b
   diganti `docker build --target builder -t noc-worktree-check:onu-stale .` -> exit 0 (Next build
   di dalam image sukses). Tag terpisah: image produksi tidak tersentuh.
 
-## BELUM diuji nyata
-- `no bind-onu onu-id N` BELUM pernah dijalankan di OLT produksi. Bentuk perintah dari bantuan
-  `?`; belum diketahui apakah OLT meminta konfirmasi (y/n). Bila ya, sesi menunggu prompt lalu
-  timeout dan TIDAK menyimpan; perlu penyesuaian driver.
-- Usulan uji pertama (setelah persetujuan): 2/8 `C0:51:5C:18:47:93` (pelanggan 17060001717
-  sudah online di 2/17).
-- Migrasi 0048 belum dijalankan di DB; backend Go dan app belum di-build ulang / di-deploy.
+## Uji nyata OLT produksi (2/8, atas persetujuan pengguna 2026-11-16)
+Lewat driver `UnbindOnu` yang sama (program uji sementara, tidak di-commit), bukan lewat app/backend
+yang ter-deploy.
+- Sebelum (baca-saja): `2/8 c0:51:5c:18:47:93 Initial TRUE FALSE - 1717-PPPoE C`; running-config
+  `interface epon 2` -> `bind-onu 8 mac c0:51:5c:18:47:93 onu-type 1ge3fe name "1717-PPPoE Cust 17060001717"`
+  (cadangan untuk pemulihan); 82 baris `bind-onu`; `Total: 82 Online:71 Offline:11`.
+- `UnbindOnu 2/8 -> err=<nil> (1.1s)`: tidak ada prompt y/n, `no bind-onu onu-id 8` diterima,
+  verifikasi ulang lolos, `save` -> "Configuration saved successfully".
+- Sesudah: 2/8 tidak ada lagi; 81 baris `bind-onu`; `Total: 81 Online:71 Offline:10`; 2/17
+  (`1717-MUHABI`, pelanggan 17060001717) tetap Online.
+- DB: baris `olt_onus` 2/8 dihapus, audit `cpe-changed` `olt:89aca589… onu:2/8 unbind` ditulis manual
+  (user_id kosong, detail.via = uji nyata).
+- Status 2/8 di OLT sebelumnya "Initial" (bukan "Offline"); driver memperlakukannya tidak online.
+
+## Belum
+- Migrasi 0048 belum diterapkan; app dan backend belum di-build ulang / di-deploy, jadi kartu UI dan
+  endpoint belum dipakai nyata.
+- 3/10 `1396-MOHAMMAD TOHID` belum dihapus (belum terkonfirmasi; perlu keputusan operator).
 
 ## Keterbatasan
 - Bukti billing `runsnet_customers` (status Terminate) belum dipakai sebagai alasan; modem yang

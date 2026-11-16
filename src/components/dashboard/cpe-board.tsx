@@ -38,6 +38,7 @@ import { ConnectionErrorNotice } from "./connection-error-notice";
 import { CpeInventory } from "./cpe-inventory";
 import { OnuNameSyncCard } from "./onu-name-sync-card";
 import { OnuChangeCard } from "./onu-change-card";
+import { OnuStaleCard } from "./onu-stale-card";
 import { useSession } from "@/components/session-provider";
 import { selectPreviewEnabled } from "@/lib/session-store";
 import { OltWizardDialog } from "./olt-wizard-dialog";
@@ -193,6 +194,7 @@ export function CpeBoard() {
             kartu ini untuk melihat hasilnya dan menamai sekarang. */}
         {!isDemo && <OnuChangeCard />}
         {!isDemo && <OnuNameSyncCard />}
+        {!isDemo && <OnuStaleCard />}
       </TabsContent>
 
       <TabsContent value="olt" className="flex flex-col gap-6">

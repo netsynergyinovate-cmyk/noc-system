@@ -79,6 +79,7 @@ func (a *OltBindAPI) register(mux *http.ServeMux) {
 	mux.Handle("POST /api/v1/olts/{oltId}/onus/{pon}/{onu}/reboot", http.HandlerFunc(a.reboot))
 	mux.Handle("POST /api/v1/olts/{oltId}/onus/{pon}/{onu}/description", http.HandlerFunc(a.description))
 	mux.Handle("POST /api/v1/olts/{oltId}/onu-names", http.HandlerFunc(a.names))
+	mux.Handle("POST /api/v1/olts/{oltId}/onus/{pon}/{onu}/unbind", http.HandlerFunc(a.unbind))
 }
 
 // bind: tiket diperiksa requireTicket di mux luar (NewHandler); di sini izin

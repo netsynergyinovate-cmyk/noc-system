@@ -24,12 +24,17 @@ ON CONFLICT (olt_id, pon_index) DO UPDATE SET
 // description dan model adalah data OLT (nama dan jenis ONU) dan ikut diperbarui;
 // yang tidak pernah ditimpa polling hanya customer_id (pemetaan oleh petugas).
 // Nama kosong tidak menghapus nama yang sudah ada.
-const upsertOnuSQL = `INSERT INTO olt_onus (olt_id, pon_index, onu_index, serial_number, description, model, rx_power, tx_power, attenuation, status, captured_at)
-VALUES ($1::uuid, $2, $3, $4, $5, $6, $7::numeric, $8::numeric, $9::numeric, $10, now())
+const upsertOnuSQL = `INSERT INTO olt_onus (olt_id, pon_index, onu_index, serial_number, description, model, rx_power, tx_power, attenuation, status, captured_at, offline_since)
+VALUES ($1::uuid, $2, $3, $4, $5, $6, $7::numeric, $8::numeric, $9::numeric, $10, now(), CASE WHEN $10 = 'online' THEN NULL ELSE now() END)
 ON CONFLICT (olt_id, pon_index, onu_index) DO UPDATE SET
   -- Slot yang sama dipakai ONU lain (nomor seri berubah): dihitung ONU baru, belum terikat.
   first_seen_at = CASE WHEN olt_onus.serial_number IS DISTINCT FROM EXCLUDED.serial_number THEN now() ELSE olt_onus.first_seen_at END,
   tr069_bound_at = CASE WHEN olt_onus.serial_number IS DISTINCT FROM EXCLUDED.serial_number THEN NULL ELSE olt_onus.tr069_bound_at END,
+  -- Awal putus yang sedang berlangsung (bahan kandidat ONU basi); NULL selama online. ONU lain di slot = hitung ulang.
+  offline_since = CASE
+    WHEN EXCLUDED.offline_since IS NULL THEN NULL
+    WHEN olt_onus.serial_number IS DISTINCT FROM EXCLUDED.serial_number THEN EXCLUDED.offline_since
+    ELSE COALESCE(olt_onus.offline_since, EXCLUDED.offline_since) END,
   serial_number = EXCLUDED.serial_number,
   description = COALESCE(EXCLUDED.description, olt_onus.description),
   model = COALESCE(EXCLUDED.model, olt_onus.model),

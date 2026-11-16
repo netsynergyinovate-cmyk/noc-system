@@ -53,6 +53,10 @@ export const oltOnus = pgTable(
     firstSeenAt: timestamp("first_seen_at", { withTimezone: true })
       .defaultNow()
       .notNull(),
+    // Awal putus yang sedang berlangsung (diisi poller Go); NULL selama online.
+    // Bahan kandidat ONU basi. Baris yang sudah offline saat migrasi 0048 diisi
+    // waktu migrasi, jadi lama offline sebelum itu tidak diketahui (batas bawah).
+    offlineSince: timestamp("offline_since", { withTimezone: true }),
     // Kapan backend mengikat profil TR-069 ke ONU ini; kosong = belum.
     tr069BoundAt: timestamp("tr069_bound_at", { withTimezone: true }),
   },

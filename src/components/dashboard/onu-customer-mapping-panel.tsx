@@ -47,6 +47,7 @@ import {
 } from "@/lib/dashboard/onu-mapping-logic";
 import { useSession, useSessionUser } from "@/components/session-provider";
 import { MetricCard } from "./metric-card";
+import { OnuStaleCard } from "./onu-stale-card";
 import { formatInteger } from "@/lib/dashboard/format";
 
 export function OnuCustomerMappingPanel() {
@@ -469,6 +470,7 @@ export function OnuCustomerMappingPanel() {
           </div>
         </CardContent>
       </Card>
+      {!isDemo && <OnuStaleCard />}
     </div>
   );
 }

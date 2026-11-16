@@ -45,6 +45,11 @@ export const mapOnuSchema = z
   .object({ customerId: z.string().uuid().nullable() })
   .strict();
 
+// Kosong/tidak ada = semua ONU yang namanya beda di OLT ini.
+export const onuNameSyncSchema = z
+  .object({ onuIds: z.array(z.string().uuid()).min(1).max(512).optional() })
+  .strict();
+
 export const ONU_MAX_LIMIT = 200;
 export const ONU_DEFAULT_LIMIT = 50;
 

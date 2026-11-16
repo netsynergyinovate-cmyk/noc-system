@@ -14,6 +14,8 @@ import {
   type SQL,
 } from "drizzle-orm";
 import { db } from "@/db";
+import { autoSyncAllOnuNames } from "@/services/onu-name-sync.service";
+import { classifyUnmappedOnus } from "@/services/onu-change.service";
 import { ApiError } from "@/lib/api";
 import {
   auditLog,
@@ -24,10 +26,7 @@ import {
   olts,
   routers,
 } from "@/db/schema";
-import {
-  callerIdLookupAllowed,
-  sessionNameForOnu,
-} from "@/lib/dashboard/onu-caller-id";
+import { callerIdLookupAllowed } from "@/lib/dashboard/onu-caller-id";
 import {
   codeContradictsPppoe,
   matchOnuToCustomer,
@@ -469,6 +468,10 @@ export async function autoMatchOnus(
     rxPower: number | null;
     status: string;
     by: string;
+    // ONT diganti: ONU lama pelanggan (offline) yang dilepas.
+    releaseOnuId?: string;
+    // Nama ONU boleh jadi bahan nama pelanggan (bukan label modem bekas pelanggan lain).
+    trustLabel?: boolean;
   };
   const result = { matched: 0, ambiguous: 0, unmatched: 0, namesFilled: 0 };
   const claims: Claim[] = [];
@@ -489,33 +492,34 @@ export async function autoMatchOnus(
   }
 
   // ONU tanpa nama yang bisa dicocokkan: cari lewat sesi PPPoE yang MAC-nya berdekatan.
+  // Pelanggan baru dan ONT pengganti (ONU lama offline) diterapkan bila model terukur aman;
+  // sisanya tampil di halaman CPE/ONT untuk dikonfirmasi (onu-change.service).
   const viaSession = unresolved.filter(
     (o) => o.status === "online" && callerIdLookupAllowed(o.model),
   );
   const resolved = new Set<string>();
   const sessions = viaSession.length > 0 ? await loadPppSessions() : null;
   if (sessions) {
-    const idsByUser = new Map<string, string[]>();
-    for (const c of free) {
-      const k = c.pppoeUsername.trim().toLowerCase();
-      idsByUser.set(k, [...(idsByUser.get(k) ?? []), c.id]);
-    }
-    for (const onu of viaSession) {
-      const user = sessionNameForOnu(onu.serialNumber, sessions);
-      const ids = user ? idsByUser.get(user.trim().toLowerCase()) : undefined;
-      if (ids?.length !== 1) continue;
-      // ONU yang sudah dilabeli kode pelanggan lain dibiarkan: label dan sesi saling bertentangan.
-      const owner = free.find((c) => c.id === ids[0]);
-      if (!owner || codeContradictsPppoe(onu.description, owner.pppoeUsername))
-        continue;
+    const want = new Map(viaSession.map((o) => [o.id, o]));
+    const { rows } = await classifyUnmappedOnus(oltId, sessions);
+    for (const r of rows) {
+      const onu = want.get(r.onuId);
+      const { kind, autoSafe } = r.verdict;
+      if (!onu || !r.customer || !autoSafe) continue;
+      if (kind !== "pelanggan_baru" && kind !== "ont_diganti") continue;
       resolved.add(onu.id);
       claims.push({
         onuId: onu.id,
-        customerId: ids[0],
+        customerId: r.customer.id,
         onuName: onu.description,
         rxPower: onu.rxPower,
         status: onu.status,
-        by: "caller_id",
+        by: kind === "ont_diganti" ? "caller_id_replaced" : "caller_id",
+        releaseOnuId: r.oldOnu?.id,
+        trustLabel: !codeContradictsPppoe(
+          onu.description,
+          r.customer.pppoeUsername,
+        ),
       });
     }
   }
@@ -543,11 +547,23 @@ export async function autoMatchOnus(
     customerId: p.customerId,
     onuName: p.onuName,
     by: p.by,
+    releasedOnuId: p.releaseOnuId ?? null,
   }));
   if (opts.dryRun) return { ...result, pairs: pairSummary };
 
   await db.transaction(async (tx) => {
     for (const p of pairs) {
+      // Indeks unik customer_id: ONU lama dilepas dulu.
+      if (p.releaseOnuId)
+        await tx
+          .update(oltOnus)
+          .set({ customerId: null })
+          .where(
+            and(
+              eq(oltOnus.id, p.releaseOnuId),
+              eq(oltOnus.customerId, p.customerId),
+            ),
+          );
       await tx
         .update(oltOnus)
         .set({ customerId: p.customerId })
@@ -562,7 +578,8 @@ export async function autoMatchOnus(
       // Pelanggan hasil impor router bernama sama dengan username PPPoE-nya (router
       // tidak menyimpan nama). Nama dari OLT menggantikannya, tetapi tidak pernah
       // menimpa nama yang sudah diisi orang.
-      const real = displayNameFromOnu(p.onuName);
+      const real =
+        p.trustLabel === false ? null : displayNameFromOnu(p.onuName);
       if (real) {
         const updated = await tx
           .update(customers)
@@ -591,7 +608,7 @@ export async function autoMatchOnus(
 
 // Sesi PPPoE aktif semua router aktif, atau null bila ada router yang tidak terbaca: ONU
 // bisa saja ada di router itu, dan tanpa semua sesi satu-satunya kandidat bisa modem tetangga.
-async function loadPppSessions() {
+export async function loadPppSessions() {
   const active = await db
     .select({ id: routers.id })
     .from(routers)
@@ -653,8 +670,10 @@ export function startOnuAutoMatch() {
     s.busy = true;
     try {
       await autoMatchAllOnus();
+      // Sesudah pemetaan: ONU pelanggan baru dan nama yang beda langsung dinamai di OLT.
+      await autoSyncAllOnuNames();
     } catch (err) {
-      console.error("Pencocokan ONU otomatis gagal:", err);
+      console.error("Pencocokan/penamaan ONU otomatis gagal:", err);
     } finally {
       s.busy = false;
     }

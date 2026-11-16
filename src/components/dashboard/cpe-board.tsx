@@ -36,7 +36,10 @@ import {
 } from "@/lib/dashboard/olts";
 import { ConnectionErrorNotice } from "./connection-error-notice";
 import { CpeInventory } from "./cpe-inventory";
-import { OnuCustomerMappingPanel } from "./onu-customer-mapping-panel";
+import { OnuNameSyncCard } from "./onu-name-sync-card";
+import { OnuChangeCard } from "./onu-change-card";
+import { useSession } from "@/components/session-provider";
+import { selectPreviewEnabled } from "@/lib/session-store";
 import { OltWizardDialog } from "./olt-wizard-dialog";
 import { PonPortsDialog } from "./pon-ports-dialog";
 import { OltDeleteDialog } from "./olt-delete-dialog";
@@ -50,11 +53,12 @@ const oltTimeFormat = new Intl.DateTimeFormat("id-ID", {
   dateStyle: "medium",
   timeStyle: "medium",
 });
-const VALID_TABS = ["olt", "onus", "mapping", "diagnostics"] as const;
+const VALID_TABS = ["olt", "onus", "diagnostics"] as const;
 type CpeTab = (typeof VALID_TABS)[number];
 
 export function CpeBoard() {
   const searchParams = useSearchParams();
+  const isDemo = useSession(selectPreviewEnabled);
   const queryTab = searchParams.get("tab") as CpeTab | null;
   const initialTab: CpeTab =
     queryTab && VALID_TABS.includes(queryTab) ? queryTab : "olt";
@@ -166,7 +170,6 @@ export function CpeBoard() {
       <TabsList className="h-auto flex-wrap">
         <TabsTrigger value="olt">Daftar OLT</TabsTrigger>
         <TabsTrigger value="onus">Perangkat CPE/ONT</TabsTrigger>
-        <TabsTrigger value="mapping">Kelola Pemetaan ONU</TabsTrigger>
         <TabsTrigger value="diagnostics">
           Tugas Diagnostik &amp; Riwayat
         </TabsTrigger>
@@ -184,12 +187,12 @@ export function CpeBoard() {
         </p>
       </TabsContent>
 
-      <TabsContent value="mapping" className="flex flex-col gap-6">
-        <OnuCustomerMappingPanel />
-      </TabsContent>
-
       <TabsContent value="onus" className="flex flex-col gap-6">
         <CpeInventory />
+        {/* Pemetaan ONU ke pelanggan dan penamaan di OLT berjalan otomatis tiap 5 menit;
+            kartu ini untuk melihat hasilnya dan menamai sekarang. */}
+        {!isDemo && <OnuChangeCard />}
+        {!isDemo && <OnuNameSyncCard />}
       </TabsContent>
 
       <TabsContent value="olt" className="flex flex-col gap-6">

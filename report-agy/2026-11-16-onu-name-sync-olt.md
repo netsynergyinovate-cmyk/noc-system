@@ -114,3 +114,14 @@ Semua probe read-only kecuali uji yang disetujui pengguna; config akhir identik 
   (label 1569 AGUS SUSILA Terminate). Nama OLT ditulis: `1473-KADES MEKAR JAYA FREE`,
   `1609-SD NEGERI 05 TERAS TERUNJAM`, saved=true.
 - Tes: `tests/onu-change.test.mjs` 5/5, `tests/onu-name-sync.test.mjs` 6/6, typecheck/eslint 0.
+
+## Satu halaman CPE/ONT untuk semua aksi (13:10 WIB)
+- Branch pembersihan `claude/keen-easley-78af43` di-merge (f40a07b, atas izin pengguna): rute
+  Go `onu-names` dan `unbind` dipertahankan keduanya; kartu "ONU basi" dipasang di tab
+  Perangkat CPE/ONT (panel pemetaan tetap dihapus). Migrasi 0048 (`offline_since`) terpasang.
+- Tab Perangkat CPE/ONT sekarang berisi: inventaris CPE, "ONU Baru / Diganti" (Cocokkan sekarang,
+  Petakan/Pindahkan, riwayat 7 hari, status billing), "Sinkron Nama ONU di OLT" (per ONU +
+  semua, kolom billing), "ONU basi" (hapus binding per ONU dengan konfirmasi).
+- Bukti: tick 13:09 menulis `4/4 1569-OJAN -> 1813-FEBRIANTO` saved=true; endpoint Go baru
+  menjawab 401 tanpa tiket; typecheck 0, go test olt/httpapi ok, node test 24/24.
+- Tampilan belum dicek di browser (halaman perlu login).

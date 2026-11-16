@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { RefreshCw } from "lucide-react";
+import { RefreshCw, Sparkles } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -23,6 +23,7 @@ import {
   applyOnuChangeLive,
   fetchLiveOlts,
   fetchOnuChangesLive,
+  runOnuMatchLive,
 } from "@/lib/dashboard/olt-live";
 import {
   onuChangeLabel,
@@ -115,6 +116,22 @@ export function OnuChangeCard() {
     }
   }
 
+  async function matchNow() {
+    setBusy("match");
+    setMessage("Mencocokkan ONU ke pelanggan…");
+    try {
+      const msgs: string[] = [];
+      for (const o of olts ?? []) {
+        const res = await runOnuMatchLive(o.id);
+        msgs.push(`${o.name}: ${res.message}`);
+      }
+      setMessage(msgs.join(" ") || "Belum ada OLT.");
+      await load();
+    } finally {
+      setBusy(null);
+    }
+  }
+
   return (
     <Card data-testid="onu-change-card">
       <CardHeader className="flex flex-col gap-3 pb-3 sm:flex-row sm:items-start sm:justify-between">
@@ -127,15 +144,26 @@ export function OnuChangeCard() {
             konfirmasi.
           </CardDescription>
         </div>
-        <Button
-          type="button"
-          variant="outline"
-          onClick={() => void load()}
-          disabled={busy !== null}
-        >
-          <RefreshCw aria-hidden="true" className="size-4" />
-          Muat ulang
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => void matchNow()}
+            disabled={busy !== null || !olts?.length}
+          >
+            <Sparkles aria-hidden="true" className="size-4" />
+            {busy === "match" ? "Mencocokkan…" : "Cocokkan sekarang"}
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => void load()}
+            disabled={busy !== null}
+          >
+            <RefreshCw aria-hidden="true" className="size-4" />
+            Muat ulang
+          </Button>
+        </div>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
         <p

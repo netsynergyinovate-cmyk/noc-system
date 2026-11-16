@@ -220,3 +220,34 @@ export async function applyOnuChangeLive(
       json?.error?.message ?? `Gagal memetakan ONU (HTTP ${res.status}).`,
   };
 }
+
+// Jalankan pencocokan ONU -> pelanggan sekarang (sama dengan tick otomatis 5 menit).
+export async function runOnuMatchLive(
+  oltId: string,
+): Promise<{ ok: boolean; message: string }> {
+  let res: Response;
+  try {
+    res = await fetch(`/api/olts/${encodeURIComponent(oltId)}/match`, {
+      method: "POST",
+    });
+  } catch {
+    return { ok: false, message: "Server aplikasi tidak terjangkau." };
+  }
+  const json = (await res.json().catch(() => null)) as {
+    data?: { matched?: number; ambiguous?: number; unmatched?: number };
+    error?: { message?: string };
+  } | null;
+  if (!res.ok || !json?.data)
+    return {
+      ok: false,
+      message:
+        res.status === 403
+          ? "Akun Anda tidak punya izin menjalankan pencocokan (butuh router:manage)."
+          : (json?.error?.message ?? `Pencocokan gagal (HTTP ${res.status}).`),
+    };
+  const d = json.data;
+  return {
+    ok: true,
+    message: `${d.matched ?? 0} ONU dipetakan, ${d.ambiguous ?? 0} ambigu, ${d.unmatched ?? 0} tanpa bukti.`,
+  };
+}

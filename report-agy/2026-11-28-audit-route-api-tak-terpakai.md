@@ -15,6 +15,13 @@ dihapus, bukan ditulis ulang ke Go.
 Batas: URL yang dibangun dengan cara lain (misalnya dari data server) tidak terdeteksi. Aplikasi luar yang
 memanggil route dengan API key juga tidak terlihat dari kode.
 
+**Koreksi 2026-11-29:** langkah 1 melewatkan URL yang disusun dari variabel. Contohnya
+`${base}/${editingSegment.id}` di `map-container.tsx:1938`, sehingga
+`PUT /api/peta/routes/[id]/segments/[segmentId]` keliru masuk kelompok B, padahal dipakai untuk menyunting
+segmen di peta. Kelompok B sudah dicek ulang dengan mencari potongan akhir URL (`/reboot`, `/tail`,
+`/connect`, dan seterusnya) di `src/components`, `src/lib`, dan halaman. Tidak ada temuan lain. Kelompok C dan D
+belum dicek ulang dengan cara ini.
+
 ## Ringkasan
 
 | Kelompok | Jumlah |
@@ -41,20 +48,44 @@ Ikut dihapus bersama route-nya karena tidak punya pemakai lain:
 
 `readPath` di `data-sources-page-map.ts` kini menunjuk `store.ts`. Bukti uji: `npm run typecheck` exit 0, `tests/data-sources-page-map.test.mjs` 3/3 lolos, `npm run build` lolos (env placeholder seperti di Dockerfile).
 
-## B. Tidak dipanggil siapa pun (19)
+## B. Tidak dipanggil siapa pun (audit rinci 2026-11-29)
 
-`/api/audit/export`, `/api/billing/history` (proxy ke Go, tapi UI riwayat billing tidak memanggilnya),
-`/api/cpe/[id]/reboot`, `/api/customers/[id]/cpe/hosts`, `/api/deploy/env-validation`,
-`/api/infrastructure/hierarchy`, `/api/map/routes/connect`, `/api/map/routes/[id]/tail`,
-`/api/netflow/history` dan `/api/netflow/status` (juga di kelompok A), `/api/olts/[id]/onus/[pon]/[onu]/description`, `/api/onboarding/gate`,
-`/api/onboarding/mikrotik/test`, `/api/onboarding/tips`, `/api/peta/routes/[id]/segments/[segmentId]`,
-`/api/routers/[id]/service`, `/api/setup/status`, `/api/sheets-agent`, `/api/whatsapp/logs/retry`.
+Dari 19 route awal: 2 route netflow sudah dihapus bersama kelompok A, dan `segments/[segmentId]` ternyata dipakai
+(lihat koreksi di atas). Sisa 16 route dibagi menjadi tiga.
 
-Catatan:
-- `/api/sheets-agent` satu-satunya pemakai `googleapis` dan `@google/genai`. Kalau dihapus, dua dependensi berat
-  itu bisa keluar dari `package.json` (`googleapis` 242 MB di `node_modules`, ikut memperlambat `npm ci`).
-- `/api/olts/.../description` dan `/api/cpe/[id]/reboot` adalah aksi ke perangkat. Cek apakah tombolnya
-  sengaja disembunyikan sebelum dihapus.
+### B1. Ada celah keamanan (hapus lebih dulu)
+
+| Route | Masalah | Ikut terbuang |
+|---|---|---|
+| `POST /api/sheets-agent` | **Tanpa login.** Siapa pun bisa memicu Gemini (biaya token) dan menulis ke spreadsheet NOC bila `GEMINI_API_KEY`, `GOOGLE_*`, `NOC_SPREADSHEET_ID` terpasang. Variabel itu tidak ada di compose, jadi kemungkinan tidak aktif di produksi | `google-sheets-live-agent.ts` (775 baris), dependensi `googleapis` (242 MB) dan `@google/genai` (12 MB) |
+| `GET /api/deploy/env-validation` | **Tanpa login.** Membuka variabel env mana yang ada/valid (bukan nilainya). Isinya sama dengan `/api/deploy/preflight` | — (validator masih dipakai `preflight`) |
+
+### B2. Duplikat route atau fungsi lain (aman dihapus)
+
+| Route | Duplikat dari |
+|---|---|
+| `POST /api/whatsapp/logs/retry` | `/api/alerts/whatsapp/resend` (fungsi `retryFailedWhatsappLogs` yang sama, dipakai UI) |
+| `GET /api/infrastructure/hierarchy` | `/api/map/hierarchy` (service `getNetworkHierarchyData` yang sama) |
+| `GET /api/onboarding/tips` | `/api/tutorial/content` (service `tutorial-content` yang sama, dipakai UI) |
+| `GET/POST /api/onboarding/gate` | Layout `/app` memanggil `evaluateOnboardingGate` langsung |
+| `GET /api/setup/status` | Halaman `/setup` menghitung sendiri lewat `countConnectedDevices`. Ikut terbuang: `lib/dashboard/setup-gate.ts` dan test-nya |
+| `POST /api/onboarding/mikrotik/test` | `/api/routers/test` (dipakai `router-test-panel.tsx`) |
+| `POST /api/olts/[id]/onus/[pon]/[onu]/description` | Proxy ke endpoint Go yang sama. Nama ONU disinkron lewat `onu-names` |
+| `POST /api/cpe/[id]/reboot` | Go `POST /api/v1/cpe/devices/{id}/reboot`. Versi Next.js memakai antrean `cpe_tasks` lama |
+| `GET /api/billing/history` | Proxy ke Go dengan cadangan data tiruan. Halaman billing memakai `/api/billing/runsnet` |
+| `POST /api/map/routes/connect`, `GET /api/map/routes/[id]/tail` | Fungsi yang sama ada di `map-infrastructure.service.ts`. Peta aktif memakai `/api/peta/*` |
+| `GET /api/routers/[id]/service` | Tidak dipakai. Membuka koneksi REST sendiri ke router, padahal aturannya semua baca router lewat gateway Go |
+
+### B3. Fitur yang belum disambung ke UI (keputusan produk)
+
+| Route | Isi | Saran |
+|---|---|---|
+| `GET /api/audit/export` | Ekspor CSV jejak aktivitas. Halaman audit masih tiruan | Hapus; bila audit live, ekspor dibuat di Go |
+| `GET /api/customers/[id]/cpe/hosts` | Membaca cache tugas `list_hosts` dari `cpe_tasks`. Tidak ada kode yang membuat tugas `list_hosts` | Hapus; datanya tidak pernah terisi |
+
+Bila B1–B3 dihapus semua: 16 route, sekitar 1.650 baris (811 baris route, 775 baris service sheets, 49 baris setup-gate dan test-nya), dan dua dependensi npm (±254 MB `node_modules`) hilang.
+`npm ci` di build image jadi lebih cepat. Ukuran image `app` hampir tidak berubah, karena `googleapis` sudah
+di-deep-import (PR #3).
 
 ## C. Hanya dipakai test atau skrip (39)
 

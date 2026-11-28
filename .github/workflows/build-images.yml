@@ -66,4 +66,5 @@ jobs:
     steps:
       - name: Picu deploy di Coolify
         if: ${{ env.COOLIFY_DEPLOY_URL != '' && env.COOLIFY_TOKEN != '' }}
-        run: curl --fail --silent --show-error -H "Authorization: Bearer $COOLIFY_TOKEN" "$COOLIFY_DEPLOY_URL"
+        run: |
+          curl --fail --silent --show-error -H "Authorization: Bearer $COOLIFY_TOKEN" "$COOLIFY_DEPLOY_URL"

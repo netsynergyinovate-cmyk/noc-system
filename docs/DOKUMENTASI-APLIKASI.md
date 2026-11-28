@@ -351,7 +351,7 @@ ditambah endpoint naik-peran → RBAC praktis tidak berlaku. Rincian di [10.1](#
 | `realtime` | ticket sesi; `stream` (SSE) data mock, tidak dipakai | |
 | `settings/mode`, `settings/role` | **sesi saja** | **Kritis** |
 | `thresholds` | GET sesi; tulis `threshold:manage` | Baik |
-| `traffic`, `network/latency`, `dashboard/metrics`, `setup/status`, `config/status` | sesi | |
+| `traffic`, `dashboard/metrics`, `setup/status`, `config/status` | sesi | |
 | `v1/data` | sesi / API key | Ekspor tabel allowlist (termasuk nomor WA, audit) |
 | `whatsapp` | `send` sesi; recipients/retry `threshold:manage` (izin salah) | UI tidak memakai |
 | `health` | tanpa auth (liveness) | Aman |

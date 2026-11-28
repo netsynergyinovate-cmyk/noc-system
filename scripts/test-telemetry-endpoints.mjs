@@ -17,7 +17,6 @@ async function main() {
   );
   page.on("response", async (res) => {
     if (
-      res.url().includes("/api/network/latency") ||
       res.url().includes("/api/olts/critical-optics") ||
       res.url().includes("/api/alerts")
     ) {

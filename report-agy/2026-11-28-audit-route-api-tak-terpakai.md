@@ -30,9 +30,16 @@ memanggil route dengan API key juga tidak terlihat dari kode.
 | Route Next.js | Pengganti di Go | Bukti |
 |---|---|---|
 | `/api/network/latency` | telemetri `latency` | **sudah dihapus di PR #4** |
-| `/api/netflow`, `/api/netflow/flows`, `/api/netflow/history`, `/api/netflow/status` | `/api/v1/netflow/*` | `netflow-board.tsx` memanggil `backendGet("/api/v1/netflow/...")` |
-| `/api/olts/critical-optics` | telemetri `criticalOptics` | UI membaca `criticalOptics` dari `src/lib/dashboard/telemetry.ts` |
-| `/api/dashboard/metrics` | telemetri dashboard | tidak ada pemanggil UI; perlu dicocokkan field-nya sebelum dihapus |
+| `/api/netflow`, `/api/netflow/flows`, `/api/netflow/history`, `/api/netflow/status` | `/api/v1/netflow/*` | `netflow-board.tsx` memanggil `backendGet("/api/v1/netflow/...")`. **Sudah dihapus di PR #4** |
+| `/api/olts/critical-optics` | telemetri `criticalOptics` | UI membaca `criticalOptics` dari `src/lib/dashboard/telemetry.ts`. **Sudah dihapus di PR #4** |
+| `/api/dashboard/metrics` | snapshot hub + telemetri | KPI `/app` (`noc-dense-dashboard.tsx`) dibaca dari `useDashboardStore` (`onlineCount`, `offlineCount`, `weakSignalCount`, `activeRouterCount`, `telemetry`), yang diisi WebSocket Go. Tidak ada pemanggil UI. **Sudah dihapus di PR #4** |
+
+Ikut dihapus bersama route-nya karena tidak punya pemakai lain:
+- Service: `netflow.service.ts`, `critical-optics.service.ts`, `dashboard-metrics.service.ts`.
+- Validator: `validators/netflow.ts`.
+- Test: `netflow-query`, `netflow-flows-endpoint`, `dashboard-metrics-api`.
+
+`readPath` di `data-sources-page-map.ts` kini menunjuk `store.ts`. Bukti uji: `npm run typecheck` exit 0, `tests/data-sources-page-map.test.mjs` 3/3 lolos, `npm run build` lolos (env placeholder seperti di Dockerfile).
 
 ## B. Tidak dipanggil siapa pun (19)
 

@@ -232,7 +232,7 @@ Pengaman: hanya IPv4 di `ONT_WEB_ALLOWED_CIDRS`, port 80, redirect tidak diikuti
 
 - Kolektor Go **NetFlow v5** saja (IPv4), UDP 2055. `Aggregator` menyimpan agregat ke `netflow_samples`: per pelanggan per bucket 5 menit per arah, 10 lawan teratas + satu baris "lainnya", `captured_at` = awal bucket; hanya bucket selesai yang ditulis (data terbaru ±5–11 menit), retensi 7 hari (`NETFLOW_RETENTION_DAYS`). Pelanggan dipetakan dari `/ppp/active` (30 dtk), hanya PPPoE. Tanpa `DATABASE_URL` agregator hanya menghitung.
 - Aggregator Go adalah **satu-satunya penulis** `netflow_samples`; endpoint `POST /api/netflow*` di Next.js sudah dihapus. Dibaca diagnosa pelanggan (Fase 6) dengan kesegaran 15 menit per router.
-- Halaman `/app/netflow` masih MOCK walau `GET /api/netflow*` dan tabel `netflow_samples` sudah ada.
+- Halaman `/app/netflow` membaca Go langsung (`GET /api/v1/netflow/*`); route `GET /api/netflow*` di Next.js sudah dihapus.
 
 ### 4.6 Billing
 
@@ -686,8 +686,8 @@ Centang `[x]` = sudah nyata di kode. `[ ]` = belum / masih tiruan. Gunakan bagia
 | 3 peta | `components/peta/*` (dipakai), `components/map/*` (`network-map.tsx` 4.183 baris, `/app/topologi`), `customer-map.tsx` (dashboard); `coverage-map.tsx` yatim |
 | Uji koneksi router | `/setup`, `/app/router/new`, `/app/router/test`, `/app/pengaturan/perangkat` |
 | Billing | Go `billing_*` vs Next.js `runsnet_*`; `billing-board.tsx` + subtree `billing-*` yatim |
-| API tanpa pemakai | ±20 route `/api/map/*`, `/api/infrastructure*`, `/api/devices/{status,hierarchy/tree}`, `/api/dashboard/metrics`, `/api/config/status`, `/api/setup/status`, `/api/onboarding/{gate,tips,mikrotik/test}`, `/api/olts/test`, `/api/notes`, `/api/snap` |
-| API ada, UI masih mock | `GET /api/netflow*` (halaman `/app/netflow` masih mock; endpoint tulis `POST` sudah dihapus), `/api/migrations*`, `/api/export`, `/api/alignment*`, `/api/transfer*`, `/api/seed*`, `/api/whatsapp/*`, `/api/anomalies*`, `/api/alerts/[id]/{ticket,notify}` |
+| API tanpa pemakai | ±20 route `/api/map/*`, `/api/infrastructure*`, `/api/devices/{status,hierarchy/tree}`, `/api/config/status`, `/api/setup/status`, `/api/onboarding/{gate,tips,mikrotik/test}`, `/api/olts/test`, `/api/notes`, `/api/snap` |
+| API ada, UI masih mock | `/api/migrations*`, `/api/export`, `/api/alignment*`, `/api/transfer*`, `/api/seed*`, `/api/whatsapp/*`, `/api/anomalies*`, `/api/alerts/[id]/{ticket,notify}` |
 | Service yatim | lihat [6.3](#63-service-penting) |
 | Dependensi tak dipakai | `leafer-ui` (tidak diimpor di `src/`) |
 | Konfigurasi Go mati | `DASHBOARD_DATA`, `MIKROTIK_REST_*`, `OLT_HSGQ_*` diparse tapi tidak dipakai |

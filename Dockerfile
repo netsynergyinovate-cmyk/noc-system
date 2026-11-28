@@ -59,6 +59,11 @@ RUN --mount=type=cache,target=/app/.next/cache env -i \
     DATA_MODE=demo \
     NODE_OPTIONS="--max-old-space-size=4096" \
     npm run build
+# The image runs on Alpine (musl): next's core trace still copies the glibc and
+# wasm builds of sharp, which can never load here.
+RUN rm -rf .next/standalone/node_modules/@img/sharp-libvips-linux-x64 \
+           .next/standalone/node_modules/@img/sharp-linux-x64 \
+           .next/standalone/node_modules/@img/sharp-wasm32
 
 # --- Shared runtime: only the files the standalone server traced --------------
 FROM node:${NODE_VERSION} AS runtime

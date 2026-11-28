@@ -67,9 +67,17 @@ jobs:
           docker image ls "$img" --format '{{.Repository}} {{.Size}}'
           case "${{ matrix.name }}" in
             app)
-              docker run --rm --entrypoint sh "$img" -c 'ls node_modules/@img; du -sh /app; test -f server.js'
+              docker run --rm --entrypoint sh "$img" -c '
+                set -e
+                du -sh /app /app/node_modules /app/node_modules/@img/* /app/.next/server
+                test -f server.js
+                test -d node_modules/@img/sharp-libvips-linuxmusl-x64
+                for d in sharp-libvips-linux-x64 sharp-linux-x64 sharp-wasm32; do
+                  if [ -e "node_modules/@img/$d" ]; then echo "unexpected: $d"; exit 1; fi
+                done'
               ;;
             migrator)
+              docker run --rm --entrypoint sh "$img" -c 'du -sh /app/node_modules; ls /app/node_modules | wc -l'
               # No database on purpose: the script must load all its modules and stop at the connection.
               out=$(docker run --rm -e DATABASE_URL=postgresql://x:y@127.0.0.1:1/z "$img" 2>&1 || true)
               echo "$out"

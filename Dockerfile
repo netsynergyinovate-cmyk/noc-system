@@ -78,10 +78,16 @@ COPY --from=builder --chown=nextjs:nodejs /app/scripts ./scripts
 COPY --from=builder --chown=nextjs:nodejs /app/systemd ./systemd
 COPY --from=go-builder --chown=nextjs:nodejs /noc-backend ./noc-backend
 # --- Migrator: apply committed SQL once per release --------------------------
-# Uses MIGRATION_DATABASE_URL when set, otherwise DATABASE_URL. Built on deps,
-# not runtime: it needs only node_modules + SQL + scripts, so a code change no
-# longer re-copies node_modules or waits for next build.
-FROM deps AS migrator
+# Uses MIGRATION_DATABASE_URL when set, otherwise DATABASE_URL. Installs only
+# what scripts/migrate.mjs and create-superadmin.mjs import, at the lockfile's
+# versions: the full node_modules made this image ~276 MB compressed.
+FROM node:${NODE_VERSION} AS migrator
+WORKDIR /app
+COPY package-lock.json /tmp/package-lock.json
+RUN --mount=type=cache,target=/root/.npm \
+    npm install --no-save --no-package-lock --omit=dev --no-audit --no-fund \
+      $(node -p 'const p=require("/tmp/package-lock.json").packages; ["pg","drizzle-orm","better-auth","@next/env"].map(n=>n+"@"+p["node_modules/"+n].version).join(" ")') \
+ && rm /tmp/package-lock.json
 COPY --chown=node:node drizzle ./drizzle
 COPY --chown=node:node scripts ./scripts
 USER node

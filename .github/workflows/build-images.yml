@@ -8,6 +8,9 @@ name: build-images
 on:
   push:
     branches: [noc-system-main]
+  # PR: build + smoke test only, nothing is pushed to GHCR.
+  pull_request:
+    branches: [noc-system-main]
   workflow_dispatch:
 
 permissions:
@@ -15,7 +18,7 @@ permissions:
   packages: write
 
 concurrency:
-  group: build-images
+  group: build-images-${{ github.ref }}
   cancel-in-progress: true
 
 env:
@@ -45,7 +48,8 @@ jobs:
           context: ${{ matrix.context }}
           target: ${{ matrix.target }}
           platforms: linux/amd64 # Dockerfile mengunci GOARCH=amd64
-          push: true
+          push: ${{ github.event_name != 'pull_request' }}
+          load: ${{ github.event_name == 'pull_request' }}
           tags: |
             ${{ env.REGISTRY }}-${{ matrix.name }}:latest
             ${{ env.REGISTRY }}-${{ matrix.name }}:${{ github.sha }}
@@ -56,9 +60,26 @@ jobs:
           build-args: |
             NEXT_PUBLIC_GO_API_URL=${{ vars.NEXT_PUBLIC_GO_API_URL }}
             NEXT_PUBLIC_GO_WS_URL=${{ vars.NEXT_PUBLIC_GO_WS_URL }}
+      - name: Smoke test
+        if: ${{ github.event_name == 'pull_request' }}
+        run: |
+          img="${{ env.REGISTRY }}-${{ matrix.name }}:${{ github.sha }}"
+          docker image ls "$img" --format '{{.Repository}} {{.Size}}'
+          case "${{ matrix.name }}" in
+            app)
+              docker run --rm --entrypoint sh "$img" -c 'ls node_modules/@img; du -sh /app; test -f server.js'
+              ;;
+            migrator)
+              # No database on purpose: the script must load all its modules and stop at the connection.
+              out=$(docker run --rm -e DATABASE_URL=postgresql://x:y@127.0.0.1:1/z "$img" 2>&1 || true)
+              echo "$out"
+              echo "$out" | grep -q "PostgreSQL is not reachable"
+              ;;
+          esac
 
   deploy:
     needs: build
+    if: ${{ github.event_name != 'pull_request' }}
     runs-on: ubuntu-latest
     env:
       COOLIFY_DEPLOY_URL: ${{ secrets.COOLIFY_DEPLOY_URL }}

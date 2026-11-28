@@ -78,6 +78,8 @@ func (a *OltBindAPI) register(mux *http.ServeMux) {
 	mux.Handle("POST /api/v1/olts/{oltId}/onus/{pon}/{onu}/tr069-bind", http.HandlerFunc(a.bind))
 	mux.Handle("POST /api/v1/olts/{oltId}/onus/{pon}/{onu}/reboot", http.HandlerFunc(a.reboot))
 	mux.Handle("POST /api/v1/olts/{oltId}/onus/{pon}/{onu}/description", http.HandlerFunc(a.description))
+	mux.Handle("POST /api/v1/olts/{oltId}/onu-names", http.HandlerFunc(a.names))
+	mux.Handle("POST /api/v1/olts/{oltId}/onus/{pon}/{onu}/unbind", http.HandlerFunc(a.unbind))
 }
 
 // bind: tiket diperiksa requireTicket di mux luar (NewHandler); di sini izin
@@ -280,6 +282,9 @@ func (a *OltBindAPI) description(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{
 			"ok": true, "message": fmt.Sprintf("Deskripsi ONU %d/%d berhasil diubah di OLT", pon, onu), "description": cleanDesc,
 		})
+	case errors.Is(err, olt.ErrSaveFailed):
+		a.logger.Warn("nama ONU berubah tetapi konfigurasi OLT tidak tersimpan", "olt", oltID, "pon", pon, "onu", onu, "error", err.Error())
+		writeJSON(w, http.StatusBadGateway, errorResponse{Error: "save_failed", Message: "Nama berubah di OLT tetapi konfigurasi belum tersimpan"})
 	case errors.Is(err, olt.ErrDescriptionRejected):
 		a.logger.Warn("deskripsi ONU ditolak OLT", "olt", oltID, "pon", pon, "onu", onu, "error", err.Error())
 		writeJSON(w, http.StatusBadGateway, errorResponse{Error: "description_rejected", Message: "OLT menolak perintah deskripsi"})
@@ -289,6 +294,101 @@ func (a *OltBindAPI) description(w http.ResponseWriter, r *http.Request) {
 		a.logger.Warn("gagal mengubah deskripsi ONU", "olt", oltID, "pon", pon, "onu", onu, "error", err.Error())
 		writeJSON(w, http.StatusBadGateway, errorResponse{Error: "description_failed", Message: "OLT menolak atau gagal mengubah deskripsi"})
 	}
+}
+
+// maxNameBatch membatasi satu sesi telnet; satu OLT HSGQ paling banyak 8 PON x 64 ONU.
+const maxNameBatch = 512
+
+type nameItem struct {
+	Pon  int    `json:"pon"`
+	Onu  int    `json:"onu"`
+	Name string `json:"name"`
+}
+
+type nameResult struct {
+	Pon   int    `json:"pon"`
+	Onu   int    `json:"onu"`
+	Name  string `json:"name"`
+	OK    bool   `json:"ok"`
+	Error string `json:"error,omitempty"`
+}
+
+// names menamai banyak ONU satu OLT dalam SATU sesi telnet, lalu menyimpan konfigurasi.
+// Jawaban selalu per ONU; saved=false berarti nama berubah tetapi belum tersimpan.
+func (a *OltBindAPI) names(w http.ResponseWriter, r *http.Request) {
+	identity, ok := identityFrom(r.Context())
+	if !ok {
+		unauthorized(w)
+		return
+	}
+	if !identity.Can(cpeManagePerm) {
+		forbidden(w)
+		return
+	}
+	oltID := r.PathValue("oltId")
+	var req struct {
+		Items []nameItem `json:"items"`
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || oltID == "" || len(req.Items) == 0 || len(req.Items) > maxNameBatch {
+		writeJSON(w, http.StatusBadRequest, errorResponse{Error: "bad_request", Message: fmt.Sprintf("items wajib 1..%d", maxNameBatch)})
+		return
+	}
+	items := make([]olt.OnuName, len(req.Items))
+	for i, it := range req.Items {
+		items[i] = olt.OnuName{Ref: olt.OnuRef{Pon: it.Pon, Onu: it.Onu}, Name: it.Name}
+	}
+
+	// Login + 4 perintah per ONU + save; tiap perintah biasanya < 1 detik.
+	ctx, cancel := context.WithTimeout(r.Context(), oltBindTimeout+time.Duration(len(items))*3*time.Second)
+	defer cancel()
+
+	host, driverName, username, password, err := a.lookupOlt(ctx, oltID)
+	if errors.Is(err, errOltNotFound) {
+		writeJSON(w, http.StatusNotFound, errorResponse{Error: "olt_not_found", Message: "OLT tidak ditemukan atau nonaktif"})
+		return
+	}
+	if err != nil {
+		a.logger.Error("nama ONU: baca kredensial OLT gagal", "olt", oltID, "error", err.Error())
+		writeJSON(w, http.StatusInternalServerError, errorResponse{Error: "internal"})
+		return
+	}
+	drv, err := olt.Get(driverName, olt.Config{Host: host, Username: username, Password: password, Timeout: oltBindTimeout})
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, errorResponse{Error: "driver_unsupported", Message: err.Error()})
+		return
+	}
+	defer drv.Close()
+
+	res, err := olt.NameMany(ctx, drv, items)
+	if errors.Is(err, olt.ErrNotSupported) {
+		writeJSON(w, http.StatusBadRequest, errorResponse{Error: "driver_unsupported", Message: err.Error()})
+		return
+	}
+	out := make([]nameResult, len(res))
+	okCount := 0
+	for i, x := range res {
+		out[i] = nameResult{Pon: x.Ref.Pon, Onu: x.Ref.Onu, Name: x.Name, OK: x.Err == nil}
+		if x.Err == nil {
+			okCount++
+			continue
+		}
+		switch {
+		case errors.Is(x.Err, olt.ErrDescriptionRejected):
+			out[i].Error = "rejected"
+		case errors.Is(x.Err, olt.ErrInvalidOnuName):
+			out[i].Error = "bad_request"
+		default:
+			out[i].Error = "failed"
+		}
+		a.logger.Warn("nama ONU gagal", "olt", oltID, "pon", x.Ref.Pon, "onu", x.Ref.Onu, "error", x.Err.Error())
+	}
+	saved := okCount > 0 && err == nil
+	if err != nil {
+		a.logger.Warn("penamaan ONU: sesi/penyimpanan OLT gagal", "olt", oltID, "error", err.Error())
+	}
+	a.logger.Info("nama ONU disinkronkan ke OLT", "olt", oltID, "ok", okCount, "total", len(items), "saved", saved, "oleh", identity.UserID)
+	writeJSON(w, http.StatusOK, map[string]any{"results": out, "saved": saved})
 }
 
 var errOltNotFound = errors.New("olt tidak ditemukan atau nonaktif")

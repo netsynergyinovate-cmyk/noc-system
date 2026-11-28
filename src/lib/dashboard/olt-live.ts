@@ -4,6 +4,8 @@ import {
   type DashboardOnu,
   type LiveOnuItem,
 } from "./onus.ts";
+import type { OnuNamePlanItem, OnuNameSyncSummary } from "./onu-name-sync.ts";
+import type { BillingInfo, OnuChangesData } from "./onu-change.ts";
 
 // KLIEN DATA OLT NYATA. Semua dari database yang diisi polling OLT oleh backend
 // Go (olt_pon_ports, olt_onus), lewat API Next.js. Tidak ada data tiruan di sini:
@@ -110,147 +112,142 @@ export async function mapOnuLive(
   };
 }
 
-export interface AutoMatchSummary {
-  matched: number;
-  ambiguous: number;
-  unmatched: number;
-  namesFilled: number;
-}
+export type OnuNamePlanRow = OnuNamePlanItem & {
+  billing: BillingInfo | null;
+};
 
-export type AutoMatchResult =
-  { ok: true; summary: AutoMatchSummary } | { ok: false; message: string };
-
-// Mencocokkan ONU ke pelanggan di semua OLT aktif (nomor PPPoE di nama ONU, kode
-// nama, dst). Hanya yang cocok tunggal yang dipetakan; hasilnya dijumlahkan.
-export async function autoMatchAllLive(): Promise<AutoMatchResult> {
-  let olts: Awaited<ReturnType<typeof fetchLiveOlts>>;
-  try {
-    olts = await fetchLiveOlts();
-  } catch {
-    return { ok: false, message: "Daftar OLT belum bisa dimuat dari server." };
-  }
-  if (olts.length === 0)
-    return { ok: false, message: "Belum ada OLT terdaftar." };
-  const total: AutoMatchSummary = {
-    matched: 0,
-    ambiguous: 0,
-    unmatched: 0,
-    namesFilled: 0,
-  };
-  for (const olt of olts) {
-    let res: Response;
-    try {
-      res = await fetch(`/api/olts/${encodeURIComponent(olt.id)}/match`, {
-        method: "POST",
-      });
-    } catch {
-      return { ok: false, message: "Server aplikasi tidak terjangkau." };
-    }
-    if (res.status === 403)
-      return {
-        ok: false,
-        message:
-          "Akun Anda tidak punya izin mencocokkan ONU (butuh peran admin).",
-      };
-    if (!res.ok)
-      return {
-        ok: false,
-        message: `Server gagal mencocokkan ONU ${olt.name} (HTTP ${res.status}).`,
-      };
-    const json = (await res.json().catch(() => null)) as {
-      data?: Partial<AutoMatchSummary>;
-    } | null;
-    total.matched += json?.data?.matched ?? 0;
-    total.ambiguous += json?.data?.ambiguous ?? 0;
-    total.unmatched += json?.data?.unmatched ?? 0;
-    total.namesFilled += json?.data?.namesFilled ?? 0;
-  }
-  return { ok: true, summary: total };
-}
-
-export async function renameOnuLive(
+// Pratinjau nama OLT vs aplikasi untuk satu OLT (tidak menyentuh OLT).
+export async function fetchOnuNamePlanLive(
   oltId: string,
-  pon: number,
-  onu: number,
-  description: string,
+): Promise<OnuNamePlanRow[]> {
+  const json = await getJson<{ data?: OnuNamePlanRow[] }>(
+    `/api/olts/${encodeURIComponent(oltId)}/sync-names`,
+  );
+  return json.data ?? [];
+}
+
+// Tulis nama aplikasi ke OLT (onuIds kosong = semua yang beda) lalu OLT menyimpan konfigurasi.
+export async function syncOnuNamesLive(
+  oltId: string,
+  onuIds?: string[],
 ): Promise<{ ok: boolean; message: string }> {
   let res: Response;
   try {
-    res = await fetch(
-      `/api/olts/${encodeURIComponent(oltId)}/onus/${pon}/${onu}/description`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ description }),
-      },
-    );
+    res = await fetch(`/api/olts/${encodeURIComponent(oltId)}/sync-names`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(onuIds ? { onuIds } : {}),
+    });
   } catch {
     return { ok: false, message: "Server aplikasi tidak terjangkau." };
   }
   const json = (await res.json().catch(() => null)) as {
-    message?: string;
+    data?: OnuNameSyncSummary;
     error?: { message?: string };
   } | null;
-  if (res.ok) {
+  if (res.status === 403)
     return {
-      ok: true,
-      message: json?.message ?? `ONU ${pon}/${onu} dinamai "${description}".`,
+      ok: false,
+      message: "Akun Anda tidak punya izin menamai ONU (butuh cpe:manage).",
     };
-  }
+  if (!res.ok || !json?.data)
+    return {
+      ok: false,
+      message:
+        json?.error?.message ??
+        `Gagal menamai ONU di OLT (HTTP ${res.status}).`,
+    };
+  const s = json.data;
+  if (s.attempted === 0)
+    return { ok: true, message: "Tidak ada nama yang perlu diubah." };
   return {
-    ok: false,
+    ok: s.failed === 0 && s.saved,
     message:
-      json?.error?.message ?? `Gagal menamai ONU di OLT (HTTP ${res.status}).`,
+      `${s.updated} dari ${s.attempted} ONU dinamai di OLT` +
+      (s.failed > 0 ? `, ${s.failed} gagal` : "") +
+      (s.updated > 0
+        ? s.saved
+          ? ". Konfigurasi OLT tersimpan."
+          : ". PERINGATAN: konfigurasi OLT belum tersimpan, nama hilang bila OLT mati."
+        : "."),
   };
 }
 
-export async function syncAllOnuNamesLive(): Promise<{
-  ok: boolean;
-  message: string;
-  summary?: { total: number; updated: number; skipped: number; failed: number };
-}> {
-  let olts: Awaited<ReturnType<typeof fetchLiveOlts>>;
-  try {
-    olts = await fetchLiveOlts();
-  } catch {
-    return { ok: false, message: "Daftar OLT belum bisa dimuat dari server." };
-  }
-  if (olts.length === 0)
-    return { ok: false, message: "Belum ada OLT terdaftar." };
+// ONU belum terpetakan: pelanggan baru / ONT diganti / perlu dicek, plus riwayat 7 hari.
+export async function fetchOnuChangesLive(
+  oltId: string,
+): Promise<OnuChangesData> {
+  const json = await getJson<{ data?: OnuChangesData }>(
+    `/api/olts/${encodeURIComponent(oltId)}/onu-changes`,
+  );
+  return (
+    json.data ?? {
+      rows: [],
+      recent: [],
+      billingSyncedAt: null,
+      sessionsRead: false,
+    }
+  );
+}
 
-  const total = { total: 0, updated: 0, skipped: 0, failed: 0 };
-  for (const olt of olts) {
-    let res: Response;
-    try {
-      res = await fetch(`/api/olts/${encodeURIComponent(olt.id)}/sync-names`, {
-        method: "POST",
-      });
-    } catch {
-      return { ok: false, message: "Server aplikasi tidak terjangkau." };
-    }
-    if (res.status === 403)
-      return {
-        ok: false,
-        message: "Akun Anda tidak punya izin menamai ONU (butuh cpe:manage).",
-      };
-    if (!res.ok)
-      return {
-        ok: false,
-        message: `Server gagal menamai ONU di ${olt.name} (HTTP ${res.status}).`,
-      };
-    const json = (await res.json().catch(() => null)) as {
-      summary?: typeof total;
-    } | null;
-    if (json?.summary) {
-      total.total += json.summary.total;
-      total.updated += json.summary.updated;
-      total.skipped += json.summary.skipped;
-      total.failed += json.summary.failed;
-    }
+// Konfirmasi satu dugaan; server menghitung ulang bukti sebelum memetakan.
+export async function applyOnuChangeLive(
+  oltId: string,
+  onuId: string,
+): Promise<{ ok: boolean; message: string }> {
+  let res: Response;
+  try {
+    res = await fetch(`/api/olts/${encodeURIComponent(oltId)}/onu-changes`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ onuId }),
+    });
+  } catch {
+    return { ok: false, message: "Server aplikasi tidak terjangkau." };
   }
+  const json = (await res.json().catch(() => null)) as {
+    error?: { message?: string };
+  } | null;
+  if (res.ok)
+    return {
+      ok: true,
+      message:
+        "ONU dipetakan ke pelanggan. Nama di OLT disamakan pada sinkron berikutnya (maks 5 menit).",
+    };
+  return {
+    ok: false,
+    message:
+      json?.error?.message ?? `Gagal memetakan ONU (HTTP ${res.status}).`,
+  };
+}
+
+// Jalankan pencocokan ONU -> pelanggan sekarang (sama dengan tick otomatis 5 menit).
+export async function runOnuMatchLive(
+  oltId: string,
+): Promise<{ ok: boolean; message: string }> {
+  let res: Response;
+  try {
+    res = await fetch(`/api/olts/${encodeURIComponent(oltId)}/match`, {
+      method: "POST",
+    });
+  } catch {
+    return { ok: false, message: "Server aplikasi tidak terjangkau." };
+  }
+  const json = (await res.json().catch(() => null)) as {
+    data?: { matched?: number; ambiguous?: number; unmatched?: number };
+    error?: { message?: string };
+  } | null;
+  if (!res.ok || !json?.data)
+    return {
+      ok: false,
+      message:
+        res.status === 403
+          ? "Akun Anda tidak punya izin menjalankan pencocokan (butuh router:manage)."
+          : (json?.error?.message ?? `Pencocokan gagal (HTTP ${res.status}).`),
+    };
+  const d = json.data;
   return {
     ok: true,
-    summary: total,
-    message: `${total.updated} ONU dinamai di OLT, ${total.skipped} sudah sesuai, ${total.failed} gagal.`,
+    message: `${d.matched ?? 0} ONU dipetakan, ${d.ambiguous ?? 0} ambigu, ${d.unmatched ?? 0} tanpa bukti.`,
   };
 }

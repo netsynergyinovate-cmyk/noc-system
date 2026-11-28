@@ -107,3 +107,54 @@ func TestOltDescriptionRejectionsAreReported(t *testing.T) {
 		t.Errorf("status = %d, want 502 (body=%s)", rec.Code, rec.Body.String())
 	}
 }
+
+func (fakeDescDriver) SetOnuNames(_ context.Context, items []olt.OnuName) ([]olt.OnuNameResult, error) {
+	fakeDescMu.Lock()
+	defer fakeDescMu.Unlock()
+	out := make([]olt.OnuNameResult, len(items))
+	for i, it := range items {
+		out[i] = olt.OnuNameResult{Ref: it.Ref, Name: olt.SanitizeDescription(it.Name)}
+		if it.Ref.Onu == 9 {
+			out[i].Err = olt.ErrDescriptionRejected
+			continue
+		}
+		fakeDescs[it.Ref] = out[i].Name
+	}
+	return out, fakeDescErr
+}
+
+func TestOltNamesBatchReportsPerOnu(t *testing.T) {
+	setFakeDescResult(t, nil)
+	q := &fakeOltQuerier{row: []string{"127.0.0.1:0", "fake-desc", "NOCApp", mustEncryptForTest(t, "rahasia-olt", testDeviceSecret)}}
+	h := newOltBindHarness(t, q, &fakeBindStoreOlt{}, 1)
+	path := "/api/v1/olts/olt-1/onu-names"
+	payload := `{"items":[{"pon":1,"onu":3,"name":"1103-ALDI \"X\""},{"pon":2,"onu":9,"name":"1101-JENDRIKO"}]}`
+
+	if rec := doBody(h, http.MethodPost, path, "", payload); rec.Code != http.StatusUnauthorized {
+		t.Errorf("tanpa tiket: status = %d, want 401", rec.Code)
+	}
+	tkBad, _ := h.tokens.IssueWithPerms("u", []string{"router:read"}, time.Now(), time.Minute)
+	if rec := doBody(h, http.MethodPost, path, tkBad, payload); rec.Code != http.StatusForbidden {
+		t.Errorf("tanpa cpe:manage: status = %d, want 403", rec.Code)
+	}
+	tk, _ := h.tokens.IssueWithPerms("u", []string{"cpe:manage"}, time.Now(), time.Minute)
+	if rec := doBody(h, http.MethodPost, path, tk, `{"items":[]}`); rec.Code != http.StatusBadRequest {
+		t.Errorf("items kosong: status = %d, want 400", rec.Code)
+	}
+	rec := doBody(h, http.MethodPost, path, tk, payload)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (body=%s)", rec.Code, rec.Body.String())
+	}
+	body := rec.Body.String()
+	for _, want := range []string{`"name":"1103-ALDI X","ok":true`, `"ok":false,"error":"rejected"`, `"saved":true`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("body tidak memuat %s: %s", want, body)
+		}
+	}
+
+	setFakeDescResult(t, olt.ErrSaveFailed)
+	rec = doBody(h, http.MethodPost, path, tk, payload)
+	if !strings.Contains(rec.Body.String(), `"saved":false`) {
+		t.Errorf("gagal simpan harus saved=false: %s", rec.Body.String())
+	}
+}

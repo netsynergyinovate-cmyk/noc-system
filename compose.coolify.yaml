@@ -21,9 +21,8 @@ services:
       retries: 5
 
   migrator:
-    build:
-      context: .
-      target: migrator
+    image: ghcr.io/netsynergyinovate-cmyk/noc-system-migrator:latest
+    pull_policy: always
     environment:
       DATABASE_URL: postgresql://${POSTGRES_USER:-starter}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-starter}
       NOC_BOOTSTRAP_ADMIN: "1"
@@ -36,12 +35,8 @@ services:
     restart: "no"
 
   app:
-    build:
-      context: .
-      target: runner
-      args:
-        NEXT_PUBLIC_GO_API_URL: ${NEXT_PUBLIC_GO_API_URL:-}
-        NEXT_PUBLIC_GO_WS_URL: ${NEXT_PUBLIC_GO_WS_URL:-}
+    image: ghcr.io/netsynergyinovate-cmyk/noc-system-app:latest
+    pull_policy: always
     restart: always
     ports:
       - "3000:3000"
@@ -69,8 +64,8 @@ services:
         condition: service_completed_successfully
 
   backend:
-    build:
-      context: ./backend
+    image: ghcr.io/netsynergyinovate-cmyk/noc-system-backend:latest
+    pull_policy: always
     restart: always
     ports:
       - "${BACKEND_PORT:-8090}:8080"
@@ -102,9 +97,8 @@ services:
       - noc-genieacs-mongo-data:/data/db
 
   genieacs:
-    build:
-      context: ./docker/genieacs
-      dockerfile: Dockerfile
+    image: ghcr.io/netsynergyinovate-cmyk/noc-system-genieacs:latest
+    pull_policy: always
     restart: always
     depends_on:
       - genieacs-mongo

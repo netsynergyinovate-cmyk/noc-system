@@ -1,6 +1,8 @@
 import fs from "fs";
 import path from "path";
-import { google, sheets_v4, drive_v3 } from "googleapis";
+// Deep import: the "googleapis" root bundles all 339 Google APIs (~13 MB in the server chunk).
+import { sheets, sheets_v4, auth as googleAuth } from "googleapis/build/src/apis/sheets";
+import { drive, drive_v3 } from "googleapis/build/src/apis/drive";
 import {
   GoogleGenAI,
   Type,
@@ -55,7 +57,7 @@ export class GoogleSheetsAutomationService {
     const clientEmail = process.env.GOOGLE_CLIENT_EMAIL?.trim();
     const rawPrivateKey = process.env.GOOGLE_PRIVATE_KEY?.trim();
 
-    const auth = new google.auth.GoogleAuth({
+    const auth = new googleAuth.GoogleAuth({
       credentials: {
         client_email: clientEmail,
         private_key: rawPrivateKey?.replace(/\\n/g, "\n"),
@@ -66,8 +68,8 @@ export class GoogleSheetsAutomationService {
       ],
     });
 
-    this.sheets = google.sheets({ version: "v4", auth });
-    this.drive = google.drive({ version: "v3", auth });
+    this.sheets = sheets({ version: "v4", auth });
+    this.drive = drive({ version: "v3", auth });
   }
 
   private ensureAuth() {

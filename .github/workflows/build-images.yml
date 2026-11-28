@@ -1,0 +1,69 @@
+name: build-images
+
+# Membangun image di runner GitHub (SSD, cache GHA) lalu push ke GHCR.
+# Server Coolify hanya menarik image jadi: tanpa npm ci / next build / go build di HDD server.
+# Coolify: matikan auto-deploy dari webhook Git; job `deploy` di bawah yang memicunya
+# setelah semua image selesai (kalau tidak, Coolify menarik `latest` yang belum ada).
+
+on:
+  push:
+    branches: [noc-system-main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: build-images
+  cancel-in-progress: true
+
+env:
+  REGISTRY: ghcr.io/netsynergyinovate-cmyk/noc-system
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - { name: app, context: ., target: runner }
+          - { name: migrator, context: ., target: migrator }
+          - { name: backend, context: ./backend, target: "" }
+          - { name: genieacs, context: ./docker/genieacs, target: "" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.context }}
+          target: ${{ matrix.target }}
+          platforms: linux/amd64 # Dockerfile mengunci GOARCH=amd64
+          push: true
+          tags: |
+            ${{ env.REGISTRY }}-${{ matrix.name }}:latest
+            ${{ env.REGISTRY }}-${{ matrix.name }}:${{ github.sha }}
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
+          # NEXT_PUBLIC_* ikut ke bundle browser saat build. Isi di Settings > Variables > Actions.
+          # Kosong = fallback localhost (sama seperti perilaku Dockerfile sekarang).
+          build-args: |
+            NEXT_PUBLIC_GO_API_URL=${{ vars.NEXT_PUBLIC_GO_API_URL }}
+            NEXT_PUBLIC_GO_WS_URL=${{ vars.NEXT_PUBLIC_GO_WS_URL }}
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    env:
+      COOLIFY_DEPLOY_URL: ${{ secrets.COOLIFY_DEPLOY_URL }}
+      COOLIFY_TOKEN: ${{ secrets.COOLIFY_TOKEN }}
+    steps:
+      - name: Picu deploy di Coolify
+        if: ${{ env.COOLIFY_DEPLOY_URL != '' && env.COOLIFY_TOKEN != '' }}
+        run: curl --fail --silent --show-error -H "Authorization: Bearer $COOLIFY_TOKEN" "$COOLIFY_DEPLOY_URL"

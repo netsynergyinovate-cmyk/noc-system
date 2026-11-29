@@ -1,4 +1,4 @@
-const deviceId = declare("DeviceID.ID").value[0];
+const deviceId = declare("DeviceID.ID", { value: 1 }).value[0];
 const connUser = "noc_acs";
 const connPass = "CPE_" + deviceId.slice(-6) + "_NOC_SECRET_2026";
 declare(

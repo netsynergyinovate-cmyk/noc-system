@@ -25,14 +25,7 @@ import { incidentLabels } from "@/lib/dashboard/incidents";
 import { classifyAlertCategory } from "@/lib/dashboard/alert-categories";
 import { AlertCategoryBadge } from "./alert-category-badge";
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import { getCustomerHealth, WEAK_OPTICAL_DBM } from "@/lib/dashboard/health";
+import { WeakSignalDialog } from "@/components/dashboard/weak-signal-dialog";
 import { TrafficChart } from "@/components/dashboard/traffic-chart";
 import { RangePicker } from "@/components/dashboard/range-picker";
 import { IncidentList } from "@/components/dashboard/incident-list";
@@ -181,14 +174,6 @@ export function NocDenseDashboard() {
   const offlinePct =
     totalCust > 0 ? ((offlineCount / totalCust) * 100).toFixed(1) : "0.0";
   const normalCount = Math.max(0, onlineCount - weakSignalCount);
-  // Predikat sama dengan penghitung weakSignalCount di store (getCustomerHealth).
-  const weakCustomers = useMemo(
-    () =>
-      customers
-        .filter((c) => getCustomerHealth(c) === "warning")
-        .sort((a, b) => a.opticalPowerDbm - b.opticalPowerDbm),
-    [customers],
-  );
 
   // Beban: rata-rata terhadap puncak dari titik live (5 menit) di store; kosong = belum ada data.
   const traffic5 = useMemo(() => {
@@ -286,43 +271,7 @@ export function NocDenseDashboard() {
             ></div>
           </div>
         </button>
-        <Dialog open={weakOpen} onOpenChange={setWeakOpen}>
-          <DialogContent data-testid="weak-dialog" className="max-w-md">
-            <DialogHeader>
-              <DialogTitle>Pelanggan sinyal lemah</DialogTitle>
-              <DialogDescription>
-                Online dengan Rx ≤ {WEAK_OPTICAL_DBM} dBm, terlemah dulu.
-              </DialogDescription>
-            </DialogHeader>
-            <ul className="max-h-[60vh] space-y-1 overflow-y-auto text-xs">
-              {weakCustomers.length === 0 ? (
-                <li className="text-muted-foreground">Tidak ada.</li>
-              ) : (
-                weakCustomers.map((c) => (
-                  <li
-                    key={c.id}
-                    className="flex items-center justify-between gap-2 rounded border border-border bg-muted/50 p-1.5"
-                  >
-                    <div className="min-w-0">
-                      <Link
-                        href={`/app/pelanggan/${c.id}`}
-                        className="block truncate font-semibold hover:underline"
-                      >
-                        {c.name}
-                      </Link>
-                      <span className="block truncate text-[10px] text-muted-foreground">
-                        {c.odpName || c.pppoeUsername}
-                      </span>
-                    </div>
-                    <span className="shrink-0 font-mono font-bold">
-                      {c.opticalPowerDbm.toFixed(1)} dBm
-                    </span>
-                  </li>
-                ))
-              )}
-            </ul>
-          </DialogContent>
-        </Dialog>
+        <WeakSignalDialog open={weakOpen} onOpenChange={setWeakOpen} />
 
         <div className={`${card} flex flex-col justify-between`}>
           <div className="flex items-center justify-between">

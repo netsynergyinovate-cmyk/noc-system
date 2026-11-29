@@ -29,6 +29,11 @@ type CustomerLiveStatus struct {
 	ModemOnline bool     `json:"modemOnline"`
 	InformAt    *int64   `json:"informAt"`
 	StaleNote   *string  `json:"staleNote"`
+	// Posisi ONU di OLT (nama OLT, port PON, nomor ONU, status); nil bila ONU belum dipetakan.
+	OltName   *string `json:"oltName"`
+	PonIndex  *int    `json:"ponIndex"`
+	OnuIndex  *int    `json:"onuIndex"`
+	OnuStatus *string `json:"onuStatus"`
 }
 
 type DB interface {
@@ -170,6 +175,21 @@ func (s *Service) GetLiveStatus(ctx context.Context) (map[string]CustomerLiveSta
 		onuRows.Close()
 	}
 
+	oltNameByCust := make(map[string]string)
+	oltRows, err := s.db.Query(ctx, `
+		SELECT u.customer_id::text, o.name
+		FROM olts o JOIN olt_onus u ON u.olt_id = o.id
+		WHERE u.customer_id IS NOT NULL`)
+	if err == nil {
+		for oltRows.Next() {
+			var cid, name string
+			if err := oltRows.Scan(&cid, &name); err == nil {
+				oltNameByCust[cid] = name
+			}
+		}
+		oltRows.Close()
+	}
+
 	// 3. Ambil fallback IP dari billing runsnet
 	ipBilling := make(map[string]string)
 	billRows, err := s.db.Query(ctx, `SELECT cust_id, ip_address FROM runsnet_customers WHERE ip_address IS NOT NULL`)
@@ -274,7 +294,20 @@ func (s *Service) GetLiveStatus(ctx context.Context) (map[string]CustomerLiveSta
 			}
 		}
 
+		var oltName, onuStatus *string
+		var ponIdx, onuIdx *int
+		if hasOnu {
+			ponIdx, onuIdx, onuStatus = &onu.ponIndex, &onu.onuIndex, &onu.status
+			if n, ok := oltNameByCust[c.id]; ok {
+				oltName = &n
+			}
+		}
+
 		out[c.id] = CustomerLiveStatus{
+			OltName:     oltName,
+			PonIndex:    ponIdx,
+			OnuIndex:    onuIdx,
+			OnuStatus:   onuStatus,
 			IP:          ip,
 			Uptime:      uptime,
 			SSID:        ssid,

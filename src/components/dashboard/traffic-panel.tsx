@@ -44,10 +44,9 @@ export function summarize(values: number[]) {
   };
 }
 
-import type { InspectedTrafficPoint } from "./traffic-chart";
-
 // Warna garis sama dengan di grafik, jadi tidak perlu legenda
-// terpisah.
+// terpisah. Angka titik yang ditunjuk kursor hanya tampil di tooltip grafik;
+// kartu ini selalu menunjukkan nilai terbaru.
 export function SeriesStat({
   label,
   latestLabel,
@@ -55,8 +54,6 @@ export function SeriesStat({
   testId,
   swatchColor,
   values,
-  activeValue,
-  isInspecting,
 }: {
   label: string;
   latestLabel: string;
@@ -64,22 +61,15 @@ export function SeriesStat({
   testId: string;
   swatchColor: string;
   values: number[];
-  activeValue?: number;
-  isInspecting?: boolean;
 }) {
   const stats = summarize(values);
   const show = (value: number | undefined) =>
     value === undefined ? "—" : formatMbps(value);
-  const displayVal = activeValue !== undefined ? activeValue : stats?.now;
 
   return (
     <section
       aria-label={`Traffic ${label.toLowerCase()}`}
-      className={`flex items-center justify-between bg-muted/40 px-3 py-2 rounded border transition-colors ${
-        isInspecting
-          ? "border-emerald-500/50 bg-emerald-950/20 shadow-sm shadow-emerald-500/10"
-          : "border-border"
-      }`}
+      className="flex items-center justify-between bg-muted/40 px-3 py-2 rounded border border-border"
     >
       <div>
         <h3 className="flex items-center gap-1.5 text-xs text-muted-foreground">
@@ -90,15 +80,7 @@ export function SeriesStat({
           />
           {label}
           <span className="flex items-center gap-1 text-[10px]">
-            <span
-              className={
-                isInspecting
-                  ? "text-emerald-400 font-semibold"
-                  : "text-muted-foreground"
-              }
-            >
-              {latestLabel}
-            </span>
+            <span className="text-muted-foreground">{latestLabel}</span>
             {labelSuffix && (
               <span className="font-mono text-muted-foreground text-[9px]">
                 {labelSuffix}
@@ -115,7 +97,7 @@ export function SeriesStat({
           }
           className="mt-0.5 text-lg font-bold text-foreground tracking-tight tabular-nums font-mono"
         >
-          {show(displayVal)}
+          {show(stats?.now)}
         </p>
       </div>
       <dl className="text-right text-[11px] text-muted-foreground space-y-0.5 font-mono">
@@ -141,28 +123,14 @@ export function StatsGrid({
   tx,
   times,
   latestLabel,
-  inspectedPoint,
 }: {
   rx: number[];
   tx: number[];
   times?: number[];
   latestLabel: string;
-  inspectedPoint?: InspectedTrafficPoint | null;
 }) {
-  const isInspecting = Boolean(inspectedPoint);
-  let effectiveLabel = latestLabel;
   let labelSuffix = "";
-
-  if (inspectedPoint) {
-    effectiveLabel = "titik";
-    const inspectedTime = new Intl.DateTimeFormat("id-ID", {
-      hour12: false,
-      hour: "2-digit",
-      minute: "2-digit",
-      second: "2-digit",
-    }).format(new Date(inspectedPoint.time * 1000));
-    labelSuffix = `(${inspectedTime} WIB)`;
-  } else if (times && times.length > 0) {
+  if (times && times.length > 0) {
     const latestTime = times[times.length - 1];
     const clock = new Intl.DateTimeFormat("id-ID", {
       hour12: false,
@@ -177,23 +145,19 @@ export function StatsGrid({
     <div className="grid grid-cols-2 gap-2">
       <SeriesStat
         label="Unduh"
-        latestLabel={effectiveLabel}
+        latestLabel={latestLabel}
         labelSuffix={labelSuffix}
         testId="download-now"
         swatchColor="var(--chart-1)"
         values={rx}
-        activeValue={inspectedPoint ? inspectedPoint.rx : undefined}
-        isInspecting={isInspecting}
       />
       <SeriesStat
         label="Unggah"
-        latestLabel={effectiveLabel}
+        latestLabel={latestLabel}
         labelSuffix={labelSuffix}
         testId="upload-now"
         swatchColor="var(--chart-2)"
         values={tx}
-        activeValue={inspectedPoint ? inspectedPoint.tx : undefined}
-        isInspecting={isInspecting}
       />
     </div>
   );
@@ -201,21 +165,9 @@ export function StatsGrid({
 
 // Satu-satunya bagian yang digambar ulang tiap detik, karena hanya ia yang
 // membaca deret traffic langsung.
-export function LiveStats({
-  inspectedPoint,
-}: {
-  inspectedPoint?: InspectedTrafficPoint | null;
-} = {}) {
+export function LiveStats() {
   const { rx, tx, times } = useDashboardStore((state) => state.traffic);
-  return (
-    <StatsGrid
-      rx={rx}
-      tx={tx}
-      times={times}
-      latestLabel="sekarang"
-      inspectedPoint={inspectedPoint}
-    />
-  );
+  return <StatsGrid rx={rx} tx={tx} times={times} latestLabel="sekarang" />;
 }
 
 export type HistoryState =
@@ -386,10 +338,6 @@ export function TrafficPanel({ className }: { className?: string }) {
   const now = isLive ? live.now : (history.data?.to ?? 0);
   const ready = isLive || history.data !== null;
 
-  const [inspected, setInspected] = useState<InspectedTrafficPoint | null>(
-    null,
-  );
-
   return (
     <Card className={className}>
       <CardHeader className="py-3 px-4">
@@ -402,14 +350,13 @@ export function TrafficPanel({ className }: { className?: string }) {
         <RangePicker value={range} onChange={setRange} />
 
         {isLive ? (
-          <LiveStats inspectedPoint={inspected} />
+          <LiveStats />
         ) : (
           <StatsGrid
             rx={history.data?.series.rx ?? []}
             tx={history.data?.series.tx ?? []}
             times={history.data?.series.times}
             latestLabel="terakhir"
-            inspectedPoint={inspected}
           />
         )}
 
@@ -452,7 +399,6 @@ export function TrafficPanel({ className }: { className?: string }) {
             rangeId={range}
             history={historyWindow ?? undefined}
             incidents={incidents}
-            onInspect={setInspected}
           />
         )}
 

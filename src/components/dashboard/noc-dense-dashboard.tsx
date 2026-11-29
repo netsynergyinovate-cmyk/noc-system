@@ -25,10 +25,7 @@ import { incidentLabels } from "@/lib/dashboard/incidents";
 import { classifyAlertCategory } from "@/lib/dashboard/alert-categories";
 import { AlertCategoryBadge } from "./alert-category-badge";
 import { Button } from "@/components/ui/button";
-import {
-  TrafficChart,
-  type InspectedTrafficPoint,
-} from "@/components/dashboard/traffic-chart";
+import { TrafficChart } from "@/components/dashboard/traffic-chart";
 import { RangePicker } from "@/components/dashboard/range-picker";
 import { IncidentList } from "@/components/dashboard/incident-list";
 import {
@@ -96,8 +93,6 @@ export function NocDenseDashboard() {
   const hasData = lastUpdateAt !== null;
 
   const [range, setRange] = useState<TrafficRangeId>(DEFAULT_RANGE);
-  const [inspectedTraffic, setInspectedTraffic] =
-    useState<InspectedTrafficPoint | null>(null);
   // Histori dimuat sekali per rentang; ujung grafik digerakkan titik live WebSocket.
   const history = useTrafficHistory(range, false, false);
   const live = useLiveIncidents(range === DEFAULT_RANGE, false);
@@ -134,10 +129,6 @@ export function NocDenseDashboard() {
       setLastTrafficReceivedAt(Math.floor(Date.now() / 1000));
     }
   }, [lastTrafficTime]);
-  const handleRangeChange = (newRange: TrafficRangeId) => {
-    setRange(newRange);
-    setInspectedTraffic(null);
-  };
 
   const t = telemetry;
   const router = t?.routers[0];
@@ -409,50 +400,19 @@ export function NocDenseDashboard() {
               </div>
 
               <div className="flex items-center gap-2">
-                {inspectedTraffic ? (
-                  <div className="flex items-center gap-1.5 px-2 py-0.5 rounded bg-muted/60 border border-border text-[10px] font-mono text-foreground/90">
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping shrink-0" />
-                    <span className="font-bold text-foreground">
-                      Titik:{" "}
-                      {wibClock.format(new Date(inspectedTraffic.time * 1000))}{" "}
-                      WIB
-                    </span>
-                    <span className="text-zinc-600">•</span>
-                    <span className="text-sky-400 font-bold">
-                      Unduh {formatMbps(inspectedTraffic.rx)}
-                    </span>
-                    <span className="text-zinc-600">•</span>
-                    <span className="text-orange-400 font-bold">
-                      Unggah {formatMbps(inspectedTraffic.tx)}
-                    </span>
-                    {inspectedTraffic.note && (
-                      <>
-                        <span className="text-zinc-600">•</span>
-                        <span
-                          className="max-w-72 truncate font-sans text-warning"
-                          title={inspectedTraffic.note}
-                          data-testid="traffic-point-note"
-                        >
-                          {inspectedTraffic.note}
-                        </span>
-                      </>
-                    )}
-                  </div>
-                ) : null}
-                <RangePicker value={range} onChange={handleRangeChange} />
+                <RangePicker value={range} onChange={setRange} />
               </div>
             </div>
 
             <div className="mb-2">
               {isLive ? (
-                <LiveStats inspectedPoint={inspectedTraffic} />
+                <LiveStats />
               ) : (
                 <StatsGrid
                   rx={history.data?.series.rx ?? []}
                   tx={history.data?.series.tx ?? []}
                   times={history.data?.series.times}
                   latestLabel="terakhir"
-                  inspectedPoint={inspectedTraffic}
                 />
               )}
             </div>
@@ -515,7 +475,6 @@ export function NocDenseDashboard() {
                   rangeId={range}
                   history={historyWindow ?? undefined}
                   incidents={incidents}
-                  onInspect={setInspectedTraffic}
                 />
               )}
             </div>

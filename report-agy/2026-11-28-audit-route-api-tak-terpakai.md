@@ -94,29 +94,60 @@ Dari 19 route awal: 2 route netflow sudah dihapus bersama kelompok A, dan `segme
 di-deep-import (PR #3). `executeOnboardingMikrotikTest` sengaja dibiarkan. Setelah route-nya hilang, fungsi itu
 hanya dipakai `tests/onboarding-mikrotik-api.test.mjs`, jadi masuk kelompok C.
 
-## C. Hanya dipakai test atau skrip (39)
+## C dan D. Hanya dipakai test, skrip, atau route lain (audit rinci 2026-11-29)
 
-Kebanyakan test hanya membaca sumber route atau memeriksa 401, bukan fitur yang dipakai operator:
+Audit dijalankan ulang di cabang ini, setelah kelompok A dan B dihapus: 198 route, 158 dipanggil UI, dan 40 route
+sisanya ada di sini (C dan D digabung). Setiap route juga dicek dengan mencari potongan akhir URL yang disusun dari
+variabel di kode UI. Hasilnya tidak ada pemanggil tersembunyi. `map-data-source-registry.ts` hanya mencatat nama
+endpoint dan tidak dipakai untuk `fetch`.
 
-- Peta: `/api/map/cables/waypoints`, `/api/map/cables/zoom`, `/api/map/config`, `/api/map/customers/viewport`,
-  `/api/map/data-source`, `/api/map/drawing-layers/reorder`, `/api/map/drawing-layers/[id]/opacity`,
-  `/api/map/infrastructure/[id]/location`, `/api/map/layers`, `/api/map/legend`, `/api/map/markers`, `/api/map/unified`.
-- Infrastruktur/perangkat: `/api/infrastructure/[id]`, `/api/infrastructure/[id]/location`,
-  `/api/devices/hierarchy/tree`, `/api/devices/relations/[id]`, `/api/customers/geocoded`, `/api/customers/[id]/onu`.
-- OLT: `/api/olts/[id]/optical`, `/api/olts/[id]/pon/[ponIndex]`.
-- Migrasi skema: `/api/migrations/history`, `/api/migrations/status`, `/api/migrations/verify`, `/api/migrations/version`.
-- Lain-lain: `/api/alerts/[id]/notify`, `/api/alerts/[id]/ticket`, `/api/alignment/status`,
-  `/api/billing/mismatches/[key]`, `/api/config/status`, `/api/reports`, `/api/whatsapp/recipients`,
-  `/api/whatsapp/recipients/[id]`.
+### C1. Pertahankan (6)
 
-Pengecualian yang harus dipertahankan:
-- `/api/notes`, `/api/notes/[id]`, `/api/admin/notes/[id]`: contoh starter yang dipakai e2e auth/role.
-- `/api/deploy/install.sh`: dipanggil `curl` dari server saat bootstrap (di luar kode UI).
-- `/api/alerts/[id]/ticket`: dipanggil alur otomatis diagnostik menurut `AGENTS.md`; cek sebelum menyentuh.
+| Route | Alasan |
+|---|---|
+| `/api/notes`, `/api/notes/[id]`, `/api/admin/notes/[id]` | Contoh starter yang dipakai e2e auth/peran (`notes`, `roles`, `route-guard`, `session-role-ui`) |
+| `/api/deploy/install.sh` | Dipanggil `curl` dari server saat bootstrap. Sengaja tanpa login |
+| `/api/alerts/[id]/ticket` | Pemicu otomatis diagnosa (`AGENTS.md`: tiket lewat `POST /api/alerts/{id}/ticket`) |
+| `/api/peta/routes/[id]/segments/[segmentId]` | Dipakai peta (`map-container.tsx:1938`); lihat koreksi di atas |
 
-## D. Hanya dirujuk route lain/test (4)
+### C2. Duplikat atau alias (5)
 
-`/api/map/drawing-layers`, `/api/map/drawing-layers/[id]`, `/api/notes/[id]`, `/api/whatsapp/logs`.
+| Route | Duplikat dari |
+|---|---|
+| `/api/reports` | Isinya hanya `export { GET, POST } from "../export/route"`. UI memakai `/api/export` |
+| `/api/infrastructure/[id]`, `/api/infrastructure/[id]/location`, `/api/map/infrastructure/[id]/location` | Service `map-infrastructure` yang sama dengan `/api/map/infrastructure/[id]` (dipakai peta lama) dan `/api/peta/*` (peta aktif) |
+| `/api/alignment/status` | Service `data-alignment` yang sama dengan `/api/alignment` |
+
+### C3. Fitur peta lama yang tidak pernah disambung (15)
+
+`/api/map/cables/waypoints`, `/api/map/cables/zoom`, `/api/map/config`, `/api/map/customers/viewport`,
+`/api/map/data-source`, `/api/map/drawing-layers` (+ `[id]`, `[id]/opacity`, `reorder`), `/api/map/layers`,
+`/api/map/legend`, `/api/map/markers`, `/api/map/unified`, `/api/devices/hierarchy/tree`, `/api/devices/relations/[id]`.
+
+Peta aktif (`/app/peta`) memakai `/api/peta/*`. Peta lama `/app/topologi` (`network-map.tsx`) tidak memanggil route ini.
+Bila dihapus, enam service ikut yatim (1.090 baris): `map-drawing-layers`, `map-layers`, `map-legend`,
+`map-markers`, `map-config`, `config-loader`. Nasib halaman `/app/topologi` sendiri keputusan terpisah.
+
+### C4. Bacaan data yang sudah ada di tempat lain (9)
+
+| Route | Keterangan |
+|---|---|
+| `/api/customers/geocoded`, `/api/customers/[id]/onu` | Tidak dipanggil UI. Peta aktif membaca lokasi pelanggan lewat `/api/peta/*`. Belum dicek apakah halaman pelanggan butuh data ONU dari route ini |
+| `/api/olts/[id]/optical`, `/api/olts/[id]/pon/[ponIndex]` | Redaman dan PON dibaca dari telemetri Go (`criticalOptics`, `pons`) dan `/api/olts/[id]/pon` |
+| `/api/config/status` | Satu-satunya pemakai `config-loader.service` |
+| `/api/migrations/history`, `/status`, `/verify`, `/version` | Migrasi produksi dijalankan container `migrator` (`scripts/migrate.mjs`). `POST /version` dan `/verify` bisa dipicu siapa pun yang punya izin `router:manage`. Saran: hapus |
+
+### C5. Fitur yang belum disambung tapi layak disambung (5)
+
+| Route | Keterangan |
+|---|---|
+| `/api/whatsapp/recipients`, `/api/whatsapp/recipients/[id]` | Penerima WhatsApp di database. Tab Pengaturan masih menyimpan nomor WhatsApp di `localStorage`, yang menurut `AGENTS.md` bukan tempat yang benar. Saran: sambungkan UI ke route ini (atau pindahkan ke Go), jangan dihapus |
+| `/api/whatsapp/logs` | Daftar log kirim WhatsApp. `whatsapp-log-board.tsx` hanya memakai `resend` |
+| `/api/alerts/[id]/notify` | Kirim ulang notifikasi untuk satu alert |
+| `/api/billing/mismatches/[key]` | Menyelesaikan satu ketidaksesuaian billing. UI hanya menampilkan daftar `/api/billing/mismatches` |
+
+Kesimpulan: C2 + C3 + C4 (29 route, ditambah sekitar 1.100 baris service) aman dihapus. C1 dipertahankan.
+C5 perlu keputusan apakah fiturnya disambung ke UI atau dibuat ulang di Go.
 
 ## Usulan urutan
 

@@ -277,7 +277,13 @@ func (s *runState) huluUplink(uplink string) []Finding {
 	}
 	down := ((mNum0(second[0], "rx-byte") - mNum0(first[0], "rx-byte")) * 8) / gap
 	up := ((mNum0(second[0], "tx-byte") - mNum0(first[0], "tx-byte")) * 8) / gap
-	mon, _ := s.measure("/rest/interface/ethernet/monitor", map[string]any{"numbers": uplink, "once": ""})
+	// Uplink VLAN (mis. vlan511-RUNSNET) tidak punya kecepatan link sendiri:
+	// kapasitasnya adalah port ethernet induknya.
+	port := uplink
+	if vlans, err := s.read("/rest/interface/vlan", url.Values{"name": []string{uplink}}); err == nil && len(vlans) > 0 && mStr(vlans[0], "interface") != "" {
+		port = mStr(vlans[0], "interface")
+	}
+	mon, _ := s.measure("/rest/interface/ethernet/monitor", map[string]any{"numbers": port, "once": ""})
 	capacity := 0.0
 	if len(mon) > 0 {
 		capacity = parseRateMbps(mStr(mon[0], "rate"))

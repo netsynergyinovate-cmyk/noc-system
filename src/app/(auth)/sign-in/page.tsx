@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { AuthForm } from "@/components/auth-form";
+import { githubFailureMessage } from "@/lib/auth-errors";
 import { env } from "@/lib/env";
 import {
   isSessionExpiredParam,
@@ -32,6 +33,7 @@ export default async function SignInPage({
       mode="sign-in"
       redirectTo={next}
       notice={notice}
+      githubError={githubFailureMessage(params.error)}
       allowSignUp={env.ALLOW_SIGN_UP}
     />
   );

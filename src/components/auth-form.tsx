@@ -12,6 +12,7 @@ import {
   Globe,
   LoaderCircle,
   TimerOff,
+  TriangleAlert,
 } from "lucide-react";
 import { apiRequest } from "@/lib/api-client";
 import {
@@ -169,6 +170,7 @@ export function AuthForm({
   mode,
   redirectTo,
   notice,
+  githubError,
   allowSignUp = true,
 }: {
   mode: "sign-in" | "sign-up";
@@ -181,6 +183,8 @@ export function AuthForm({
   // isSessionExpiredParam. Hanya bendera: tidak ada teks dari alamat yang
   // dipantulkan. Halaman daftar tidak pernah menampilkannya.
   notice?: "signed-out" | "session-expired" | null;
+  // Pesan tetap dari githubFailureMessage (auth-errors.ts) bila login GitHub ditolak.
+  githubError?: string | null;
   // Tautan "Buat akun" di halaman masuk hanya bila pendaftaran dibuka (ALLOW_SIGN_UP).
   allowSignUp?: boolean;
 }) {
@@ -294,6 +298,19 @@ export function AuthForm({
             aria-hidden="true"
           />
           Sesi Anda berakhir. Masuk lagi untuk melanjutkan.
+        </p>
+      )}
+      {!signingUp && githubError && (
+        <p
+          role="alert"
+          data-testid="github-error"
+          className="mt-6 flex items-center gap-2 rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-sm leading-6 text-foreground"
+        >
+          <TriangleAlert
+            className="size-4 shrink-0 text-destructive"
+            aria-hidden="true"
+          />
+          {githubError}
         </p>
       )}
       {/* method="post": bila formulir terkirim sebelum skripnya siap (jaringan

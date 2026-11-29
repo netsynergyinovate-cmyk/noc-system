@@ -155,3 +155,20 @@ export function authFailureWait(
     ? DEFAULT_RETRY_SECONDS
     : retryDelaySeconds(retryAfter);
 }
+
+// ?error= dari callback GitHub di backend Go (auth.go) -> pesan tetap. Teks dari
+// alamat tidak pernah dipantulkan; kode yang tidak dikenal memakai pesan umum.
+const githubMessages: Record<string, string> = {
+  github_cancelled: "Masuk dengan GitHub dibatalkan.",
+  github_not_configured: "Masuk dengan GitHub belum diatur di server.",
+  "pendaftaran akun publik dimatikan":
+    "Akun GitHub ini belum terdaftar. Minta admin menambahkan username GitHub Anda.",
+  user_banned: "Akun ini ditangguhkan.",
+};
+
+export function githubFailureMessage(raw: unknown): string | null {
+  if (typeof raw !== "string" || raw === "") return null;
+  return Object.hasOwn(githubMessages, raw)
+    ? githubMessages[raw]
+    : "Masuk dengan GitHub gagal. Coba lagi, atau masuk dengan email.";
+}

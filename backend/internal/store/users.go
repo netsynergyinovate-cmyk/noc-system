@@ -344,3 +344,98 @@ func (s *UserStore) FindOrCreateOAuthUser(ctx context.Context, provider, account
 		UpdatedAt: now,
 	}, nil
 }
+
+// DeveloperEmail membentuk email akun Developer: "nama+developer@domain", atau
+// "github-<id>+developer@github.local" bila provider tidak memberi email. Akun ini
+// terpisah dari akun email/password pemilik yang sama (perilaku Logto dulu).
+func DeveloperEmail(email, accountID string) string {
+	email = strings.TrimSpace(email)
+	if at := strings.LastIndex(email, "@"); at > 0 {
+		return email[:at] + "+developer@" + email[at+1:]
+	}
+	return "github-" + accountID + "+developer@github.local"
+}
+
+// FindOrCreateDeveloperOAuthUser masuk sebagai akun Developer untuk login yang
+// sudah lolos daftar izin pemanggil. Tidak bergantung ALLOW_SIGN_UP. Akun yang
+// sudah superadmin/admin tidak diturunkan.
+func (s *UserStore) FindOrCreateDeveloperOAuthUser(ctx context.Context, provider, accountID, email, name string) (*User, error) {
+	if s.pool == nil {
+		return nil, errors.New("database pool nil")
+	}
+	accountID = strings.TrimSpace(accountID)
+	if accountID == "" {
+		return nil, errors.New("OAuth account ID kosong")
+	}
+	devEmail := DeveloperEmail(email, accountID)
+	if name = strings.TrimSpace(name); name == "" {
+		name = "Developer"
+	}
+	if !strings.Contains(name, "Developer") {
+		name += " (Developer)"
+	}
+	now := time.Now()
+
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("begin tx: %w", err)
+	}
+	defer tx.Rollback(ctx)
+
+	var u User
+	scan := func(row pgx.Row) error {
+		return row.Scan(&u.ID, &u.Username, &u.Email, &u.Role, &u.Banned, &u.BanExpires, &u.CreatedAt, &u.UpdatedAt)
+	}
+	const cols = `u.id, coalesce(u.name, u.email), u.email, coalesce(u.role, 'user'), coalesce(u.banned, false), u.ban_expires, u.created_at, u.updated_at`
+
+	err = scan(tx.QueryRow(ctx, `SELECT `+cols+` FROM account a JOIN "user" u ON u.id = a.user_id
+		WHERE a.provider_id = $1 AND a.account_id = $2 LIMIT 1`, provider, accountID))
+	linked := err == nil
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return nil, fmt.Errorf("query oauth account: %w", err)
+	}
+	if !linked {
+		err = scan(tx.QueryRow(ctx, `SELECT `+cols+` FROM "user" u WHERE lower(u.email) = lower($1) LIMIT 1`, devEmail))
+		if errors.Is(err, pgx.ErrNoRows) {
+			b := make([]byte, 16)
+			_, _ = rand.Read(b)
+			u = User{ID: hex.EncodeToString(b), Username: name, Email: devEmail, Role: "developer", CreatedAt: now, UpdatedAt: now}
+			_, err = tx.Exec(ctx, `INSERT INTO "user" (id, name, email, email_verified, role, banned, created_at, updated_at)
+				VALUES ($1, $2, $3, true, 'developer', false, $4, $4)`, u.ID, name, devEmail, now)
+			if err != nil {
+				return nil, fmt.Errorf("insert user: %w", err)
+			}
+		} else if err != nil {
+			return nil, fmt.Errorf("query developer user: %w", err)
+		}
+		b := make([]byte, 16)
+		_, _ = rand.Read(b)
+		if _, err = tx.Exec(ctx, `INSERT INTO account (id, account_id, provider_id, user_id, created_at, updated_at)
+			VALUES ($1, $2, $3, $4, $5, $5)`, hex.EncodeToString(b), accountID, provider, u.ID, now); err != nil {
+			return nil, fmt.Errorf("insert account: %w", err)
+		}
+	}
+
+	if !hasAnyRole(u.Role, "superadmin", "admin", "developer") {
+		if _, err = tx.Exec(ctx, `UPDATE "user" SET role = 'developer', updated_at = $2 WHERE id = $1`, u.ID, now); err != nil {
+			return nil, fmt.Errorf("set developer role: %w", err)
+		}
+		u.Role = "developer"
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, fmt.Errorf("commit tx: %w", err)
+	}
+	return &u, nil
+}
+
+// hasAnyRole membaca kolom role yang bisa berisi beberapa peran dipisah koma.
+func hasAnyRole(role string, names ...string) bool {
+	for _, r := range strings.Split(role, ",") {
+		for _, n := range names {
+			if strings.EqualFold(strings.TrimSpace(r), n) {
+				return true
+			}
+		}
+	}
+	return false
+}

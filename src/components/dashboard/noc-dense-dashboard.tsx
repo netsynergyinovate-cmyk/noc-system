@@ -25,6 +25,14 @@ import { incidentLabels } from "@/lib/dashboard/incidents";
 import { classifyAlertCategory } from "@/lib/dashboard/alert-categories";
 import { AlertCategoryBadge } from "./alert-category-badge";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { getCustomerHealth, WEAK_OPTICAL_DBM } from "@/lib/dashboard/health";
 import { TrafficChart } from "@/components/dashboard/traffic-chart";
 import { RangePicker } from "@/components/dashboard/range-picker";
 import { IncidentList } from "@/components/dashboard/incident-list";
@@ -92,6 +100,7 @@ export function NocDenseDashboard() {
   // Sebelum pesan pertama backend, store masih kosong.
   const hasData = lastUpdateAt !== null;
 
+  const [weakOpen, setWeakOpen] = useState(false);
   const [range, setRange] = useState<TrafficRangeId>(DEFAULT_RANGE);
   // Histori dimuat sekali per rentang; ujung grafik digerakkan titik live WebSocket.
   const history = useTrafficHistory(range, false, false);
@@ -172,6 +181,14 @@ export function NocDenseDashboard() {
   const offlinePct =
     totalCust > 0 ? ((offlineCount / totalCust) * 100).toFixed(1) : "0.0";
   const normalCount = Math.max(0, onlineCount - weakSignalCount);
+  // Predikat sama dengan penghitung weakSignalCount di store (getCustomerHealth).
+  const weakCustomers = useMemo(
+    () =>
+      customers
+        .filter((c) => getCustomerHealth(c) === "warning")
+        .sort((a, b) => a.opticalPowerDbm - b.opticalPowerDbm),
+    [customers],
+  );
 
   // Beban: rata-rata terhadap puncak dari titik live (5 menit) di store; kosong = belum ada data.
   const traffic5 = useMemo(() => {
@@ -241,8 +258,14 @@ export function NocDenseDashboard() {
           </div>
         </div>
 
-        <div className={`${card} flex flex-col justify-between`}>
-          <div className="flex items-center justify-between">
+        <button
+          type="button"
+          data-testid="kpi-weak"
+          onClick={() => setWeakOpen(true)}
+          className={`${card} flex flex-col justify-between text-left cursor-pointer hover:bg-muted/40 focus-visible:outline-2 focus-visible:outline-ring`}
+          aria-label="Lihat pelanggan sinyal lemah"
+        >
+          <div className="flex items-center justify-between w-full">
             <span className="text-[10px] uppercase font-semibold text-muted-foreground tracking-wider">
               Sinyal Lemah
             </span>
@@ -262,7 +285,44 @@ export function NocDenseDashboard() {
               style={{ width: `${Math.min(100, weakSignalCount * 5)}%` }}
             ></div>
           </div>
-        </div>
+        </button>
+        <Dialog open={weakOpen} onOpenChange={setWeakOpen}>
+          <DialogContent data-testid="weak-dialog" className="max-w-md">
+            <DialogHeader>
+              <DialogTitle>Pelanggan sinyal lemah</DialogTitle>
+              <DialogDescription>
+                Online dengan Rx ≤ {WEAK_OPTICAL_DBM} dBm, terlemah dulu.
+              </DialogDescription>
+            </DialogHeader>
+            <ul className="max-h-[60vh] space-y-1 overflow-y-auto text-xs">
+              {weakCustomers.length === 0 ? (
+                <li className="text-muted-foreground">Tidak ada.</li>
+              ) : (
+                weakCustomers.map((c) => (
+                  <li
+                    key={c.id}
+                    className="flex items-center justify-between gap-2 rounded border border-border bg-muted/50 p-1.5"
+                  >
+                    <div className="min-w-0">
+                      <Link
+                        href={`/app/pelanggan/${c.id}`}
+                        className="block truncate font-semibold hover:underline"
+                      >
+                        {c.name}
+                      </Link>
+                      <span className="block truncate text-[10px] text-muted-foreground">
+                        {c.odpName || c.pppoeUsername}
+                      </span>
+                    </div>
+                    <span className="shrink-0 font-mono font-bold">
+                      {c.opticalPowerDbm.toFixed(1)} dBm
+                    </span>
+                  </li>
+                ))
+              )}
+            </ul>
+          </DialogContent>
+        </Dialog>
 
         <div className={`${card} flex flex-col justify-between`}>
           <div className="flex items-center justify-between">

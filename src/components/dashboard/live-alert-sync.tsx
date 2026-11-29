@@ -27,7 +27,8 @@ const RETRY_MS = 5_000;
 const PAGE_LIMIT = 200;
 
 async function getAlerts(query: string): Promise<LiveAlertItem[]> {
-  const res = await fetch(`/api/alerts?${query}`);
+  // Sinyal optik lemah tidak masuk Alert/notif; ia hanya tampil di Deteksi Anomali.
+  const res = await fetch(`/api/alerts?${query}&exclude=optical`);
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const json = (await res.json()) as { data?: LiveAlertItem[] };
   return json.data ?? [];

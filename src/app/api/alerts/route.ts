@@ -81,6 +81,10 @@ export const GET = (request: Request) =>
     if (type && !(alertKinds as readonly string[]).includes(type))
       throw new ApiError(400, "INVALID_QUERY", "Parameter type tidak valid.");
 
+    const excludeType = params.get("exclude") || undefined;
+    if (excludeType && !(alertKinds as readonly string[]).includes(excludeType))
+      throw new ApiError(400, "INVALID_QUERY", "Parameter exclude tidak valid.");
+
     const severity = params.get("severity") || undefined;
     if (severity && !(alertSeverities as readonly string[]).includes(severity))
       throw new ApiError(
@@ -97,6 +101,7 @@ export const GET = (request: Request) =>
     const { items, total } = await getAlertsList({
       status,
       type,
+      excludeType,
       severity,
       from,
       to,

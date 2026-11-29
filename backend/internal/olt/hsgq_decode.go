@@ -93,8 +93,10 @@ func normalizeState(s string) string {
 	switch strings.ToLower(strings.TrimSpace(s)) {
 	case "online", "up", "working", "ok":
 		return "online"
-	case "los", "dying-gasp", "dyinggasp", "loss":
+	case "los", "loss":
 		return "los"
+	// Dying gasp = ONU mati listrik, bukan kabel putus; jangan dilabeli LOS.
+	// "offline" tanpa LOS dibaca sebagai mati lampu/ONT mati.
 	default:
 		return "offline"
 	}

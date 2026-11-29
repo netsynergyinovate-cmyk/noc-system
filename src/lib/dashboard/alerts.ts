@@ -110,6 +110,10 @@ export interface AlertLocation {
 }
 
 export interface ActiveAlert extends Anomaly {
+  // Penyebab offline dari bukti OLT (fiber | power | pppoe | unknown); hanya
+  // alert offline pelanggan dari data nyata.
+  offlineCause?: string | null;
+  offlineEvidence?: string | null;
   endedAt: null;
   location: AlertLocation;
   detectedAt: number;

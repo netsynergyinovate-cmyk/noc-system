@@ -40,6 +40,8 @@ export interface LiveAlertItem {
   endTimeUncertaintySeconds: number | null;
   handledBy: string | null;
   opticalPowerDbm?: number | null;
+  offlineCause?: string | null;
+  offlineEvidence?: string | null;
   cpuLoad?: number | null;
   queueUpRatio?: number | null;
   queueDownRatio?: number | null;
@@ -147,6 +149,8 @@ export function toLiveActiveAlerts(
       detectedAt: item.detectedAt,
       timeSource: source(item.timeSource, "poll"),
       timeUncertaintySeconds: item.timeUncertaintySeconds,
+      offlineCause: item.offlineCause ?? null,
+      offlineEvidence: item.offlineEvidence ?? null,
     });
   }
   // Alert yang diduga satu sebab dikelompokkan (ODP, router, dst).

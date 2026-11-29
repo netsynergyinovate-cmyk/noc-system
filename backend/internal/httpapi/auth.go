@@ -296,7 +296,7 @@ func (a *AuthAPI) handleAdminSetUserPassword(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	_, role, ok := a.getUserAndRoleFromReq(r)
-	if !ok || (role != "superadmin" && role != "admin") {
+	if !ok || !roleIn(role, "superadmin", "admin", "developer") {
 		forbidden(w)
 		return
 	}
@@ -314,8 +314,8 @@ func (a *AuthAPI) handleAdminSetUserPassword(w http.ResponseWriter, r *http.Requ
 		writeJSON(w, http.StatusInternalServerError, errorResponse{Error: "database_error", Message: "Gagal memeriksa pengguna"})
 		return
 	}
-	callerIsSuper := strings.Contains(role, "superadmin")
-	targetIsSuper := strings.Contains(targetUser.Role, "superadmin")
+	callerIsSuper := roleIn(role, "superadmin", "developer")
+	targetIsSuper := roleIn(targetUser.Role, "superadmin", "developer")
 	if targetIsSuper && !callerIsSuper {
 		writeJSON(w, http.StatusForbidden, errorResponse{Error: "forbidden", Message: "Hanya Super Admin yang dapat mengubah sandi Super Admin"})
 		return
@@ -345,7 +345,7 @@ func (a *AuthAPI) handleAdminCreateUser(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	_, role, ok := a.getUserAndRoleFromReq(r)
-	if !ok || (role != "superadmin" && role != "admin") {
+	if !ok || !roleIn(role, "superadmin", "admin", "developer") {
 		forbidden(w)
 		return
 	}
@@ -359,7 +359,7 @@ func (a *AuthAPI) handleAdminCreateUser(w http.ResponseWriter, r *http.Request) 
 		writeJSON(w, http.StatusInternalServerError, errorResponse{Error: "internal_error", Message: "Gagal memproses kata sandi"})
 		return
 	}
-	callerIsSuper := strings.Contains(role, "superadmin")
+	callerIsSuper := roleIn(role, "superadmin", "developer")
 	if req.Role == "" {
 		req.Role = "user"
 	}
@@ -802,6 +802,18 @@ func identityFrom(ctx context.Context) (auth.Identity, bool) {
 func unauthorized(w http.ResponseWriter) {
 	w.Header().Set("WWW-Authenticate", "Bearer")
 	writeJSON(w, http.StatusUnauthorized, errorResponse{Error: "unauthorized"})
+}
+
+// roleIn: peran bisa berisi beberapa nilai dipisah koma (mis. "admin,developer").
+func roleIn(role string, names ...string) bool {
+	for _, r := range strings.Split(role, ",") {
+		for _, n := range names {
+			if strings.EqualFold(strings.TrimSpace(r), n) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func forbidden(w http.ResponseWriter) {

@@ -162,7 +162,10 @@ async function applyUiJson() {
   if (!uiJson) return;
 
   const { docs, prefixes } = flattenUi(uiJson);
-  const patterns = prefixes.map((p) => "^" + p.replace(/\./g, "\\.") + "\\.");
+  // (\.|$): kunci skalar seperti ui.pageSize ikut dihapus dulu, jadi tidak dobel.
+  const patterns = prefixes.map(
+    (p) => "^" + p.replace(/\./g, "\\.") + "(\\.|$)",
+  );
   const script = `
     const docs = ${JSON.stringify(docs)};
     const patterns = ${JSON.stringify(patterns)};
@@ -171,6 +174,9 @@ async function applyUiJson() {
     print("BACKUP:" + JSON.stringify(old));
     db.config.deleteMany({ _id: re });
     if (docs.length) db.config.insertMany(docs);
+    // UI GenieACS menyimpan config di cache sampai kunci ini kedaluwarsa (~1 jam);
+    // menghapusnya membuat perubahan langsung tampil, sama seperti API GenieACS.
+    db.cache.deleteOne({ _id: "ui-local-cache-hash" });
     const now = db.config.find({ _id: re }).toArray();
     print("COUNT:" + now.length);
   `;

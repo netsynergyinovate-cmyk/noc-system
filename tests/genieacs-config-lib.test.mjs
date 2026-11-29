@@ -52,6 +52,13 @@ test("flattenUi menolak kunci tingkat atas dan nilai yang tidak sah", () => {
   assert.throws(() => flattenUi({ "ui.index": [{ a: null }] }));
 });
 
+test("flattenUi: kunci skalar ui.pageSize jadi satu dokumen angka", () => {
+  const { docs, prefixes } = flattenUi({ "ui.pageSize": 100 });
+  assert.deepEqual(prefixes, ["ui.pageSize"]);
+  assert.deepEqual(docs, [{ _id: "ui.pageSize", value: "100" }]);
+  assert.equal(map(flattenUi(ui).docs)["ui.pageSize"], "100");
+});
+
 test("ui.json nyata: kolom Devices memakai virtual parameter yang ADA di repo", () => {
   const vparams = new Set(
     readdirSync(

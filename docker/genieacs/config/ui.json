@@ -1,6 +1,9 @@
 {
   "_catatan": "Konfigurasi UI GenieACS (halaman Devices dan detail perangkat). Diratakan jadi kunci 'ui.index.0.label' dst. oleh scripts/genieacs-apply-config.mjs. Nilai 'parameter' dan isi 'parameters' ditulis apa adanya (ekspresi GenieACS); string lain dikutip jadi literal. Kolom memakai VirtualParameters (docker/genieacs/config/virtual_parameters).",
 
+  "_pageSize": "Baris per halaman Devices (bawaan GenieACS 10). 100 supaya semua modem tampil tanpa klik More.",
+  "ui.pageSize": 100,
+
   "ui.index": [
     { "label": "PON", "parameter": "VirtualParameters.ponType" },
     {

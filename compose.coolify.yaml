@@ -82,6 +82,12 @@ services:
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:3000}
       # Fitur CPE di backend Go membaca GenieACS lewat NBI (antar-kontainer).
       GENIEACS_NBI_URL: http://genieacs:7557
+      # Ikat profil TR-069 ke SEMUA ONU online yang belum terikat (backend MENULIS ke OLT),
+      # supaya semua modem terdaftar di GenieACS. Profil OLT_TR069_PROFILE_ID harus sudah
+      # ada di OLT; bila belum, backend hanya mencatat peringatan. Isi off untuk mematikan.
+      OLT_TR069_AUTOBIND: ${OLT_TR069_AUTOBIND:-all}
+      OLT_TR069_PROFILE_ID: ${OLT_TR069_PROFILE_ID:-1}
+      OLT_TR069_MAX_PER_ROUND: ${OLT_TR069_MAX_PER_ROUND:-5}
       SYSLOG_ADDR: 0.0.0.0:5514
       NETFLOW_ADDR: :2055
     depends_on:

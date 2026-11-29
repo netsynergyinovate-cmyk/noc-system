@@ -10,8 +10,9 @@
 //   GENIEACS_NBI_URL=http://host:7557 npm run genieacs:config
 //   GENIEACS_MONGO_CONTAINER=nama-kontainer-mongo  (bawaan noc-genieacs-genieacs-mongo-1)
 //
-// Hanya menyentuh yang ada di repo. "default", "bootstrap" dan "inform" bawaan
-// GenieACS tidak diubah. ui.json MENGGANTI seluruh kunci ui.index, ui.filters dan
+// Hanya menyentuh yang ada di repo. "default" dan "bootstrap" bawaan GenieACS
+// tidak diubah; "inform" ada di repo tanpa PeriodicInformTime (lihat
+// provisions/inform.js). ui.json MENGGANTI seluruh kunci ui.index, ui.filters dan
 // ui.device; isi lamanya dicadangkan dulu ke docker/genieacs/config/.backup/.
 import { spawnSync, execSync } from "node:child_process";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";

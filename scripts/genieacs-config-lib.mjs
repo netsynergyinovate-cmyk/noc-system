@@ -48,7 +48,7 @@ export function flattenUi(json) {
   const prefixes = [];
   for (const [top, v] of Object.entries(json)) {
     if (top.startsWith("_")) continue;
-    if (!/^ui\.[a-z]+$/.test(top))
+    if (!/^ui\.[a-zA-Z]+$/.test(top))
       throw new Error(`kunci tingkat atas tidak sah: ${top}`);
     prefixes.push(top);
     walk(v, top, top, false, docs);

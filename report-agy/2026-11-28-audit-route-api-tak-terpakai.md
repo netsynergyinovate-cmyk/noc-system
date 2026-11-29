@@ -73,7 +73,7 @@ Dari 19 route awal: 2 route netflow sudah dihapus bersama kelompok A, dan `segme
 | `POST /api/olts/[id]/onus/[pon]/[onu]/description` | Proxy ke endpoint Go yang sama. Nama ONU disinkron lewat `onu-names` |
 | `POST /api/cpe/[id]/reboot` | Go `POST /api/v1/cpe/devices/{id}/reboot`. Versi Next.js memakai antrean `cpe_tasks` lama |
 | `GET /api/billing/history` | Proxy ke Go dengan cadangan data tiruan. Halaman billing memakai `/api/billing/runsnet` |
-| `POST /api/map/routes/connect`, `GET /api/map/routes/[id]/tail` | Fungsi yang sama ada di `map-infrastructure.service.ts`. Peta aktif memakai `/api/peta/*` |
+| `POST /api/map/routes/connect`, `GET /api/map/routes/[id]/tail` | Tidak ada pemanggil route. Fungsinya (`connectOdp`, `getLastOdpInRoute` di `route.service.ts`) tetap dipakai `map-infrastructure.service.ts` untuk menyambung ODP baru ke ujung jalur, jadi fungsinya **tidak** dihapus |
 | `GET /api/routers/[id]/service` | Tidak dipakai. Membuka koneksi REST sendiri ke router, padahal aturannya semua baca router lewat gateway Go |
 
 ### B3. Fitur yang belum disambung ke UI (keputusan produk)
@@ -83,9 +83,16 @@ Dari 19 route awal: 2 route netflow sudah dihapus bersama kelompok A, dan `segme
 | `GET /api/audit/export` | Ekspor CSV jejak aktivitas. Halaman audit masih tiruan | Hapus; bila audit live, ekspor dibuat di Go |
 | `GET /api/customers/[id]/cpe/hosts` | Membaca cache tugas `list_hosts` dari `cpe_tasks`. Tidak ada kode yang membuat tugas `list_hosts` | Hapus; datanya tidak pernah terisi |
 
-Bila B1–B3 dihapus semua: 16 route, sekitar 1.650 baris (811 baris route, 775 baris service sheets, 49 baris setup-gate dan test-nya), dan dua dependensi npm (±254 MB `node_modules`) hilang.
+**Status 2026-11-29: B1–B3 sudah dihapus di PR #4.** Yang hilang:
+- 16 route (811 baris).
+- `google-sheets-live-agent.ts` (775 baris).
+- `lib/dashboard/setup-gate.ts` dan test-nya (49 baris).
+- `connectOdpSchema` di `validators/route.ts`.
+- Dependensi `googleapis` dan `@google/genai`. `npm uninstall` membuang 49 paket (±254 MB `node_modules`).
+
 `npm ci` di build image jadi lebih cepat. Ukuran image `app` hampir tidak berubah, karena `googleapis` sudah
-di-deep-import (PR #3).
+di-deep-import (PR #3). `executeOnboardingMikrotikTest` sengaja dibiarkan. Setelah route-nya hilang, fungsi itu
+hanya dipakai `tests/onboarding-mikrotik-api.test.mjs`, jadi masuk kelompok C.
 
 ## C. Hanya dipakai test atau skrip (39)
 

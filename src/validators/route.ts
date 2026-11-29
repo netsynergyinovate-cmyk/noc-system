@@ -13,11 +13,3 @@ export const createRouteSchema = z.object({
 });
 
 export type CreateRouteInput = z.infer<typeof createRouteSchema>;
-
-export const connectOdpSchema = z.object({
-  childId: z.string().trim().min(1, "childId wajib diisi."),
-  parentId: z.string().trim().min(1, "parentId wajib diisi."),
-  routeId: z.string().trim().min(1, "routeId wajib diisi."),
-});
-
-export type ConnectOdpInput = z.infer<typeof connectOdpSchema>;

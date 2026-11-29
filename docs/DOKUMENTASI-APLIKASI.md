@@ -339,7 +339,7 @@ ditambah endpoint naik-peran → RBAC praktis tidak berlaku. Rincian di [10.1](#
 | `billing` | sync Go = `billing:manage`; `runsnet/sync`, `mismatches/*` = sesi | Tidak konsisten |
 | `cpe` | baca sesi; tulis `cpe:manage` | Baik |
 | `customers` | sesi; `sync-billing-names` **GET mengubah data** | |
-| `deploy/*` | `health`, `env-validation` **tanpa auth**; `backups`, `rollback-history` sesi | |
+| `deploy/*` | `health` **tanpa auth**; `backups`, `rollback-history` sesi | |
 | `devices` | sesi; `test` = `router:manage` | |
 | `infrastructure/*`, `map/*` (peta lama) | **semua sesi, termasuk mutasi** | Kandidat hapus |
 | `peta/*` (peta baru) | baca sesi; tulis `map:manage` | Baik |
@@ -351,7 +351,7 @@ ditambah endpoint naik-peran → RBAC praktis tidak berlaku. Rincian di [10.1](#
 | `realtime` | ticket sesi; `stream` (SSE) data mock, tidak dipakai | |
 | `settings/mode`, `settings/role` | **sesi saja** | **Kritis** |
 | `thresholds` | GET sesi; tulis `threshold:manage` | Baik |
-| `traffic`, `dashboard/metrics`, `setup/status`, `config/status` | sesi | |
+| `traffic`, `config/status` | sesi | |
 | `v1/data` | sesi / API key | Ekspor tabel allowlist (termasuk nomor WA, audit) |
 | `whatsapp` | `send` sesi; recipients/retry `threshold:manage` (izin salah) | UI tidak memakai |
 | `health` | tanpa auth (liveness) | Aman |
@@ -675,7 +675,7 @@ Centang `[x]` = sudah nyata di kode. `[ ]` = belum / masih tiruan. Gunakan bagia
   `alignment`, `onboarding/integrations`, `tutorial/content`, `deploy/backups`, `deploy/rollback-history`.
 - Izin salah resource: migrasi pakai `router:manage`; WA pakai `threshold:manage`; `GET /api/audit` tanpa `audit:read`.
 - GET yang mengubah data (lolos cek Origin): `GET /api/customers/sync-billing-names`, GET yang menjalankan DDL.
-- Tanpa auth: `deploy/health`, `deploy/env-validation` (membocorkan info).
+- Tanpa auth: `deploy/health`.
 - Banyak mutasi tanpa Zod: `settings/*`, `seed`, `deploy/*`, `onboarding/integrations`, `tutorial`, `alignment`, `routers/[id]/ping`.
 - State hanya di memori (hilang saat restart): resolusi selisih billing, override integrasi, daftar snapshot backup.
 
@@ -686,7 +686,7 @@ Centang `[x]` = sudah nyata di kode. `[ ]` = belum / masih tiruan. Gunakan bagia
 | 3 peta | `components/peta/*` (dipakai), `components/map/*` (`network-map.tsx` 4.183 baris, `/app/topologi`), `customer-map.tsx` (dashboard); `coverage-map.tsx` yatim |
 | Uji koneksi router | `/setup`, `/app/router/new`, `/app/router/test`, `/app/pengaturan/perangkat` |
 | Billing | Go `billing_*` vs Next.js `runsnet_*`; `billing-board.tsx` + subtree `billing-*` yatim |
-| API tanpa pemakai | ±20 route `/api/map/*`, `/api/infrastructure*`, `/api/devices/{status,hierarchy/tree}`, `/api/config/status`, `/api/setup/status`, `/api/onboarding/{gate,tips,mikrotik/test}`, `/api/olts/test`, `/api/notes`, `/api/snap` |
+| API tanpa pemakai | ±20 route `/api/map/*`, `/api/infrastructure*`, `/api/devices/{status,hierarchy/tree}`, `/api/config/status`, `/api/olts/test`, `/api/notes`, `/api/snap` |
 | API ada, UI masih mock | `/api/migrations*`, `/api/export`, `/api/alignment*`, `/api/transfer*`, `/api/seed*`, `/api/whatsapp/*`, `/api/anomalies*`, `/api/alerts/[id]/{ticket,notify}` |
 | Service yatim | lihat [6.3](#63-service-penting) |
 | Dependensi tak dipakai | `leafer-ui` (tidak diimpor di `src/`) |

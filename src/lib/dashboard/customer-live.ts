@@ -18,6 +18,11 @@ export interface CustomerLiveStatus {
   informAt: number | null;
   /** Label umur bacaan modem yang tidak sedang inform, mis. "per 7 jam lalu"; null bila bacaannya segar. */
   staleNote: string | null;
+  /** Posisi ONU di OLT dari backend Go; null/kosong bila ONU belum dipetakan. */
+  oltName?: string | null;
+  ponIndex?: number | null;
+  onuIndex?: number | null;
+  onuStatus?: string | null;
 }
 
 export interface LiveCustomerInput {

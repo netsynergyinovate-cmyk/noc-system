@@ -303,7 +303,7 @@ const (
 	COALESCE(NULLIF(a.location_name, ''), NULLIF(a.location_odp, ''), NULLIF(a.location_address, ''), c.name, r.name, ''),
 	EXTRACT(EPOCH FROM a.detected_at)::bigint, count(*) OVER ()::int
 	FROM alerts a LEFT JOIN customers c ON c.id = a.customer_id LEFT JOIN routers r ON r.id = a.router_id
-	WHERE a.status = 'active' ORDER BY a.started_at DESC LIMIT $1`
+	WHERE a.status = 'active' AND a.type <> 'optical' ORDER BY a.started_at DESC LIMIT $1`
 )
 
 // readDB memperbarui bagian database. Gagal: bagian lama tetap, ok=false.

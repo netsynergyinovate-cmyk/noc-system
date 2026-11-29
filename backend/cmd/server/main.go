@@ -272,7 +272,15 @@ func run() error {
 		Source: manager,
 		Rules:  engine.MakeRules(thresholds),
 		Sink: func(events []engine.Event) {
-			publishEvents(wire.NewEvents(events))
+			// Sinyal optik lemah hanya disimpan (tampil di Deteksi Anomali);
+			// tidak didorong ke dashboard sebagai alert/notif.
+			live := make([]engine.Event, 0, len(events))
+			for _, e := range events {
+				if e.Kind != "optical" {
+					live = append(live, e)
+				}
+			}
+			publishEvents(wire.NewEvents(live))
 			if alertWriter != nil {
 				saveCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 				defer cancel()
@@ -393,7 +401,9 @@ func run() error {
 					"alarm_type": alarm.Type,
 				},
 			}
-			publishEvents([]wire.Event{wireEvt})
+			if alertType != "optical" {
+				publishEvents([]wire.Event{wireEvt})
+			}
 		})
 		if syslogDB != nil {
 			// Semua baris dari router dikenal disimpan untuk diagnosa pelanggan

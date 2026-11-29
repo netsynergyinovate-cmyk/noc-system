@@ -1,5 +1,15 @@
 import "server-only";
-import { and, count, desc, eq, gte, isNotNull, isNull, lte } from "drizzle-orm";
+import {
+  and,
+  count,
+  desc,
+  eq,
+  gte,
+  isNotNull,
+  isNull,
+  lte,
+  ne,
+} from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
 import { db } from "@/db";
 import {
@@ -34,6 +44,8 @@ export type AlertListStatus = "active" | "resolved" | "all";
 export interface AlertListOptions {
   status?: AlertListStatus;
   type?: string;
+  /** Jenis yang disembunyikan (halaman Alert tidak menampilkan "optical"). */
+  excludeType?: string;
   severity?: string;
   /** Detik epoch. Dibandingkan dengan startedAt (endedAt untuk resolved). */
   from?: number;
@@ -64,6 +76,9 @@ export interface AlertItem {
   // Angka terukur yang ditulis rule engine di kolom detail. Null bila alert itu
   // memang tidak membawa ukuran (mis. offline) atau baris lama tanpa detail.
   opticalPowerDbm: number | null;
+  /** Penyebab offline dari bukti OLT (fiber | power | pppoe | unknown), kolom detail. */
+  offlineCause: string | null;
+  offlineEvidence: string | null;
   cpuLoad: number | null;
   queueUpRatio: number | null;
   queueDownRatio: number | null;
@@ -117,6 +132,12 @@ function toItem(r: AlertRow): AlertItem {
     handledAt: sec(r.handledAt),
     // Angka saat alert dibuat rule engine (kolom detail), bukan hitungan ulang.
     opticalPowerDbm: num(r.detail?.opticalPowerDbm),
+    offlineCause:
+      typeof r.detail?.offlineCause === "string" ? r.detail.offlineCause : null,
+    offlineEvidence:
+      typeof r.detail?.offlineEvidence === "string"
+        ? r.detail.offlineEvidence
+        : null,
     cpuLoad: num(r.detail?.cpuLoad),
     queueUpRatio: num(r.detail?.upRatio),
     queueDownRatio: num(r.detail?.downRatio),
@@ -152,6 +173,8 @@ function mockItems(nowSec: number): AlertItem[] {
     message: null,
     handledAt: null,
     opticalPowerDbm: null,
+    offlineCause: null,
+    offlineEvidence: null,
     cpuLoad: null,
     queueUpRatio: null,
     queueDownRatio: null,
@@ -218,6 +241,7 @@ function listFromMock(
       if (status === "active" && a.endedAt !== null) return false;
       if (status === "resolved" && a.endedAt === null) return false;
       if (o.type && a.type !== o.type) return false;
+      if (o.excludeType && a.type === o.excludeType) return false;
       if (o.severity && a.severity !== o.severity) return false;
       if (o.from !== undefined && sortKey(a) < o.from) return false;
       if (o.to !== undefined && sortKey(a) > o.to) return false;
@@ -243,6 +267,8 @@ export async function getAlertsList(
   if (status === "active") conds.push(isNull(alerts.endedAt));
   if (status === "resolved") conds.push(isNotNull(alerts.endedAt));
   if (options.type) conds.push(eq(alerts.type, options.type as never));
+  if (options.excludeType)
+    conds.push(ne(alerts.type, options.excludeType as never));
   if (options.severity)
     conds.push(eq(alerts.severity, options.severity as never));
   if (options.from !== undefined)

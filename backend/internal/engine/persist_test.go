@@ -52,8 +52,12 @@ func alertEv(kind string, active bool) Event {
 func TestStartInsertsWhenNoActiveAlertExists(t *testing.T) {
 	db := &recordingExec{rows: []int64{0}} // sentuhan 0 baris -> buat baru
 	NewAlertWriter(db, persistLogger).Record(context.Background(), []Event{alertEv("offline", true)})
-	if len(db.calls) != 2 {
-		t.Fatalf("harus sentuh lalu sisip, got %d panggilan", len(db.calls))
+	// sentuh, sisip, lalu tulis penyebab offline (alert offline pelanggan)
+	if len(db.calls) != 3 {
+		t.Fatalf("harus sentuh, sisip, lalu penyebab; got %d panggilan", len(db.calls))
+	}
+	if db.calls[2].sql != offlineCauseSQL || db.calls[2].args[0] != "22222222-2222-2222-2222-222222222222" {
+		t.Errorf("panggilan ketiga harus menulis penyebab offline: %q %v", db.calls[2].sql, db.calls[2].args)
 	}
 	if !strings.Contains(db.calls[0].sql, "UPDATE alerts") || !strings.Contains(db.calls[1].sql, "INSERT INTO alerts") {
 		t.Fatalf("urutan SQL salah: %q / %q", db.calls[0].sql, db.calls[1].sql)

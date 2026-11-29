@@ -44,6 +44,13 @@ import {
   incidentSeverityLabels,
 } from "@/lib/dashboard/incidents";
 import { AlertPlace } from "./alert-place";
+
+const offlineCauseLabels: Record<string, string> = {
+  fiber: "Kabel putus / LOS",
+  power: "Mati lampu / ONT mati",
+  pppoe: "PPPoE tidak terhubung",
+  unknown: "Penyebab belum pasti",
+};
 import { AlertTime } from "./alert-time";
 import {
   HandledNotice,
@@ -158,6 +165,20 @@ export function AlertCardList({
                     <p className="text-muted-foreground">
                       {describeAnomaly(alert)}
                     </p>
+                    {alert.offlineEvidence && (
+                      <p
+                        data-testid="offline-cause"
+                        data-cause={alert.offlineCause ?? "unknown"}
+                        className="mt-0.5"
+                      >
+                        <span className="font-semibold">
+                          {offlineCauseLabels[alert.offlineCause ?? "unknown"] ??
+                            "Penyebab belum pasti"}
+                          :
+                        </span>{" "}
+                        {alert.offlineEvidence}
+                      </p>
+                    )}
                     <div className="mt-0.5">
                       <AlertPlace location={alert.location} />
                     </div>

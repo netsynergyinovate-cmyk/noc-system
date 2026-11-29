@@ -83,6 +83,32 @@ WHERE status = 'active'
   AND detail->>'pon' = $2
   AND detail->>'onu' = $3`
 
+// Penyebab offline dari bukti OLT terakhir untuk ONU pelanggan: LOS = kabel
+// putus/tanpa cahaya; ONU offline tanpa LOS = mati listrik (dying gasp) atau
+// ONT dimatikan; ONU masih online di OLT tapi PPPoE putus = masalah PPPoE/modem.
+// Data OLT lebih tua dari 10 menit atau ONU belum dipetakan = tidak dipastikan.
+const offlineCauseSQL = `UPDATE alerts a SET detail = a.detail || jsonb_build_object(
+  'offlineCause', x.cause, 'offlineEvidence', x.evidence)
+FROM (
+  SELECT
+    CASE WHEN u.id IS NULL OR now() - u.captured_at > interval '10 minutes' THEN 'unknown'
+         WHEN u.status = 'los' THEN 'fiber'
+         WHEN u.status = 'online' THEN 'pppoe'
+         ELSE 'power' END AS cause,
+    CASE WHEN u.id IS NULL THEN 'ONU belum dipetakan ke pelanggan ini; penyebab tidak dapat dipastikan.'
+         WHEN now() - u.captured_at > interval '10 minutes' THEN 'Data OLT lebih dari 10 menit; penyebab tidak dapat dipastikan.'
+         WHEN u.status = 'los' THEN 'OLT melaporkan LOS (tanpa cahaya): kabel putus atau konektor lepas.'
+           || COALESCE(' Rx terakhir ' || to_char(round(u.rx_power::numeric, 1), 'FM990.0') || ' dBm.', '')
+         WHEN u.status = 'online' THEN 'ONU masih online di OLT'
+           || COALESCE(' (Rx ' || to_char(round(u.rx_power::numeric, 1), 'FM990.0') || ' dBm)', '')
+           || ' tetapi sesi PPPoE putus: cek modem atau akun PPPoE.'
+         ELSE 'ONU offline tanpa LOS (dying gasp): kemungkinan mati listrik atau ONT dimatikan.'
+           || COALESCE(' Rx terakhir ' || to_char(round(u.rx_power::numeric, 1), 'FM990.0') || ' dBm.', '')
+         END AS evidence
+  FROM (SELECT 1) one LEFT JOIN olt_onus u ON u.customer_id = $1::uuid
+) x
+WHERE a.status = 'active' AND a.type = 'offline' AND a.customer_id = $1::uuid AND ` + engineSource
+
 // OLTAlarmEvent mewakili alarm dari OLT yang dikirim lewat syslog.
 type OLTAlarmEvent struct {
 	OLTID    string
@@ -192,6 +218,7 @@ func (w *AlertWriter) start(ctx context.Context, e Event, title string) error {
 		return err
 	}
 	if tag.RowsAffected() > 0 {
+		w.annotateCause(ctx, e)
 		return nil
 	}
 	detail := map[string]any{"source": "engine", "eventId": e.ID}
@@ -207,7 +234,21 @@ func (w *AlertWriter) start(ctx context.Context, e Event, title string) error {
 	_, err = w.db.Exec(ctx, insertActiveSQL,
 		e.Kind, nullable(e.RouterID), nullable(e.CustomerID), e.Severity, title,
 		e.StartedAt.UTC(), e.Time.UTC(), pollSeconds[e.Kind], string(raw))
+	if err == nil {
+		w.annotateCause(ctx, e)
+	}
 	return err
+}
+
+// annotateCause menulis penyebab offline ke detail alert pelanggan. Gagal hanya
+// dicatat: alert tetap ada tanpa penyebab.
+func (w *AlertWriter) annotateCause(ctx context.Context, e Event) {
+	if e.Kind != "offline" || e.CustomerID == "" {
+		return
+	}
+	if _, err := w.db.Exec(ctx, offlineCauseSQL, e.CustomerID); err != nil {
+		w.logger.Warn("penyebab offline gagal ditulis", "customer", e.CustomerID, "error", err)
+	}
 }
 
 func (w *AlertWriter) end(ctx context.Context, e Event) error {

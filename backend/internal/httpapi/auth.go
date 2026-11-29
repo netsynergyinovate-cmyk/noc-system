@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -485,6 +486,21 @@ func (a *AuthAPI) getBackendURL(r *http.Request) string {
 	return fmt.Sprintf("%s://%s", scheme, host)
 }
 
+// isGithubDeveloper: login ada di daftar GITHUB_DEVELOPER_LOGINS (dipisah koma).
+// Username GitHub tidak peka huruf besar/kecil. Daftar kosong = tidak ada Developer otomatis.
+func isGithubDeveloper(list, login string) bool {
+	login = strings.TrimSpace(login)
+	if login == "" {
+		return false
+	}
+	for _, l := range strings.Split(list, ",") {
+		if strings.EqualFold(strings.TrimSpace(l), login) {
+			return true
+		}
+	}
+	return false
+}
+
 func (a *AuthAPI) handleGithubLogin(w http.ResponseWriter, r *http.Request) {
 	clientID := strings.TrimSpace(os.Getenv("GITHUB_CLIENT_ID"))
 	frontendURL := a.getFrontendURL(r)
@@ -688,8 +704,17 @@ func (a *AuthAPI) handleGithubCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	u, err := a.users.FindOrCreateOAuthUser(r.Context(), "github", strconv.FormatInt(ghUser.ID, 10), email, name, emailVerified)
+	accountID := strconv.FormatInt(ghUser.ID, 10)
+	var u *store.User
+	developer := isGithubDeveloper(os.Getenv("GITHUB_DEVELOPER_LOGINS"), ghUser.Login)
+	if developer {
+		u, err = a.users.FindOrCreateDeveloperOAuthUser(r.Context(), "github", accountID, email, name)
+	} else {
+		u, err = a.users.FindOrCreateOAuthUser(r.Context(), "github", accountID, email, name, emailVerified)
+	}
 	if err != nil {
+		// Login GitHub dicatat (bukan email) supaya admin tahu username mana yang perlu masuk GITHUB_DEVELOPER_LOGINS.
+		slog.Warn("login github ditolak", "login", ghUser.Login, "developer", developer, "err", err)
 		http.Redirect(w, r, frontendURL+"/sign-in?error="+url.QueryEscape(err.Error()), http.StatusTemporaryRedirect)
 		return
 	}

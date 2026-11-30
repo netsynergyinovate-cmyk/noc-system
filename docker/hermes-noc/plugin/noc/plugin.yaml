@@ -1,0 +1,4 @@
+name: noc
+version: 1.0.0
+description: "Perintah slash NOC (read-only, tanpa model): /alert /router /offline /cek"
+author: "NOC SYSTEM"

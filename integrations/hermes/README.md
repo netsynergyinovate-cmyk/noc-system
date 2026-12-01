@@ -1,0 +1,75 @@
+# Bot WhatsApp pelanggan (Hermes Agent + NOC)
+
+Hybrid sesuai PRD `bot pelanggan.md`: pesan rutin dijawab **rule engine NOC** (cepat, pasti, gratis);
+pesan yang tidak dikenali atau panjang/rumit dijawab **model utama Hermes** (di server:
+`ag/gemini-4-hydrogen-medium` lewat 9router) dengan konteks data pelanggan pengirim itu saja.
+
+Bot ini menumpang di Hermes + nomor WhatsApp yang sama dengan asisten operator NOC (plugin `noc`),
+tanpa pairing ulang:
+
+```
+DM WhatsApp ─► Hermes gateway ─► plugin bot-pelanggan (pre_gateway_dispatch, sebelum auth/agent)
+   operator (WHATSAPP_ALLOWED_USERS) ─► lolos ─► plugin noc + agent (seperti sebelumnya)
+   grup                              ─► lolos (tidak disentuh)
+   NOC_BOT_IGNORE                    ─► diam
+   pelanggan / calon pelanggan       ─► skip, lalu task async ─► POST /api/bot/inbound (NOC)
+        reply ─► dibalas langsung      mute ─► diam      llm ─► model dipanggil plugin, TANPA tools
+```
+
+Pelanggan tidak pernah sampai ke agent, jadi tidak pernah menyentuh tool `terminal`/`file` milik
+operator. Folder plugin sengaja bernama `bot-pelanggan` (< `noc`): Hermes memuat plugin urut abjad
+dan hook pertama yang mengembalikan aksi menang.
+
+| Fitur (PRD) | Status |
+| --- | --- |
+| Layer 1 whitelist & human takeover (FR-09) | `NOC_BOT_IGNORE`; dengan `WHATSAPP_FORWARD_OWNER_MESSAGES=true`, admin yang membalas dari HP bot → bot diam 60 menit; `BOT ON` |
+| Layer 2 kamus sinonim berbobot | `src/lib/bot/engine.ts` (`DICTIONARY`) |
+| Layer 3 state machine, timeout 10 menit, `BATAL` | ya |
+| Layer 4 fallback | model (bukan menu strike); `0`/`ADMIN` = eskalasi + bot diam 60 menit |
+| FR-01 cek tagihan | data RunsNet (`runsnet_invoices`) |
+| FR-02 ganti SSID/sandi | GenieACS, WLAN 1 + WLAN 5 (best-effort) |
+| FR-04 cek gangguan | status online + redaman dari NOC; offline/kritis → notifikasi admin |
+| FR-05 restart modem | GenieACS, maks 1x / 5 menit / pelanggan |
+| FR-06 pasang baru | nama, alamat, paket → notifikasi admin (belum ada tabel registrasi) |
+| FR-10 multi-nomor (maks 3, PIN, kunci 30 menit) | ya; PIN dibuat admin di detail pelanggan |
+| FR-03, FR-07, FR-08 tempo/relokasi/upgrade, tiket | **belum** |
+
+## 1. Sisi NOC (Coolify)
+
+1. Merge ke `noc-system-main`: GitHub Actions membangun image, `migrator` menerapkan migrasi 0049
+   (`bot_pins`, `bot_phones`, `bot_sessions`), lalu Coolify men-deploy.
+2. Env app di Coolify (opsional tapi disarankan, teks resmi yang dipakai bot dan model, `\n` = baris baru):
+   `BOT_BRAND`, `BOT_PAYMENT_INFO`, `BOT_PACKAGE_INFO`.
+3. API key **scope tulis** milik akun ber-izin `cpe:manage` (bot mengganti WiFi & restart modem).
+4. Per pelanggan: `/app/pelanggan/<id>` → kartu **Bot WhatsApp** → **Buat PIN**. Berikan ID
+   (username PPPoE tanpa `@domain`) + PIN ke pelanggan.
+
+## 2. Sisi Hermes (kontainer `hermes-agent`, HERMES_HOME `/opt/data`)
+
+```bash
+# salin plugin ke volume Hermes
+docker cp integrations/hermes/bot-pelanggan <hermes>:/opt/data/plugins/
+# /opt/data/config.yaml: plugins.enabled tambahkan `bot-pelanggan`
+# /opt/data/.env:
+NOC_BOT_API_KEY=noc_...          # opsional; bawaan NOC_API_KEY (harus read-write + cpe:manage)
+NOC_BOT_ADMIN_CHAT=628xxx        # atau ID grup ...@g.us; bawaan WHATSAPP_HOME_CHANNEL
+NOC_BOT_IGNORE=628xxx,628yyy     # nomor pribadi/vendor yang tidak boleh dibalas bot
+# NOC_BOT_URL bawaan = NOC_API_URL; model bawaan = model utama Hermes (NOC_BOT_LLM_* untuk mengganti)
+docker restart <hermes>
+```
+
+Persona model pelanggan ada di `bot-pelanggan/soul.md` (bukan `/opt/data/SOUL.md` milik operator).
+
+## 3. Uji cepat (dari nomor yang BUKAN operator)
+
+- `halo` → menu tamu; `tagihan` → diminta DAFTAR NOMOR.
+- `DAFTAR NOMOR` → ID → PIN → terhubung; nomor utama dapat peringatan bila yang baru jadi anggota.
+- `tagihan`, `gangguan`, `wifi`, `restart` → dijawab rule (tanpa biaya model).
+- Kalimat bebas/panjang → dijawab model, memakai data akun pengirim.
+
+## Batasan
+
+- Nomor operator tidak bisa mencoba alur pelanggan (selalu ke agent operator); uji pakai nomor lain.
+- Riwayat obrolan model disimpan di memori proses (6 giliran, 30 menit), hilang saat Hermes restart.
+- TAMBAH/HAPUS nomor memakai format 62; nomor luar negeri hanya lewat DAFTAR NOMOR.
+- Notifikasi admin hanya teks ke `NOC_BOT_ADMIN_CHAT`; belum ada tabel tiket.

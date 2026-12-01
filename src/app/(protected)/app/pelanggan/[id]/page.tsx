@@ -19,6 +19,8 @@ import { CustomerLiveCapturePanel } from "@/components/dashboard/customer-live-c
 import { CustomerCpeSummary } from "@/components/dashboard/customer-cpe-summary";
 import { DiagnoseButton } from "@/components/dashboard/diagnose-button";
 import { DiagnosticHistory } from "@/components/dashboard/diagnostic-history";
+import { CustomerBotAccessCard } from "@/components/dashboard/customer-bot-access-card";
+import { Can } from "@/components/access";
 import { requireSession } from "@/lib/session";
 import { getCustomerHealth } from "@/lib/dashboard/health";
 import { mapFocusHref } from "@/lib/dashboard/map-focus";
@@ -226,6 +228,9 @@ export default async function CustomerDetailPage({
         </Card>
 
         <CustomerCpeSummary customer={customer} />
+        <Can permissions={{ cpe: ["manage"] }}>
+          <CustomerBotAccessCard customerId={detail.id} billingId={billingId} />
+        </Can>
       </div>
 
       <CustomerTrafficPanel customerId={detail.id} />

@@ -79,6 +79,8 @@ Persona model pelanggan ada di `bot-pelanggan/soul.md` (bukan `/opt/data/SOUL.md
 - `/operator` — daftar nomor operator WhatsApp; `/operator tambah 08xxx`, `/operator hapus 08xxx`
   (menyimpan `WHATSAPP_ALLOWED_USERS` di `.env` Hermes dan berlaku seketika; operator terakhir tidak bisa dihapus).
   Nomor yang dihapus dilayani sebagai pelanggan/tamu, cara mudah menguji alur pelanggan.
+- **💬 Sesi admin** (⚙️ Pengaturan) — chat yang sedang ditangani petugas: tombol **✅ Tutup sesi** (bot aktif
+  lagi, pelanggan diberi tahu lewat WA) dan **⏸ Ambil alih nomor** (bot diam 60 menit), lewat `GET/POST /api/bot/sessions`.
 - `/nomorbot <ID>` — nomor terhubung ke pelanggan; `/nomorbot tambah <ID> 08xxx` (langsung, tanpa izin nomor utama);
   `/nomorbot hapus 08xxx` (lewat `GET/POST/DELETE /api/bot/phones`).
 

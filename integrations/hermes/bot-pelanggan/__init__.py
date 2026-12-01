@@ -199,8 +199,12 @@ LBL_OP, LBL_NB = "\U0001f4f1 Operator WA", "\U0001f465 Nomor bot pelanggan"  # j
 LBL_OP_ADD, LBL_CANCEL, LBL_HOME = "➕ Tambah operator", "✖️ Batal", "\U0001f3e0 Menu"
 LBL_SET = "⚙️ Pengaturan"  # tombol di menu utama plugin noc (aksi ext:set)
 # Label tombol milik plugin noc (dipetakan di sana): notifikasi WA & kelola grup.
-SET_ROWS = [[LBL_OP, LBL_NB], ["\U0001f514 Notifikasi WA", "\U0001f465 Kelola grup"], [LBL_HOME]]
+LBL_SES, LBL_SES_TAKE, PFX_SES_CLOSE = "\U0001f4ac Sesi admin", "⏸ Ambil alih nomor", "✅ Tutup sesi "
+SET_ROWS = [[LBL_OP, LBL_NB], [LBL_SES], ["\U0001f514 Notifikasi WA", "\U0001f465 Kelola grup"], [LBL_HOME]]
 PFX_OP_DEL, PFX_NB_DEL, PFX_NB_ADD = "➖ Hapus operator ", "➖ Lepas nomor ", "➕ Tambah nomor ke "
+RESUMED_TEXT = ("🤖 Sesi dengan petugas sudah selesai, terima kasih sudah menunggu, Kak! 🙏\n"
+                "Asisten otomatis aktif kembali. Ketik *MENU* kalau butuh bantuan lagi ya. 😊")
+_wa_adapter: dict[str, Any] = {}  # adapter WhatsApp, untuk memberi tahu pelanggan saat sesi admin ditutup
 _tg_await: dict[str, tuple[str, str, float]] = {}  # chat -> (jenis input yang ditunggu, argumen, waktu)
 TG_AWAIT_TTL_S = 600
 
@@ -231,8 +235,48 @@ def _nb_rows(code: str) -> list[list[str]]:
     return [*([PFX_NB_DEL + p] for p in phones), [PFX_NB_ADD + code], [LBL_NB, LBL_HOME]]
 
 
-def _tg_menu_step(chat: str, text: str) -> Optional[tuple[str, list[list[str]]]]:
-    """Langkah menu terpandu. None = pesan ini bukan untuk menu bot pelanggan."""
+def _wib(iso: str) -> str:
+    from datetime import datetime, timedelta, timezone
+    t = datetime.fromisoformat(iso.replace("Z", "+00:00")).astimezone(timezone(timedelta(hours=7)))
+    return t.strftime("%H:%M")
+
+
+def _ses_view(note: str = "") -> tuple[str, list[list[str]]]:
+    try:
+        rows = _noc_request("GET", "/api/bot/sessions")["data"]
+    except (urllib.error.URLError, OSError, ValueError) as exc:
+        return f"❌ NOC tidak terjangkau: {exc}", [[LBL_SES_TAKE], [LBL_SET, LBL_HOME]]
+    lines = [f"• {r['phone']}{' — ' + r['name'] if r.get('name') else ''} (bot diam s.d. {_wib(r['pausedUntil'])} WIB)" for r in rows]
+    body = ("💬 Sesi admin — chat yang sedang ditangani petugas:\n" + "\n".join(lines)) if lines \
+        else "💬 Tidak ada chat yang sedang ditangani petugas."
+    return ((note + "\n\n") if note else "") + body, [*([PFX_SES_CLOSE + r["phone"]] for r in rows), [LBL_SES_TAKE], [LBL_SET, LBL_HOME]]
+
+
+def _ses_action(phone: str, action: str) -> Optional[str]:
+    """None bila berhasil, selain itu pesan kesalahan."""
+    try:
+        _noc_request("POST", "/api/bot/sessions", {"phone": phone, "action": action})
+        return None
+    except urllib.error.HTTPError as exc:
+        return f"❌ NOC membalas HTTP {exc.code}."
+    except (urllib.error.URLError, OSError, ValueError) as exc:
+        return f"❌ NOC tidak terjangkau: {exc}"
+
+
+def _tg_menu_step(chat: str, text: str):
+    """Langkah menu terpandu -> (teks, tombol[, [(nomor WA, pesan)]]). None = bukan untuk menu bot pelanggan."""
+    if text == LBL_SES:
+        _tg_await.pop(chat, None)
+        return _ses_view()
+    if text.startswith(PFX_SES_CLOSE):
+        phone = _norm_phone(text[len(PFX_SES_CLOSE):])
+        err = _ses_action(phone, "resume") if phone else "❌ Nomor tidak valid."
+        if err:
+            return _ses_view(err)
+        return (*_ses_view(f"✅ Sesi {phone} ditutup: asisten otomatis aktif lagi dan pelanggan diberi tahu."), [(phone, RESUMED_TEXT)])
+    if text == LBL_SES_TAKE:
+        _tg_await[chat] = ("ses_take", "", time.time())
+        return "Ketik nomor WhatsApp pelanggan yang mau diambil alih (mis. 0812xxxx):", [[LBL_CANCEL]]
     words = text.split()
     cmd = words[0].lower().split("@", 1)[0] if words else ""
     if cmd in ("/operator", "/nomorbot"):  # perintah ketik tetap didukung
@@ -276,6 +320,11 @@ def _tg_menu_step(chat: str, text: str) -> Optional[tuple[str, list[list[str]]]]
         return None
     _tg_await.pop(chat, None)
     kind, arg, _ = pending
+    if kind == "ses_take":
+        phone = _norm_phone(text)
+        err = _ses_action(phone, "pause") if phone else "❌ Nomor tidak valid."
+        return _ses_view(err or f"⏸ Chat {phone} diambil alih: bot diam 60 menit. Balas pelanggan dari HP/WA bot, "
+                                "lalu tekan ✅ Tutup sesi bila selesai.")
     if kind == "op_add":
         return _cmd_operator(["tambah", text]), _op_rows()
     if kind == "nb_id":
@@ -289,6 +338,10 @@ async def _tg_reply(chat: str, text: str) -> None:
             step = await asyncio.to_thread(_tg_menu_step, chat, text)
             if step:
                 await asyncio.to_thread(_tg_send_kb, chat, step[0], step[1])
+                wa = _wa_adapter.get("a")
+                for phone, msg in (step[2] if len(step) > 2 else []):
+                    if wa is not None:
+                        await _send(wa, _jid(phone), msg)
         except Exception as exc:  # noqa: BLE001 - pemilik harus tahu perintahnya gagal
             logger.exception("bot-pelanggan: menu Telegram gagal")
             await asyncio.to_thread(_tg_send_kb, chat, f"❌ Gagal: {exc}", [[LBL_HOME]])
@@ -296,8 +349,8 @@ async def _tg_reply(chat: str, text: str) -> None:
 
 def _is_menu_text(chat: str, text: str) -> bool:
     cmd = text.split()[0].lower().split("@", 1)[0] if text.split() else ""
-    return (cmd in ("/operator", "/nomorbot") or text in (LBL_SET, LBL_OP, LBL_NB, LBL_OP_ADD)
-            or text.startswith((PFX_OP_DEL, PFX_NB_DEL, PFX_NB_ADD))
+    return (cmd in ("/operator", "/nomorbot") or text in (LBL_SET, LBL_OP, LBL_NB, LBL_OP_ADD, LBL_SES, LBL_SES_TAKE)
+            or text.startswith((PFX_OP_DEL, PFX_NB_DEL, PFX_NB_ADD, PFX_SES_CLOSE))
             or (chat in _tg_await and time.time() - _tg_await[chat][2] <= TG_AWAIT_TTL_S and not text.startswith("/")))
 
 
@@ -307,6 +360,9 @@ def _on_telegram(event: Any, gateway: Any) -> Optional[dict[str, Any]]:
     text = (event.text or "").strip()
     if uid not in _tg_owners() or chat != uid or not _is_menu_text(chat, text):
         return None  # bukan menu ini / bukan pemilik di chat pribadi: biarkan plugin noc
+    for platform, adapter in (getattr(gateway, "adapters", None) or {}).items():
+        if getattr(platform, "value", "") == "whatsapp":
+            _wa_adapter["a"] = adapter
     task = asyncio.get_running_loop().create_task(_tg_reply(chat, text))
     _tasks.add(task)
     task.add_done_callback(_tasks.discard)

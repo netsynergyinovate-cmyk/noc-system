@@ -18,3 +18,4 @@ export const botPhoneParamSchema = z.object({ phone });
 const code = z.string().trim().min(2).max(64);
 export const botCodeParamSchema = z.object({ code });
 export const botPhoneAddSchema = z.object({ code, phone }).strict();
+export const botSessionActionSchema = z.object({ phone, action: z.enum(["pause", "resume"]) }).strict();

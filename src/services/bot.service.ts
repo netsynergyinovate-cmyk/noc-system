@@ -13,6 +13,7 @@ import {
 import {
   idleSession,
   MAX_PHONES,
+  PAUSE_MS,
   REQUEST_TIMEOUT_MS,
   runBot,
   type BotDeps,
@@ -187,7 +188,7 @@ function deps(userId: string): BotDeps {
     },
     hash: (v) => createHash("sha256").update(v).digest("hex"),
     config: {
-      brand: env("BOT_BRAND") || "kami",
+      brand: env("BOT_BRAND"),
       paymentInfo: env("BOT_PAYMENT_INFO"),
       packageInfo: env("BOT_PACKAGE_INFO"),
     },
@@ -226,6 +227,29 @@ export async function listBotPhonesAny(customerId: string) {
     .orderBy(asc(botPhones.createdAt));
 }
 
+
+/** Chat yang sedang ditangani petugas (bot diam), terbaru dulu. Nama = pelanggan bila nomornya terhubung. */
+export async function listPausedSessionsAny() {
+  return db
+    .select({ phone: botSessions.phone, pausedUntil: botSessions.pausedUntil, name: customers.name })
+    .from(botSessions)
+    .leftJoin(botPhones, eq(botPhones.phone, botSessions.phone))
+    .leftJoin(customers, eq(customers.id, botPhones.customerId))
+    .where(gt(botSessions.pausedUntil, new Date()))
+    .orderBy(asc(botSessions.pausedUntil));
+}
+
+/** pause: bot diam `PAUSE_MS` di chat itu (petugas mengambil alih). resume: bot aktif lagi seketika. */
+export async function setSessionPauseAny(phone: string, action: "pause" | "resume", userId: string) {
+  const pausedUntil = action === "pause" ? new Date(Date.now() + PAUSE_MS) : null;
+  const values = { phone, state: "idle", data: {}, pausedUntil, updatedAt: new Date() };
+  await db
+    .insert(botSessions)
+    .values(values)
+    .onConflictDoUpdate({ target: botSessions.phone, set: { pausedUntil, state: "idle", data: {}, updatedAt: values.updatedAt } });
+  await db.insert(auditLog).values({ userId, action: `bot_session_${action}`, target: phone, detail: {} });
+  return { phone, pausedUntil };
+}
 
 /** Hapus nomor dari akun mana pun ia terhubung. False bila nomor tidak terdaftar. */
 export async function removeBotPhoneByPhoneAny(phone: string, userId: string) {

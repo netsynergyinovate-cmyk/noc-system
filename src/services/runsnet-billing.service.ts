@@ -1,6 +1,7 @@
 import "server-only";
 import { db } from "@/db";
 import { effectiveBillingStatus } from "@/lib/effective-billing";
+import { env } from "@/lib/env";
 import {
   runsnetCustomers,
   runsnetInvoices,
@@ -1144,4 +1145,37 @@ export async function syncCustomerNamesFromBilling(options?: {
     message: `Berhasil mencocokkan ${matchedCount} dari ${allCoreCustomers.length} pelanggan dengan ID data RunsNet Billing (${updatedCount} diperbarui).`,
     syncedAt: new Date().toISOString(),
   };
+}
+
+const BILLING_NAME_SYNC_INTERVAL_MS = 30 * 60_000;
+// Di globalThis: hot reload dev memuat ulang modul dan akan memulai timer kedua.
+const billingNameSyncState = globalThis as typeof globalThis & {
+  nocBillingNameSync?: { timer: NodeJS.Timeout; busy: boolean };
+};
+
+/**
+ * Menarik pelanggan dari RunsNet berkala lalu mengisi nama dan status di tabel
+ * customers, supaya pelanggan baru (yang diimpor dari router dengan nama = username)
+ * tidak menunggu operator menekan tombol sinkron. Hanya mode live: demo tidak
+ * boleh login ke situs billing.
+ */
+export function startBillingNameSync() {
+  if (billingNameSyncState.nocBillingNameSync) return;
+  const tick = async () => {
+    const s = billingNameSyncState.nocBillingNameSync;
+    if (!s || s.busy || env.DASHBOARD_DATA !== "live") return;
+    s.busy = true;
+    try {
+      const r = await syncCustomerNamesFromBilling({ pullFresh: true });
+      if (r.updatedCount > 0) console.log(`[billing-names] ${r.message}`);
+    } catch (err) {
+      console.error("Sinkron nama pelanggan dari billing gagal:", err);
+    } finally {
+      s.busy = false;
+    }
+  };
+  const timer = setInterval(() => void tick(), BILLING_NAME_SYNC_INTERVAL_MS);
+  timer.unref();
+  billingNameSyncState.nocBillingNameSync = { timer, busy: false };
+  setTimeout(() => void tick(), 60_000).unref();
 }

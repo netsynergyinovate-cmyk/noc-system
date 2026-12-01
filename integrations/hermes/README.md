@@ -87,3 +87,17 @@ Persona model pelanggan ada di `bot-pelanggan/soul.md` (bukan `/opt/data/SOUL.md
 `WHATSAPP_DM_POLICY=pairing` wajib: bawaan bridge (`open`) membuang DM dari nomor di luar
 `WHATSAPP_ALLOWED_USERS` sebelum sampai ke Hermes. Plugin fail-closed: bila error, DM WhatsApp di-skip,
 tidak pernah jatuh ke agent operator.
+
+## Menu Telegram: keyboard di area ketik
+
+Menu plugin `noc` memakai reply keyboard (muncul saat dibutuhkan, tertutup sesudah dipakai); notifikasi
+gangguan tetap tombol inline per pelanggan. Menu utama punya **⚙️ Pengaturan** (Operator WA, Nomor bot
+pelanggan, Notifikasi WA, Kelola grup); Operator WA & Nomor bot pelanggan ditangani `bot-pelanggan` secara
+terpandu (tombol hapus per nomor, tombol tambah lalu ketik nomor, ✖️ Batal).
+
+## Patch di server (bukan kode repo ini; pasang ulang bila image Hermes / plugin noc diganti)
+
+- `patches/patch_whatsapp_bridge_wait.py` — adapter menunggu bridge 60 dtk (bawaan 15 dtk). Root, di kontainer.
+- `patches/patch_noc_keyboard.py <path __init__.py plugin noc> write` — keyboard Telegram + tombol Pengaturan.
+- Plugin `noc`: notifikasi "Server NOC tidak terjangkau" baru dikirim bila mati >= 5 menit (`_NOC_DOWN_AFTER_S`).
+- `.env` Hermes: `WHATSAPP_DM_POLICY=pairing`, `GATEWAY_ALLOW_ALL_USERS=false`.

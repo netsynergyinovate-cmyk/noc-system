@@ -194,31 +194,123 @@ def _cmd_nomorbot(args: list[str]) -> str:
     return TG_HELP
 
 
-async def _tg_reply(adapter: Any, chat: str, cmd: str, args: list[str]) -> None:
-    fn = _cmd_operator if cmd == "/operator" else _cmd_nomorbot
+# Tombol menu di area keyboard Telegram (reply keyboard): menekan tombol = mengirim labelnya sebagai pesan.
+LBL_OP, LBL_NB = "\U0001f4f1 Operator WA", "\U0001f465 Nomor bot pelanggan"  # juga dipasang di menu utama plugin noc
+LBL_OP_ADD, LBL_CANCEL, LBL_HOME = "➕ Tambah operator", "✖️ Batal", "\U0001f3e0 Menu"
+LBL_SET = "⚙️ Pengaturan"  # tombol di menu utama plugin noc (aksi ext:set)
+# Label tombol milik plugin noc (dipetakan di sana): notifikasi WA & kelola grup.
+SET_ROWS = [[LBL_OP, LBL_NB], ["\U0001f514 Notifikasi WA", "\U0001f465 Kelola grup"], [LBL_HOME]]
+PFX_OP_DEL, PFX_NB_DEL, PFX_NB_ADD = "➖ Hapus operator ", "➖ Lepas nomor ", "➕ Tambah nomor ke "
+_tg_await: dict[str, tuple[str, str, float]] = {}  # chat -> (jenis input yang ditunggu, argumen, waktu)
+TG_AWAIT_TTL_S = 600
+
+
+def _tg_keyboard(rows: list[list[str]]) -> dict[str, Any]:
+    return {"keyboard": [[{"text": t} for t in r] for r in rows], "resize_keyboard": True,
+            "one_time_keyboard": True, "is_persistent": False, "input_field_placeholder": "Pilih menu atau ketik…"}
+
+
+def _tg_send_kb(chat: str, text: str, rows: list[list[str]]) -> None:
+    token = _env("TELEGRAM_BOT_TOKEN")
+    body = {"chat_id": chat, "text": text, "reply_markup": _tg_keyboard(rows)}
+    req = urllib.request.Request(f"https://api.telegram.org/bot{token}/sendMessage", data=json.dumps(body).encode("utf-8"),
+                                 headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=15):
+        pass
+
+
+def _op_rows() -> list[list[str]]:
+    return [*([PFX_OP_DEL + o] for o in _operators()), [LBL_OP_ADD], [LBL_HOME]]
+
+
+def _nb_rows(code: str) -> list[list[str]]:
+    try:
+        phones = [p["phone"] for p in _noc_request("GET", f"/api/bot/phones?code={urllib.parse.quote(code)}")["data"]["phones"]]
+    except Exception:  # noqa: BLE001 - daftar tombol hanya pelengkap; teks sudah memuat kesalahannya
+        phones = []
+    return [*([PFX_NB_DEL + p] for p in phones), [PFX_NB_ADD + code], [LBL_NB, LBL_HOME]]
+
+
+def _tg_menu_step(chat: str, text: str) -> Optional[tuple[str, list[list[str]]]]:
+    """Langkah menu terpandu. None = pesan ini bukan untuk menu bot pelanggan."""
+    words = text.split()
+    cmd = words[0].lower().split("@", 1)[0] if words else ""
+    if cmd in ("/operator", "/nomorbot"):  # perintah ketik tetap didukung
+        args = [w.lower() if i == 0 else w for i, w in enumerate(words[1:])]
+        if cmd == "/operator":
+            return _cmd_operator(args), _op_rows()
+        code = args[1] if len(args) == 3 and args[0] == "tambah" else args[0] if len(args) == 1 else ""
+        return _cmd_nomorbot(args), (_nb_rows(code) if code else [[LBL_NB, LBL_HOME]])
+    if text == LBL_SET:
+        _tg_await.pop(chat, None)
+        return ("⚙️ Pengaturan\n• Operator WA: nomor yang dilayani asisten operator\n"
+                "• Nomor bot pelanggan: nomor WA yang terhubung ke akun pelanggan\n"
+                "• Notifikasi WA & Kelola grup: penerima notifikasi gangguan"), SET_ROWS
+    if text == LBL_OP:
+        _tg_await.pop(chat, None)
+        return _cmd_operator([]), _op_rows()
+    if text.startswith(PFX_OP_DEL):
+        return _cmd_operator(["hapus", text[len(PFX_OP_DEL):]]), _op_rows()
+    if text == LBL_OP_ADD:
+        _tg_await[chat] = ("op_add", "", time.time())
+        return "Ketik nomor WhatsApp operator baru (mis. 0812xxxx):", [[LBL_CANCEL]]
+    if text == LBL_NB:
+        _tg_await[chat] = ("nb_id", "", time.time())
+        return "Ketik ID pelanggan (username PPPoE tanpa @domain):", [[LBL_CANCEL]]
+    if text.startswith(PFX_NB_DEL):
+        return _cmd_nomorbot(["hapus", text[len(PFX_NB_DEL):]]), [[LBL_NB, LBL_HOME]]
+    if text.startswith(PFX_NB_ADD):
+        code = text[len(PFX_NB_ADD):]
+        _tg_await[chat] = ("nb_add", code, time.time())
+        return f"Ketik nomor WhatsApp yang dihubungkan ke {code}:", [[LBL_CANCEL]]
+    pending = _tg_await.get(chat)
+    if pending and time.time() - pending[2] > TG_AWAIT_TTL_S:
+        _tg_await.pop(chat, None)
+        pending = None
+    if text == LBL_CANCEL:
+        if not pending:
+            return None
+        _tg_await.pop(chat, None)
+        return "Dibatalkan.", SET_ROWS
+    if not pending or text.startswith("/"):
+        return None
+    _tg_await.pop(chat, None)
+    kind, arg, _ = pending
+    if kind == "op_add":
+        return _cmd_operator(["tambah", text]), _op_rows()
+    if kind == "nb_id":
+        return _cmd_nomorbot([text]), _nb_rows(text)
+    return _cmd_nomorbot(["tambah", arg, text]), _nb_rows(arg)
+
+
+async def _tg_reply(chat: str, text: str) -> None:
     async with _locks.setdefault(f"tg:{chat}", asyncio.Lock()):  # perintah beruntun dijalankan berurutan
         try:
-            text = await asyncio.to_thread(fn, args)
+            step = await asyncio.to_thread(_tg_menu_step, chat, text)
+            if step:
+                await asyncio.to_thread(_tg_send_kb, chat, step[0], step[1])
         except Exception as exc:  # noqa: BLE001 - pemilik harus tahu perintahnya gagal
-            logger.exception("bot-pelanggan: perintah Telegram gagal")
-            text = f"❌ Gagal: {exc}"
-        await _send(adapter, chat, text)
+            logger.exception("bot-pelanggan: menu Telegram gagal")
+            await asyncio.to_thread(_tg_send_kb, chat, f"❌ Gagal: {exc}", [[LBL_HOME]])
+
+
+def _is_menu_text(chat: str, text: str) -> bool:
+    cmd = text.split()[0].lower().split("@", 1)[0] if text.split() else ""
+    return (cmd in ("/operator", "/nomorbot") or text in (LBL_SET, LBL_OP, LBL_NB, LBL_OP_ADD)
+            or text.startswith((PFX_OP_DEL, PFX_NB_DEL, PFX_NB_ADD))
+            or (chat in _tg_await and time.time() - _tg_await[chat][2] <= TG_AWAIT_TTL_S and not text.startswith("/")))
 
 
 def _on_telegram(event: Any, gateway: Any) -> Optional[dict[str, Any]]:
     src = event.source
     uid, chat = str(src.user_id or ""), str(src.chat_id or "")
-    words = (event.text or "").strip().split()
-    cmd = words[0].lower().split("@", 1)[0] if words else ""
-    if cmd not in ("/operator", "/nomorbot") or uid not in _tg_owners() or chat != uid:
-        return None  # bukan perintah ini / bukan pemilik di chat pribadi: biarkan plugin noc
-    adapter = (getattr(gateway, "adapters", None) or {}).get(src.platform)
-    if adapter is None:
-        return None
-    task = asyncio.get_running_loop().create_task(_tg_reply(adapter, chat, cmd, [w.lower() if i == 0 else w for i, w in enumerate(words[1:])]))
+    text = (event.text or "").strip()
+    if uid not in _tg_owners() or chat != uid or not _is_menu_text(chat, text):
+        return None  # bukan menu ini / bukan pemilik di chat pribadi: biarkan plugin noc
+    task = asyncio.get_running_loop().create_task(_tg_reply(chat, text))
     _tasks.add(task)
     task.add_done_callback(_tasks.discard)
-    return {"action": "skip", "reason": "bot-pelanggan: perintah Telegram"}
+    return {"action": "skip", "reason": "bot-pelanggan: menu Telegram"}
 
 
 def _model_settings() -> tuple[str, str, str]:

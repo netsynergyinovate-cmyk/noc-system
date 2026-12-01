@@ -1,6 +1,7 @@
 """Uji mandiri plugin NOC dengan data nyata. Jalankan: python3 /opt/data/plugins/noc/selftest.py
 Hanya membaca; sandi WiFi TIDAK dibaca (jalur /secrets diganti data palsu), tidak memakai model."""
 import importlib.util
+import json
 import os
 import re
 import time
@@ -187,6 +188,7 @@ for _ in range(3):
 check("notifikasi: batas per jam menahan pesan, catatan 'ditahan' hanya sekali", len(sent) == n0 + 1 and "ditahan" in sent[-1], str(len(sent) - n0))
 st = m._nload()
 st["sent"] = []
+st["pb"] = []
 m._nsave(st)
 put([off(1, "A")], confirmed=["off:1"])
 
@@ -213,26 +215,106 @@ for _ in range(3):
 check("notifikasi: setelah dimatikan tidak mengirim", len(sent) == n_before)
 os.remove(m._NOTIFY_FILE)
 
-# ---- 9b. pemantau bridge WhatsApp (simulasi, tidak merestart apa pun) ----
-kills = []
+# kabar pulih tidak hilang saat WhatsApp putus: gagal kirim -> disimpan, lalu terkirim saat tersambung
+m._NOTIFY_FILE = os.path.join(tempfile.gettempdir(), "noc_notify_uji2.json")
+if os.path.exists(m._NOTIFY_FILE):
+    os.remove(m._NOTIFY_FILE)
+ok_send = {"v": True}
+got = []
+m._recipients = lambda: ["6281"]
+m._chat_of = lambda p: p + "@uji"
+m._wa_send = lambda chat, text: (got.append(text) if ok_send["v"] else None) or ok_send["v"]
+m._verify = lambda key, k: (True, ["\U0001f5a7 MikroTik: sesi PPPoE *masih aktif*"])
+cond = {"x": ("off", "\U0001f534 *Z* offline \u00b7 1 jam", 3600, "Z", {"cid": "cz", "rid": "r1"})}
+m._collect = lambda: dict(cond)
+m._nsave({"enabled": True})
+ok_send["v"] = True
+m._notify_cycle()
+got.clear()
+ok_send["v"] = False
+cond.clear()
+m._notify_cycle()
+check("kabar pulih tertahan saat WhatsApp putus", not got and len(m._nload().get("pb", [])) == 1, str(m._nload().get("pb")))
+ok_send["v"] = True
+m._notify_cycle()
+check("kabar pulih terkirim setelah tersambung dan antrean kosong", len(got) == 1 and "sudah *pulih*" in got[0] and not m._nload().get("pb"), str(len(got)))
+os.remove(m._NOTIFY_FILE)
+
+# judul pemulihan menyesuaikan yang pulih
+_c = lambda offs_, back_: m._compose(offs_, back_).split("\n")[0]
+_dev = {"kind": "dev", "name": "OLT X", "age": 120}
+_cus = {"kind": "off", "name": "Z", "age": 600}
+check("judul pulih: pelanggan", "Notifikasi Pelanggan Pulih" in _c([], [_cus]))
+check("judul pulih: perangkat", "Notifikasi Perangkat Pulih" in _c([], [_dev]) and "terhubung kembali" in m._compose([], [_dev]))
+check("judul pulih: campuran", "Notifikasi Pemulihan" in _c([], [_cus, _dev]))
+check("judul: mati dan pulih bersamaan", "Notifikasi Pelanggan Mati dan Pulih" in _c([{"kind": "off", "line": "x", "name": "n"}], [_cus]))
+
+# ---- 9b. pemantau bridge WhatsApp + peringatan Telegram (simulasi, tidak merestart/mengirim apa pun) ----
+kills, tgs = [], []
 m.os.kill = lambda pid, sig: kills.append(sig)
-m._env_orig = m._env
+m._WATCH_FILE = os.path.join(tempfile.gettempdir(), "noc_watch_uji.json")
+if os.path.exists(m._WATCH_FILE):
+    os.remove(m._WATCH_FILE)
+m._tg_alert = lambda text: (tgs.append(text) or True)
 st_ = {"v": "mati"}
 m._bridge_state = lambda: st_["v"]
-m._watch.update(bad=None, restarts=[])
 m._watchdog()
-check("pemantau: baru terdeteksi putus, belum restart", not kills)
-m._watch["bad"] = time.time() - 130
+check("pemantau: baru terdeteksi putus, belum restart/peringatan", not kills and not tgs)
+w = m._wload(); w["since"] = time.time() - 130; m._wsave(w)
 m._watchdog()
-check("pemantau: putus >= 2 menit -> restart sekali", len(kills) == 1, str(len(kills)))
-m._watch["bad"] = time.time() - 130
+check("pemantau: putus >= 2 menit -> peringatan Telegram + restart sekali", len(kills) == 1 and len(tgs) == 1 and "TERPUTUS" in tgs[0], "%d/%d" % (len(kills), len(tgs)))
 m._watchdog()
-check("pemantau: tidak restart berulang dalam 10 menit", len(kills) == 1, str(len(kills)))
+check("pemantau: tidak mengulang peringatan/restart dalam 10 menit", len(kills) == 1 and len(tgs) == 1, "%d/%d" % (len(kills), len(tgs)))
+m._nsave({"enabled": True})
+cu = []
+m._recipients = lambda: ["6281"]
+m._chat_of = lambda p: p + "@uji"
+m._wa_send = lambda chat, text: (cu.append(text) or True)
 st_["v"] = "connected"
-m._watch["bad"] = time.time() - 30
 m._watchdog()
-check("pemantau: pulih mengosongkan penanda", m._watch["bad"] is None)
+check("pemantau: pulih -> status terkini dikirim ke penerima", len(cu) == 1 and "Status terkini NOC" in cu[0] and "sempat terputus" in cu[0], cu[0][:60] if cu else "")
+m._nsave({"enabled": False})
+check("pemantau: pulih -> kabar tersambung kembali, penanda kosong", len(tgs) == 2 and "tersambung kembali" in tgs[1] and not m._wload().get("since"), str(tgs[-1:]))
+st_["v"] = "mati"
+for _ in range(3):  # tiga kali putus dalam sejam: restart dibatasi
+    w = m._wload(); w["since"] = time.time() - 130; w["alerted"] = False; w["restarts"] = (w.get("restarts", []) + [time.time() - 700])[-3:]; m._wsave(w); m._watchdog()
+check("pemantau: restart dibatasi 3 kali per jam", len(kills) <= 3, str(len(kills)))
+os.remove(m._WATCH_FILE)
 check("koneksi memuat status WhatsApp", "WhatsApp bot" in m._koneksi(""))
+
+# ---- 9c. pemantau server NOC dan internet (simulasi) ----
+m._NETWATCH_FILE = os.path.join(tempfile.gettempdir(), "noc_netwatch_uji.json")
+if os.path.exists(m._NETWATCH_FILE):
+    os.remove(m._NETWATCH_FILE)
+nt = []
+m._tg_alert = lambda text: (nt.append(text) or True)
+up = {"noc": True, "net": True}
+m._noc_up = lambda: up["noc"]
+m._net_up = lambda: up["net"]
+m._netwatch()
+check("netwatch: semua normal, tidak ada peringatan", not nt)
+up["noc"] = False
+m._netwatch()
+check("netwatch: baru putus, belum dikabari", not nt)
+w = json.load(open(m._NETWATCH_FILE)); w["noc"]["since"] = time.time() - 90; json.dump(w, open(m._NETWATCH_FILE, "w"))
+m._netwatch()
+check("netwatch: server NOC putus >= 1 menit -> kabar Telegram", len(nt) == 1 and "TIDAK TERJANGKAU" in nt[0], str(nt))
+m._netwatch()
+check("netwatch: tidak mengulang kabar", len(nt) == 1)
+up["noc"] = True
+m._netwatch()
+check("netwatch: pulih -> kabar terjangkau kembali", len(nt) == 2 and "terjangkau kembali" in nt[1], str(nt[-1:]))
+up["net"] = False
+w = json.load(open(m._NETWATCH_FILE)); w["net"] = {"since": time.time() - 90}; json.dump(w, open(m._NETWATCH_FILE, "w"))
+m._tg_alert = lambda text: False  # internet putus: kabar belum bisa terkirim
+m._netwatch()
+check("netwatch: internet putus, kabar tertahan (belum terkirim)", not json.load(open(m._NETWATCH_FILE))["net"].get("alerted"))
+m._tg_alert = lambda text: (nt.append(text) or True)
+up["net"] = True
+m._netwatch()
+m._netwatch()
+check("netwatch: internet kembali -> kabar putus lalu pulih terkirim", len(nt) == 2 or any("Internet server bot" in x for x in nt), str(nt[-2:]))
+os.remove(m._NETWATCH_FILE)
 
 # ---- 10. verifikasi LANGSUNG nyata: harus cepat dan memberi bukti dari tiga sumber ----
 spec2 = importlib.util.spec_from_file_location("noc2", p)

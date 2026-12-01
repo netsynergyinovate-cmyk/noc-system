@@ -1792,7 +1792,11 @@ def _off_block(k):
 def _compose(pend, back):
     offs = [k for k in pend if k["kind"] == "off"]
     devs = [k for k in pend if k["kind"] == "dev"]
-    title = ("Notifikasi Pelanggan Mati" if offs else "Notifikasi Perangkat Terputus" if devs else "Notifikasi Pelanggan Pulih")
+    back_off = [k for k in back if k.get("kind") == "off"]
+    back_dev = [k for k in back if k.get("kind") != "off"]
+    title = ("Notifikasi Pelanggan Mati dan Pulih" if offs and back else "Notifikasi Pelanggan Mati" if offs
+             else "Notifikasi Perangkat Terputus" if devs else "Notifikasi Pemulihan" if back_off and back_dev
+             else "Notifikasi Perangkat Pulih" if back_dev else "Notifikasi Pelanggan Pulih")
     out = ["%s *%s*" % ("\U0001f6a8" if (offs or devs) else "\u2705", title), "\U0001f552 %s WIB" % _wib().strftime("%H:%M"), _LINE]
     for k in devs:
         out += ["", k["line"]]
@@ -1810,9 +1814,10 @@ def _compose(pend, back):
         for k in offs[:10]:
             out += [""] + _off_block(k)
     for k in back[:10]:
-        out += ["", "\u2705 *%s* sudah *pulih* (perbaikan selesai)" % (k.get("name") or "Pelanggan")]
+        dev = k.get("kind") != "off"
+        out += ["", "\u2705 *%s* sudah *pulih* (%s)" % (k.get("name") or "Pelanggan", "terhubung kembali" if dev else "perbaikan selesai")]
         if k.get("age"):
-            out.append("\u23f1\ufe0f Sempat offline %s" % _dur(k["age"]))
+            out.append("\u23f1\ufe0f Sempat %s %s" % ("terputus" if dev else "offline", _dur(k["age"])))
         if k.get("ev"):
             out += ["", "\U0001f50e *Verifikasi langsung*"] + list(k["ev"])
     return "\n".join(out) + "\n\n\U0001f4a1 Ketik *alert* atau *cek (nama pelanggan)* untuk detail." + _TAG_NOTIF
@@ -1847,9 +1852,14 @@ def _notify_cycle():
         for k in known.values():
             k["notified"] = True
         back = []
+        st["pb"] = []
     for k in back[:3]:
         if k.get("kind") == "off" and k.get("ref"):
             k["ev"] = _verify(None, k)[1]  # bukti bahwa sudah normal: sesi PPPoE aktif, ONU/modem online
+    pb = st.setdefault("pb", [])  # kabar pulih yang belum terkirim (WhatsApp putus): dicoba lagi sampai berhasil
+    pb.extend({"kind": k.get("kind") or "dev", "name": k.get("name"), "age": k.get("age"), "ev": k.get("ev")} for k in back)
+    del pb[:-20]
+    back = pb
     budget = _NOTIFY_VERIFY_MAX  # batas verifikasi langsung per pemeriksaan (jaga beban router/OLT/GenieACS)
     for key, k in known.items():
         if k.get("notified") or k["kind"] != "off" or budget <= 0:
@@ -1876,6 +1886,7 @@ def _notify_cycle():
                     if (k.get("ref") or {}).get("cid"):
                         st.setdefault("cool", {})[k["ref"]["cid"]] = now
                 sent.append(now)
+                del pb[:]
             else:
                 _nlog.warning("notifikasi gagal terkirim ke semua penerima; dicoba lagi pemeriksaan berikutnya")
         st["sent"] = sent
@@ -1891,38 +1902,133 @@ def _bridge_state():
         return "mati"
 
 
-_watch = {"bad": None, "restarts": []}
-_BRIDGE_DOWN_S, _BRIDGE_RESTART_GAP, _BRIDGE_RESTART_MAX = 120, 600, 3
+_WATCH_FILE = "/opt/data/noc_watch.json"
+_BRIDGE_DOWN_S, _BRIDGE_RESTART_GAP, _BRIDGE_RESTART_MAX = 60, 600, 3
+
+
+def _wload():
+    try:
+        return json.load(open(_WATCH_FILE))
+    except (OSError, ValueError):
+        return {}
+
+
+def _wsave(w):
+    with open(_WATCH_FILE, "w") as f:
+        json.dump(w, f)
+
+
+def _tg_alert(text):
+    """Peringatan operator lewat Telegram (WhatsApp sendiri sedang putus). Aktif bila NOC_ALERT_TELEGRAM_CHAT diisi."""
+    chat, token = _env("NOC_ALERT_TELEGRAM_CHAT"), _env("TELEGRAM_BOT_TOKEN")
+    if not chat or not token:
+        return False
+    req = urllib.request.Request("https://api.telegram.org/bot%s/sendMessage" % token,
+                                 data=json.dumps({"chat_id": chat, "text": text}).encode(), headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=8) as r:
+            return r.status == 200
+    except (urllib.error.URLError, TimeoutError, OSError):
+        return False
 
 
 def _watchdog():
-    """Bridge tidak 'connected' selama >= 2 menit: restart gateway (bridge baru ikut membaca versi WhatsApp terbaru).
-    Maksimal 3 kali per jam dan berjarak >= 10 menit, dan tidak saat model sedang menjawab."""
+    """Bridge tidak 'connected' >= 1 menit: kabari lewat Telegram dan restart gateway (bridge baru ikut membaca versi
+    WhatsApp terbaru). Restart maks 3 kali per jam, jarak >= 10 menit, tidak saat model sedang menjawab.
+    Status disimpan di berkas karena restart mengosongkan memori. Pulih: kabar 'tersambung kembali'."""
     if _env("WHATSAPP_ENABLED", "true").lower() in ("0", "false", "no", ""):
         return
-    st, now = _bridge_state(), time.time()
+    st, now, w = _bridge_state(), time.time(), _wload()
     if st == "connected":
-        if _watch["bad"] and now - _watch["bad"] > 60:
-            _nlog.warning("bridge WhatsApp pulih setelah %d dtk", now - _watch["bad"])
-        _watch["bad"] = None
+        if w.get("alerted"):
+            gap = _dur(now - w.get("since", now))
+            _tg_alert("\u2705 WhatsApp bot tersambung kembali (sempat terputus %s)." % gap)
+            if _nload().get("enabled"):  # selama putus kabar tertahan: kirim posisi terkini supaya tidak ada yang terlewat
+                msg = "\U0001f4e1 *Status terkini NOC*\n\U0001f552 WhatsApp bot sempat terputus %s, ini posisi terbaru:\n%s\n\n%s" % (
+                    gap, _LINE, _safe(_ringkas, False)(""))
+                for ph in _recipients():
+                    _wa_send(_chat_of(ph), msg + _TAG_NOC)
+        if w.get("since") or w.get("alerted"):
+            _wsave({"restarts": [t for t in w.get("restarts", []) if t > now - 3600]})
         return
-    _watch["bad"] = _watch["bad"] or now
-    down = now - _watch["bad"]
+    if not w.get("since"):
+        w["since"] = now
+    down = now - w["since"]
     if down < _BRIDGE_DOWN_S:
+        _wsave(w)
         return
-    rs = [t for t in _watch["restarts"] if t > now - 3600]
+    if not w.get("alerted") and _tg_alert("\u26a0\ufe0f WhatsApp bot TERPUTUS sejak %s WIB (status bridge: %s). "
+                                         "Balasan dan notifikasi tertahan. Mencoba pulih otomatis." % (
+                                             datetime.fromtimestamp(w["since"], timezone.utc).astimezone(timezone(timedelta(hours=7))).strftime("%H:%M"), st)):
+        w["alerted"] = True
+    rs = [t for t in w.get("restarts", []) if t > now - 3600]
+    w["restarts"] = rs
     if len(rs) >= _BRIDGE_RESTART_MAX or (rs and now - rs[-1] < _BRIDGE_RESTART_GAP):
+        _wsave(w)
         return
     try:
         if int(json.load(open("/opt/data/gateway_state.json")).get("active_agents") or 0) > 0:
+            _wsave(w)
             return
     except (OSError, ValueError, TypeError):
         pass
     _nlog.error("bridge WhatsApp tidak tersambung %d dtk (status: %s); gateway direstart agar tersambung ulang", down, st)
-    _watch["restarts"] = rs + [now]
-    _watch["bad"] = None
+    w["restarts"] = rs + [now]
+    _wsave(w)
     import signal
     os.kill(os.getpid(), signal.SIGTERM)  # s6 menyalakan gateway lagi otomatis
+
+
+_NETWATCH_FILE = "/opt/data/noc_netwatch.json"
+_NETWATCH_AFTER_S = 60
+
+
+def _noc_up():
+    try:
+        with urllib.request.urlopen("%s/api/health" % (_env("NOC_API_URL") or "http://10.0.6.1:3000").rstrip("/"), timeout=4) as r:
+            return r.status == 200
+    except (urllib.error.URLError, TimeoutError, OSError):
+        return False
+
+
+def _net_up():
+    import socket
+    for host in ("1.1.1.1", "8.8.8.8"):
+        try:
+            socket.create_connection((host, 443), 3).close()
+            return True
+        except OSError:
+            pass
+    return False
+
+
+def _netwatch():
+    """Server aplikasi NOC atau internet server bot putus >= 1 menit: kabari lewat Telegram, lalu kabar pulih.
+    Bila internet yang putus, kabar menunggu sampai internet kembali (lalu terkirim lengkap dengan lama putusnya)."""
+    now = time.time()
+    try:
+        w = json.load(open(_NETWATCH_FILE))
+    except (OSError, ValueError):
+        w = {}
+    items = (("noc", _noc_up(), "\U0001f50c Server aplikasi NOC TIDAK TERJANGKAU sejak %s WIB. Data pelanggan, perintah, dan notifikasi bot "
+                                  "berhenti sampai pulih.", "\u2705 Server aplikasi NOC terjangkau kembali (terputus %s)."),
+             ("net", _net_up(), "\U0001f310 Internet server bot TERPUTUS sejak %s WIB. WhatsApp bot dan data tidak bisa diambil sampai pulih.",
+              "\u2705 Internet server bot pulih (terputus %s)."))
+    for key, ok, down_text, up_text in items:
+        t = w.get(key)
+        if ok:
+            if t and t.get("alerted"):
+                _tg_alert(up_text % _dur(now - t["since"]))
+            w.pop(key, None)
+            continue
+        if not t:
+            t = w[key] = {"since": now}
+        if not t.get("alerted") and now - t["since"] >= _NETWATCH_AFTER_S:
+            hhmm = datetime.fromtimestamp(t["since"], timezone.utc).astimezone(timezone(timedelta(hours=7))).strftime("%H:%M")
+            if _tg_alert(down_text % hhmm):
+                t["alerted"] = True
+    with open(_NETWATCH_FILE, "w") as f:
+        json.dump(w, f)
 
 
 def _warm():
@@ -1939,6 +2045,10 @@ def _notify_loop():
             _watchdog()
         except Exception:
             _nlog.warning("pemantau bridge gagal", exc_info=True)
+        try:
+            _netwatch()
+        except Exception:
+            _nlog.warning("pemantau server/internet gagal", exc_info=True)
         try:
             _warm()
         except Exception:

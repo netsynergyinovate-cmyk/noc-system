@@ -90,6 +90,14 @@ Penyebabnya, Baileys mengambil nomor versi dari daftar di GitHub yang tertinggal
   diperbarui dan menimpa `bridge.js`.**
 - Plugin memeriksa `/health` bridge tiap 15 detik. Tidak `connected` selama 2 menit: gateway direstart otomatis
   (maks 3 kali per jam, jarak 10 menit, tidak saat model sedang menjawab). `/koneksi` menampilkan status WhatsApp bot.
+- **Peringatan Telegram** (`NOC_ALERT_TELEGRAM_CHAT` + `TELEGRAM_BOT_TOKEN` di `.env`): WhatsApp bot terputus, server aplikasi
+  NOC tidak terjangkau, atau internet server bot putus selama minimal 1 menit dikabari ke Telegram, lalu kabar pulih
+  lengkap dengan lama putusnya. Bila internet yang putus, kabar menunggu sampai internet kembali. Status di
+  `noc_watch.json` dan `noc_netwatch.json`.
+- Setelah WhatsApp tersambung kembali, penerima notifikasi dikirimi *Status terkini NOC*; kabar pulih yang gagal
+  terkirim disimpan dan dikirim ulang sampai berhasil.
+- Judul notifikasi mengikuti kondisi: *Pelanggan Mati*, *Pelanggan Pulih*, *Perangkat Terputus*, *Perangkat Pulih*,
+  *Pemulihan* (campuran), *Pelanggan Mati dan Pulih*.
 - Gejala lain: kirim notifikasi gagal berulang di `errors.log` (`notifikasi gagal terkirim ke semua penerima`).
 
 ## Batas yang diketahui

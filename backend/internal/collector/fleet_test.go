@@ -263,6 +263,37 @@ func TestImporterAddsOnlyEnabledNewCustomers(t *testing.T) {
 	}
 }
 
+func TestImporterSkipsTestAndInternalAccounts(t *testing.T) {
+	src := fakeSource{
+		secrets: []PPPSecret{
+			{Name: "test"}, {Name: "tes-budi"}, {Name: "Demo_01"},
+			{Name: "admin"}, {Name: "17060001943@runsnet.id"}, {Name: "testi"},
+		},
+		active: []PPPSession{{Name: "trial.user", Service: "pppoe"}, {Name: "siti", Service: "pppoe"}},
+	}
+	db := &fakeDB{}
+	imp := NewImporter(func(context.Context) ([]Target, error) {
+		return []Target{{RouterID: "r"}}, nil
+	}, db, nil, discard)
+	imp.newSource = func(Target) (pppSource, error) { return src, nil }
+	if _, err := imp.Once(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, c := range db.calls {
+		got = append(got, c[1].(string))
+	}
+	want := []string{"17060001943@runsnet.id", "testi", "siti"}
+	if len(got) != len(want) {
+		t.Fatalf("diimpor %v, harus %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("diimpor %v, harus %v", got, want)
+		}
+	}
+}
+
 func TestImporterIsolatesRouterFailures(t *testing.T) {
 	good := fakeSource{secrets: []PPPSecret{{Name: "x"}}}
 	db := &fakeDB{}

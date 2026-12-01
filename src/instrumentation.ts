@@ -57,6 +57,14 @@ export async function register() {
       // Go: internal/diagnostics. Next hanya menampilkan hasilnya.
     }
 
+    try {
+      const { startBillingNameSync } =
+        await import("@/services/runsnet-billing.service");
+      startBillingNameSync();
+    } catch (err) {
+      console.error("Gagal memulai sinkron nama pelanggan dari billing:", err);
+    }
+
     // Di luar gerbang canBoot: pencocokan ONU hanya butuh database, sedangkan canBoot menuntut variabel MikroTik REST
     // lama yang tidak dipakai lagi (router kini disimpan di database). Tanpa ini pemetaan ONU->pelanggan tidak jalan.
     try {

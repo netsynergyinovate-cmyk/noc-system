@@ -37,6 +37,27 @@ const importCustomerSQL = `INSERT INTO customers (name, pppoe_username, router_i
 VALUES ($1, $2, $3::uuid, $4)
 ON CONFLICT (pppoe_username) DO NOTHING`
 
+// nonCustomerWords: kata utuh pada username PPP yang menandai akun uji atau
+// akun internal, bukan pelanggan. Dicocokkan per kata (bagian lokal sebelum '@'),
+// jadi "tes-budi" ditolak tetapi "testi" atau "17060001943@runsnet.id" lolos.
+var nonCustomerWords = map[string]bool{
+	"test": true, "tes": true, "testing": true, "demo": true,
+	"dummy": true, "trial": true, "admin": true, "vpn": true,
+}
+
+// isNonCustomer true bila username PPP adalah akun uji/internal.
+func isNonCustomer(user string) bool {
+	local, _, _ := strings.Cut(user, "@")
+	for _, w := range strings.FieldsFunc(strings.ToLower(local), func(r rune) bool {
+		return r < 'a' || r > 'z'
+	}) {
+		if nonCustomerWords[w] {
+			return true
+		}
+	}
+	return false
+}
+
 // Importer mengisi tabel customers dari router: akun PPP (/ppp/secret) dan
 // sesi PPPoE yang sedang aktif (/ppp/active), karena router dengan RADIUS tidak
 // punya akun lokal. Akun yang dinonaktifkan di router dilewati. Tidak ada yang
@@ -133,7 +154,7 @@ func (i *Importer) importRouter(ctx context.Context, t Target) (seen, imported i
 	var list []candidate
 	listed := make(map[string]struct{}, len(secrets)+len(online))
 	for _, s := range secrets {
-		if s.Disabled || !validUser(s.Name) {
+		if s.Disabled || !validUser(s.Name) || isNonCustomer(s.Name) {
 			continue
 		}
 		name := strings.TrimSpace(s.Comment)
@@ -150,7 +171,7 @@ func (i *Importer) importRouter(ctx context.Context, t Target) (seen, imported i
 	}
 	sort.Strings(active)
 	for _, user := range active {
-		if _, dup := listed[user]; dup || !validUser(user) {
+		if _, dup := listed[user]; dup || !validUser(user) || isNonCustomer(user) {
 			continue
 		}
 		list = append(list, candidate{user, user})

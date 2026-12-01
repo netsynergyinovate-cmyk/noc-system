@@ -47,6 +47,9 @@ Kegagalan sumber data (NOC, GenieACS, MikroTik, OLT) dijawab template, bukan err
 | `/pilih 2` | Memilih dari daftar hasil `/cek` (berlaku 5 menit) |
 
 Beberapa perintah dalam satu pesan (satu per baris) dijawab semuanya tanpa model.
+Cukup ketik **nama pelanggan** (lengkap atau sebagian, mis. `hengki`) = profil pelanggan (`/cek`); bila ada beberapa yang cocok muncul daftar pilihan. Kata umum seperti `halo` tidak dibelokkan.
+**Real-time dan tidak salah baca**: data OLT lebih tua dari 3 menit tidak dipakai sebagai bukti dan diberi tahu; tiap blok *Verifikasi langsung* memuat jam verifikasi, pesan offline memuat jam mulai gangguan, dan penyebab ditulis sebagai *dugaan* dari data (bukan hasil cek di lokasi).
+Uji mandiri (`selftest.py`) mengganti semua pengiriman WhatsApp/Telegram dengan tiruan; tidak boleh mengirim pesan sungguhan.
 
 ## Notifikasi otomatis pelanggan mati dan pulih
 
@@ -62,9 +65,86 @@ dengan `/notifikasi hidup | mati | cek | uji` (`cek` = pratinjau tanpa kirim, `u
   *Notifikasi Perangkat Terputus*.
 - **Penerima**: `NOC_NOTIFY_USERS`, bila kosong memakai `WHATSAPP_ALLOWED_USERS`.
 - **Aman dari spam**: saat dihidupkan, kondisi yang sudah berlangsung tidak diumumkan (baseline);
-  pelanggan yang sama tidak diumumkan ulang 30 menit; maksimal 6 pesan per jam (satu catatan "ditahan");
+  pelanggan yang sama tidak diumumkan ulang 30 menit; **tanpa batas jumlah pesan**: yang dijaga adalah verifikasi (2 dari 3 sumber sepakat), bukan kuota, supaya gangguan nyata tidak pernah ditahan;
   5 pelanggan atau lebih bersamaan digabung jadi satu pesan; verifikasi maksimal 8 pelanggan per pemeriksaan.
 - Status disimpan di `/opt/data/noc_notify.json` (lock `noc_notify.lock`), jadi restart tidak mengirim ulang.
+
+## Grup dan komunitas pelanggan
+
+Bot (nomor yang sudah digabungkan ke grup/komunitas) bisa mengirim pemberitahuan ke grup. **Hanya nomor penerima
+terdaftar** (3 nomor) yang boleh `/grup` dan `/kirim`; nomor lain ditolak. Grup harus **didaftarkan dulu**, tidak ada
+kirim ke grup sembarang. Pesan ke grup **tidak memuat nama, PPPoE, atau redaman pelanggan** (dibaca banyak orang).
+
+- `/grup` daftar grup terdaftar + jalur + status otomatis · `/grup cari [kata]` grup/komunitas tempat bot berada
+  · `/grup tambah (nama) [semua|manual|olt X|pon N]` (jalur bawaan `manual` = tidak pernah otomatis) · `/grup atur ...`
+  (ubah jalur) · `/grup hapus (nama|no)` · `/grup otomatis hidup|mati|cek`.
+- Komunitas: yang didaftarkan adalah **grup pengumumannya** (induk komunitas tidak bisa dikirimi). Bot harus
+  **admin** bila grup hanya-admin-yang-bisa-kirim; bila bukan, kirim ditolak dengan penjelasan.
+- **Kirim manual, langsung terkirim tanpa verifikasi**: `/kirim <semua|nama|nomor|pon N|olt X> [gangguan|pulih|pemeliharaan|info] <isi>`.
+  Tanpa kata template = `info` ("Informasi dari Tim NOC"), cocok untuk pesan dari tim NOC pusat.
+- **Template surat pelanggan** (`gangguan` / `pulih`, juga `open` / `close`): surat "Pelanggan Yth." dengan
+  kolom Down time, Up time, Problem, Impact, RC, Status. **Judul menyebut jenis gangguannya** supaya pelanggan tahu isinya sebelum
+  membuka: *Gangguan Internet: Kabel Utama*, *Internet Sudah Normal Kembali: Kabel Utama* (sengaja tanpa istilah teknis seperti Open/Close). Isian dipisah `|`:
+  `/kirim semua gangguan Kabel Utama | Kabel utama Loss Puts, posisi pasti di (lokasi) | rc: ... | impact: ... | down: ... | up: ... | status: ...`
+  (bagian pertama tanpa label = judul, berikutnya = problem; label `judul|problem|impact|rc|down|up|status` boleh dipakai
+  sendiri-sendiri). Bawaan: Down time = sekarang (WIB), Impact "Internet tidak bisa digunakan", RC "Link dalam proses penelusuran
+  gangguan oleh team terkait", Status Down; untuk `pulih` Up time = sekarang, Status Up. Penutup surat (`_SIGN` di plugin): "PT. Net Synergy Inovate". Bahasa biasa juga bisa:
+  _kirim notifikasi ke grup Komunitas gangguan PON 4 terputus_. Jeda 2 detik antar grup; tiap kirim tercatat
+  (`noc_groups.json`, 30 terakhir) dan dibalas ringkasan terkirim/gagal beserta isi pesan.
+- **Reply**: reply sebuah pesan lalu ketik `kirim` = isi pesan yang di-reply dikirim **apa adanya** ke semua grup terdaftar.
+  `kirim (nama grup)` ke satu grup (nama boleh beberapa kata, mis. `kirim TES NOTIF`); `kirim (nama grup) gangguan Kabel Utama`
+  memakai surat gangguan dengan pesan yang di-reply sebagai *Problem*; teks tambahan (`kirim (grup) Mohon dibaca`) dikirim
+  di atas pesan yang di-reply. **Pesan bot sendiri tidak diteruskan** (memuat nama, PPPoE, redaman pelanggan), dan pesan tanpa
+  teks (gambar/berkas) belum didukung. Reply tanpa kata `kirim` tetap sampai ke model Hermes beserta kutipannya, jadi pertanyaan
+  seperti "ini maksudnya apa?" dijawab dengan konteks pesan itu.
+- **Reply singkat ke surat gangguan** (WhatsApp dan Telegram): reply surat gangguan atau pesan *Notifikasi terkirim*-nya dengan
+  `sudah pulih` (boleh diikuti keterangan: `sudah pulih kabel sudah disambung` menjadi RC) = surat *Internet Sudah Normal Kembali* ke
+  grup yang sama, memakai judul, problem, dan Down time surat gangguan tadi; `update teknisi sudah di lokasi` = surat gangguan dengan
+  RC baru, gangguan tetap terbuka. Gangguan dikenali dari catatan kirim (`noc_groups.json`: `log[].f/jids/open`) atau, bila tidak ada
+  (mis. surat dikirim sebelum catatan ada), **dibaca langsung dari isi pesan yang di-reply**: judul, Down time, Problem, dan nama grup
+  pada baris *Ke N grup:* (tahan terhadap label tebal maupun miring). Sudah pernah dikabari pulih, pesan itu surat pulih, atau bukan surat = tidak ada yang dikirim. Kalimat berakhiran `?` diabaikan. Pesan otomatis
+  (pemberitahuan terverifikasi) tidak termasuk; pulihnya otomatis.
+- **Reply singkat ke pesan APA PUN** (bukan hanya surat; WhatsApp dan Telegram): reply sebuah pesan dengan kata maksud <= 4 kata
+  (`cek`, `redaman`, `wifi`, `ping`, `riwayat`, `tagihan`, `diagnosa`, `sudah online belum?`, ...) = perintah NOC itu dijalankan untuk
+  **pelanggan yang disebut di pesan yang di-reply** (nama atau PPPoE; mis. reply notifikasi *pelanggan offline* dengan `redaman`), atau untuk
+  **PON** yang disebut (`cek` di pesan "PON 4 bermasalah" = `/pon 4`). Maksudnya diurai mesin bahasa biasa yang sama dengan chat tanpa `/`
+  (`_natural_cust`), jadi tidak ada aturan ganda. Pesan berisi beberapa pelanggan: bot bertanya yang mana. Bukan maksud NOC: diteruskan
+  ke model beserta kutipannya seperti biasa. `/wifi` tetap dibatasi `NOC_WIFI_USERS`.
+- Catatan tampilan: balasan DM lewat Hermes mengubah `*tebal*` menjadi miring; karena itu isi surat di pesan konfirmasi ditulis `**tebal**`.
+  Surat yang dikirim ke grup langsung ke bridge dan tetap tebal.
+- **Otomatis, hanya bila terverifikasi** (`/grup otomatis hidup`; mati bawaan; saat dihidupkan gangguan yang sudah
+  berlangsung tidak diumumkan). Pemeriksaan tiap 15 detik, diumumkan setelah terlihat ≥ 4 kali dan ≥ 2 menit:
+  - **PON**: ≥ 3 ONU offline dan ≥ separuh ONU port itu, data OLT segar (≤ 5 menit), dan ≥ 80% sesi PPPoE MikroTik
+    pelanggannya tidak aktif (dua sumber sepakat). Hanya ke grup berjalur PON itu, OLT-nya, atau `semua`.
+  - **OLT**: semua port PON-nya (≥ 2) terkena, diumumkan sekali sebagai OLT, bukan per PON.
+  - **Server/jaringan pusat**: ONU masih hidup tetapi sesi PPPoE hilang massal (≥ 10 pelanggan dan ≥ 40% dari yang
+    ONU-nya hidup). Ke semua grup yang tidak `manual`.
+  - Pesan otomatis memakai surat gangguan (Down time = saat pertama terlihat) dan surat pulih yang sama.
+  - Pulih: kabar pulih ke grup yang sama setelah 3 pemeriksaan berturut-turut bersih. Maksimal 10 pesan per jam,
+    gagal kirim dicoba ulang maksimal 5 kali. Tiap pengiriman otomatis disalin ke 3 nomor. Data NOC tidak
+    terjangkau = tidak ada yang diumumkan. `/grup otomatis cek` = pratinjau yang akan dikirim, tanpa kirim.
+- Bot di dalam grup **tidak menjawab** anggota grup: `WHATSAPP_GROUP_POLICY=disabled` di `.env`
+  (`GATEWAY_ALLOW_ALL_USERS=true` tanpa ini membuat anggota grup bisa memberi perintah ke bot).
+- Bridge perlu endpoint `GET /groups`: `docker/hermes-noc/patch_bridge_groups.py` (cadangan `bridge.js.bak-groups`,
+  **terapkan ulang bila Hermes memperbarui `bridge.js`**).
+
+## Menu tombol Telegram
+
+Bot Telegram yang sama dengan Hermes (`TELEGRAM_BOT_TOKEN`). Ketik `/menu` (atau `/start`) di chat pribadi. **Semua lewat tombol**, data dan
+fungsinya sama dengan WhatsApp: ringkasan, alert, offline, sinyal lemah, router, OLT & PON, cek PON, cek pelanggan (diminta ketik nama),
+tunggakan, isolir, koneksi, notifikasi WhatsApp (hidup/mati/pratinjau), kelola grup (tambah, ubah jalur, hapus, otomatis, cek gangguan
+terverifikasi), dan **kirim notifikasi ke grup**: jenis (gangguan, pulih, pemeliharaan, info) → pilih grup (bisa banyak) → ketik judul dan
+problem → pratinjau dengan tombol ubah per kolom → *Kirim sekarang*. Reply sebuah pesan lalu ketik `kirim` membuka alur yang sama dengan isi
+pesan itu. **Fitur premium Telegram** (tidak ada padanannya di WhatsApp): (1) *salinan notifikasi* gangguan/pemulihan ke Telegram dengan tombol per
+pelanggan (🧭 Penyebab, 📶 Redaman, 🏓 Ping) dan tetap terkirim walau WhatsApp putus; (2) *Panel langsung*: satu pesan status yang diubah
+sendiri tiap menit selama 15 menit (tombol Perbarui); (3) *Ekspor offline (CSV)* sebagai berkas; (4) submenu *Pelanggan* (cek, penyebab,
+redaman, tagihan, ping, WiFi, riwayat, diagnosa, perangkat, paket); (5) *Tanya Hermes* meneruskan pertanyaan langsung ke model; (6) pratinjau
+dan tombol ubah per kolom sebelum kirim ke grup. Semua fungsi WhatsApp tetap bisa lewat teks biasa, reply, dan perintah `/`.
+Hanya pengguna di `NOC_TG_USERS` (bawaan `NOC_ALERT_TELEGRAM_CHAT`) dan hanya di chat pribadi; tombol dari pengguna lain
+ditolak. Penangan tombol (`noc:*`) dipasang ke aplikasi Telegram milik Hermes oleh thread pemantau tiap 15 detik (aman diulang; ikut
+terpasang ulang bila Telegram tersambung kembali); bergantung pada struktur internal Hermes (`gateway.run._gateway_runner_ref`, adapter
+`_app`), jadi periksa lagi setelah Hermes diperbarui. **Keamanan**: tanpa `TELEGRAM_ALLOWED_USERS`, bot Telegram menerima semua orang
+(`GATEWAY_ALLOW_ALL_USERS=true`); sebaiknya isi `TELEGRAM_ALLOWED_USERS` dengan ID Telegram Anda.
 
 ## Pasang atau perbarui
 
@@ -111,3 +191,7 @@ Penyebabnya, Baileys mengambil nomor versi dari daftar di GitHub yang tertinggal
   (itu dilaporkan sebagai perangkat terputus setelah data lebih dari batas umur).
 - Yang punya akses `terminal` lewat chat adalah semua nomor di allowlist.
 - Tidak ada template bila model (DeepSeek) sendiri gagal menjawab.
+- Pemberitahuan otomatis ke grup belum pernah diuji dengan gangguan nyata (diuji dengan data simulasi; tidak ada
+  pesan uji ke grup sungguhan). Ambang PON/OLT/server dipilih konservatif; sesuaikan bila terlalu sering atau jarang.
+  Jalur `pon N` tanpa `olt X` berlaku untuk PON bernomor sama di OLT mana pun. Gangguan upstream yang tidak
+  membuat sesi PPPoE hilang massal (mis. hanya lambat) tidak terdeteksi otomatis; kirim manual saja.

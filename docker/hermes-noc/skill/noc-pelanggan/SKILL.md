@@ -25,6 +25,12 @@ Jangan mengarang data. Jika hasilnya berisi tanda peringatan (⚠️), sampaikan
 5. Tawarkan lanjutan: "Mau saya tampilkan detail atau riwayat gangguan 7 hari?" Jika ya,
    jalankan `cli.py detail <pppoe>` atau `cli.py riwayat <pppoe>`.
 
+## Grup dan komunitas
+- `/grup` (atur grup tujuan) dan `/kirim <semua|nama|pon N> [gangguan|pemeliharaan|pulih|info] <isi>` (kirim langsung)
+  diurus plugin NOC, hanya untuk nomor penerima terdaftar. JANGAN mengirim ke grup lewat alat lain (terminal, curl ke
+  bridge) dan JANGAN mengarang isi pesan grup; pesan ke grup tidak boleh memuat nama/PPPoE/redaman pelanggan.
+- Pemberitahuan otomatis ke grup hanya untuk gangguan yang sudah terverifikasi; itu dikerjakan plugin, bukan model.
+
 ## Batas
 - Status online berasal dari database NOC (diperbarui kolektor), bukan tes langsung. Sebutkan umur datanya.
 - Untuk tes langsung ke router atau perbaikan, pakai skill mikrotik-noc dan ikuti aturannya (tunggu "YA").

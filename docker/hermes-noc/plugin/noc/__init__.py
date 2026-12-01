@@ -254,6 +254,16 @@ _FILLER |= set().union(*(ws for _, ws in _ASPECT)) | {"lemah", "kuat", "bagus", 
 _STATUS_Q = {"down", "mati", "offline", "online", "normal", "aman", "gangguan", "bermasalah", "putus", "lancar", "hidup", "aktif"}
 
 
+def _bare_name(words):
+    """Pesan hanya berisi nama (sebagian) pelanggan, mis. 'hengki': tiap kata adalah kata utuh dari nama 1-9 pelanggan. -> teks pencarian atau None."""
+    ws = [w for w in words if w]
+    if not ws or len(ws) > 4 or any(len(w) < 3 for w in ws):
+        return None
+    q = " ".join(ws)
+    hits = [c for c in _dataset("customers") if set(ws) <= set(re.split(r"[^a-z0-9]+", str(_f(c, "name") or "").lower()))]
+    return q if 1 <= len(hits) <= 9 and _match(q) else None
+
+
 def _natural_cust(text):
     """Ubah chat bebas jadi perintah NOC bila jelas maksudnya, selain itu None (biar model yang jawab)."""
     t = _norm(text).strip("?!. ")
@@ -266,6 +276,11 @@ def _natural_cust(text):
         tgt = " ".join(w for w in words if w not in ("ping", "tes", "test", "cek", "uji", "konek", "koneksi", "ke", "dong", "pelanggan", "tolong"))
         if tgt:
             return "/ping " + tgt
+    if set(words) & _CAUSE_WORDS:  # "kenapa marsam offline", "penyebab gunawan mati" -> penyebab terverifikasi
+        qc = " ".join(w for w in words if w not in _FILLER and w not in _STATUS_WORDS and w not in _CAUSE_WORDS
+                      and w not in ("mikrotik", "router", "olt", "pon", "ya", "itu", "nya", "sih"))
+        if len(qc) >= 3 and _match(qc):
+            return "/penyebab " + qc
     # pertanyaan kondisi: "apakah pon 4 down", "pon 4 mati", "cek pon 4", "olt down?", "router aman?" -> data aplikasi, tanpa model
     deep = set(words) & _MT_DEEP
     m_pon = re.search(r"\bpon\s*(\d{1,2})\b", t)
@@ -289,7 +304,8 @@ def _natural_cust(text):
         # atau seluruh pesan persis nama/PPPoE seorang pelanggan
         exact = any(t in (str(_f(c, "name") or "").lower(), str(_pppoe(c) or "").lower()) for c in _dataset("customers"))
         if not exact and not any(w in _STATUS_WORDS for w in words) and not _aspect(words):
-            return None
+            bare = _bare_name(words)
+            return "/cek " + bare if bare else None
         cmd = "cek"
     q = " ".join(w for w in words if w not in _FILLER and w not in _STATUS_WORDS)
     # hanya bila benar-benar ada pelanggan yang cocok; "cek log mikrotik" tetap ke model
@@ -487,10 +503,16 @@ def _multi(arg):
 def _on_dispatch(event=None, **_):
     try:
         text = str(event.text or "")
+        tg = _tg_text(event, text)
+        if tg:
+            return tg
         new = None
         head = text.strip().split(None, 1)
-        if len(head) == 2 and head[0].lower().lstrip("/") in ("tanya", "tanyakan", "hermes", "ai"):
+        key0 = head[0].lower().lstrip("/@").strip(",:;!.") if head else ""
+        if len(head) == 2 and key0 in ("tanya", "tanyakan", "hermes", "ai"):
             return {"action": "rewrite", "text": head[1].strip()}  # eskalasi: pertanyaan ini sengaja dijawab MODEL
+        if len(head) == 1 and key0 in ("hermes", "tanya", "ai") and getattr(event, "reply_to_text", None):
+            return {"action": "rewrite", "text": "Analisa pesan yang saya balas ini: jelaskan penyebabnya dan langkah selanjutnya."}
         chat = getattr(event.source, "chat_id", None)
         pend = _ask.get(chat)
         if pend and time.time() - pend[1] < 300:  # ada konfirmasi "tanya Hermes?" yang menunggu jawaban ya/tidak
@@ -501,9 +523,30 @@ def _on_dispatch(event=None, **_):
             if ans in _NO:
                 _ask.pop(chat, None)
                 return {"action": "rewrite", "text": "/obrolan batal"}
+        w1 = head[0].lower() if head else ""
+        rq = str(getattr(event, "reply_to_text", None) or "").strip()
+        has_reply = bool(rq or getattr(event, "reply_to_message_id", None))
+        it = _reply_intent(text) if has_reply else None
+        if it:  # reply singkat "sudah pulih" / "update ..." = surat susulan ke grup yang sama
+            new = text = "/kirim"
+            if len(_quoted) > 50:
+                _quoted.clear()
+            _quoted[_norm(text)] = {"q": rq, "own": bool(getattr(event, "reply_to_is_own_message", False)), "t": time.time(), "intent": it[0], "extra": it[1]}
+        elif w1 in ("kirim", "umumkan", "/kirim") and has_reply:
+            # reply + "kirim [tujuan] [template]": yang dikirim adalah isi pesan yang di-reply
+            new = text = ("/kirim " + _strip_filler(head[1])).strip() if len(head) == 2 else "/kirim"
+            if len(_quoted) > 50:
+                _quoted.clear()
+            _quoted[_norm(text)] = {"q": rq, "own": bool(getattr(event, "reply_to_is_own_message", False)), "t": time.time(), "intent": None, "extra": ""}
+        elif w1 in ("kirim", "umumkan") and len(head) == 2 and not has_reply:  # "kirim notifikasi ke grup ..." = /kirim (perintah ini memeriksa pengirim)
+            new = text = "/kirim " + _strip_filler(head[1])
+        elif has_reply and rq and not text.startswith("/"):
+            rc = _reply_cmd(text, rq)  # mis. reply "redaman" ke pesan notifikasi pelanggan = /optik (pelanggan itu)
+            if rc:
+                new = text = rc
         orig = text
         lines = [l for l in text.splitlines() if l.strip()]
-        if 2 <= len(lines) <= 8 and not text.lstrip().startswith("/multi"):
+        if 2 <= len(lines) <= 8 and not text.lstrip().startswith(("/multi", "/kirim", "/grup")):
             cmds = [_line_cmd(l) for l in lines]  # beberapa perintah dalam satu pesan: jawab semuanya, tanpa model
             if all(cmds):
                 new = "/multi\n" + "\n".join(cmds)
@@ -526,7 +569,7 @@ def _on_dispatch(event=None, **_):
             if len(_chats) > 200:
                 _chats.clear()
             _chats[t] = event.source.chat_id
-        if t.startswith("/wifi "):
+        if t.startswith(("/wifi ", "/kirim", "/grup")):
             if len(_senders) > 200:
                 _senders.clear()
             _senders[t] = event.source.user_id
@@ -637,7 +680,9 @@ def _help(_):
         "\U0001f50c */koneksi* — status koneksi NOC, GenieACS, OLT, router\n"
         "\U0001f3d3 */ping <nama|IP|internet|olt>* — tes ping dari router\n"
         "\U0001f514 */notifikasi* — notifikasi otomatis offline/LOS (hidup · mati · cek · uji)\n"
-        "\U0001f5a7 */device* — daftar perangkat · */mikrotik* — detail router (atau _cek mikrotik_)\n"
+        "\U0001f50d */penyebab (nama pelanggan)* — penyebab offline, diverifikasi langsung ke MikroTik, OLT, GenieACS\n"
+        "\U0001f465 */grup* — atur grup/komunitas · */kirim <semua|nama|pon N> [gangguan|pulih|pemeliharaan|info] <isi>* — kirim notifikasi ke grup\n"
+        "\U0001f5a5\ufe0f */device* — daftar perangkat · */mikrotik* — detail router (atau _cek mikrotik_)\n"
         "\U0001f916 *tanya <pertanyaan>* — dijawab model, untuk yang rumit/mendalam\n\n"
         "\U0001f4ac Tanpa */* juga bisa, mis. _“(nama pelanggan) sudah online belum?”_.\n"
         "Pertanyaan rumit dijawab model (memakai token).\n\n"
@@ -736,7 +781,7 @@ def _phone(uid):
 def _wifi(arg):
     """Nama dan SANDI WiFi. Memuat rahasia asli: dibatasi NOC_WIFI_USERS (bila diisi), tiap pembukaan dicatat audit aplikasi."""
     allowed = [x.strip() for x in _env("NOC_WIFI_USERS").split(",") if x.strip()]
-    if allowed:
+    if allowed and ("/wifi " + _norm(arg)) not in _tg_wifi:
         who = _phone(_senders.get("/wifi " + _norm(arg)))
         if not any(who.endswith(a) or a.endswith(who) for a in allowed if who):
             return "\U0001f512 Nomor Anda tidak diizinkan melihat sandi WiFi."
@@ -1231,7 +1276,7 @@ def _device(arg):
     r = _get("/api/devices/status")
     d = r.get("data", r) or {}
     s = d.get("summary") or {}
-    out = ["\U0001f5a7 *Perangkat (%s)*" % s.get("totalDevices", "-"), _LINE]
+    out = ["\U0001f5a5\ufe0f *Perangkat (%s)*" % s.get("totalDevices", "-"), _LINE]
     for kind, rows in (("Router", d.get("routers") or []), ("OLT", d.get("olts") or [])):
         for x in rows:
             ok = _f(x, "reachability") == "reachable" or (_f(x, "status") == "aktif" and _f(x, "reachability") == "unknown")
@@ -1623,11 +1668,16 @@ def _threaded(fn):
 # ---------- Notifikasi otomatis: pelanggan offline/LOS, OLT/router tanpa kabar, NOC tidak terjangkau ----------
 # Pengaman "jangan asal kirim": MATI secara bawaan; kondisi yang sudah berlangsung saat dihidupkan tidak diumumkan;
 # offline baru diumumkan setelah bertahan >= 2 menit dan terlihat >= 2 pemeriksaan; satu kejadian = satu pesan (tanpa ulang);
-# kejadian bersamaan digabung; maksimal 6 pesan/jam; hanya ke nomor terdaftar. Status disimpan di berkas agar restart tidak mengirim ulang.
+# kejadian bersamaan digabung; hanya ke nomor terdaftar. Status disimpan di berkas agar restart tidak mengirim ulang.
 _NOTIFY_FILE = "/opt/data/noc_notify.json"
 _NOTIFY_LOCK = "/opt/data/noc_notify.lock"
-_NOTIFY_EVERY, _NOTIFY_MAX_PER_HOUR, _NOTIFY_MASS, _NOTIFY_COOLDOWN, _NOTIFY_VERIFY_MAX, _VERIFY_TIMEOUT = 15, 6, 5, 1800, 8, 4
+_NOTIFY_EVERY, _NOTIFY_MASS, _NOTIFY_COOLDOWN, _NOTIFY_VERIFY_MAX, _VERIFY_TIMEOUT = 15, 5, 1800, 8, 4
 _nlog = logging.getLogger("noc_notify")
+_OLT_FRESH_S = 180  # data OLT lebih tua dari ini tidak dipakai sebagai bukti
+
+
+def _hms(ts=None):
+    return datetime.fromtimestamp(ts or time.time(), timezone.utc).astimezone(timezone(timedelta(hours=7))).strftime("%H:%M:%S")
 _TAG_NOTIF = _TAG_NOC
 
 
@@ -1699,7 +1749,7 @@ def _collect():
         age = max(0, time.time() - (_epoch(_f(a, "startedAt", "started_at")) or time.time()))
         why = _cause_line(a)
         conds["off:%s" % _f(a, "id")] = ("off", "\U0001f534 *%s* offline \u00b7 %s%s" % (name, _dur(age), "\n    " + why if why else ""), age, name,
-                                       {"cid": _f(a, "customerId", "customer_id"), "rid": _f(a, "routerId", "router_id")})
+                                       {"cid": _f(a, "customerId", "customer_id"), "rid": _f(a, "routerId", "router_id"), "t0": _epoch(_f(a, "startedAt", "started_at"))})
     for o in (_get("/api/olts").get("data") or []):
         s = _age_s(_f(o, "lastSeenAt", "last_seen_at"))
         if s is None or s > _STALE_S:
@@ -1721,17 +1771,22 @@ def _verify(key, k):
     c = next((x for x in _dataset("customers") if _f(x, "id") == cid), None)
 
     def mikrotik():
-        sess = [s for s in (_get("/api/routers/%s/pppoe" % rid, _VERIFY_TIMEOUT).get("data") or [])
+        rids = [rid] if rid else [_f(r, "id") for r in (_get("/api/routers", _VERIFY_TIMEOUT).get("data") or [])]  # router tak diketahui: periksa semua
+        sess = [s for r_ in rids for s in (_get("/api/routers/%s/pppoe" % r_, _VERIFY_TIMEOUT).get("data") or [])
                 if c and str(_f(s, "name") or "").startswith(_custid(c))]
-        return (not sess), "\U0001f5a7 MikroTik: sesi PPPoE *%s*" % ("tidak aktif" if not sess else "masih aktif (%s)" % _f(sess[0], "address"))
+        return (not sess), "\U0001f5a5\ufe0f MikroTik: sesi PPPoE *%s*" % ("tidak aktif" if not sess else "masih aktif (%s)" % _f(sess[0], "address"))
 
     def olt():
         items = (_get("/api/onus?limit=500", _VERIFY_TIMEOUT).get("data") or {}).get("items") or []
         o = next((x for x in items if _f(x, "customerId") == cid), None)
         if not o:
             return None, "\U0001f3e2 OLT: ONU belum terhubung ke pelanggan"
+        age = _age_s(_f(o, "capturedAt"))
+        if age is None or age > _OLT_FRESH_S:
+            return None, "\U0001f3e2 OLT: data lama (%s), *tidak dipakai* untuk menyimpulkan" % (_dur(age) if age is not None else "waktu tidak diketahui")
         off = _f(o, "status") != "online"
         rx, at = _f(o, "rxPower"), _f(o, "attenuation")
+        k["_rx"], k["_pon"] = rx, (_f(o, "oltId"), _f(o, "ponIndex"))
         if rx is None:
             red = "\U0001f4f6 Redaman: tidak terbaca (ONU tidak mengirim sinyal)"
         else:
@@ -1750,8 +1805,9 @@ def _verify(key, k):
             "offline" if off else "online", _age(datetime.fromtimestamp(inf, timezone.utc).isoformat()) if inf else "-")
 
     names = ("mt", "olt", "cpe")
-    waiting = {"mt": "\U0001f5a7 MikroTik: belum menjawab", "olt": "\U0001f3e2 OLT: belum menjawab", "cpe": "\U0001f4e1 GenieACS: belum menjawab"}
+    waiting = {"mt": "\U0001f5a5\ufe0f MikroTik: belum menjawab", "olt": "\U0001f3e2 OLT: belum menjawab", "cpe": "\U0001f4e1 GenieACS: belum menjawab"}
     res, down, router_down = dict(waiting), 0, False
+    k["_st"] = {}
     ex = ThreadPoolExecutor(3)
     futs = {ex.submit(fn): nm for nm, fn in zip(names, (mikrotik, olt, genie))}
     pending, t_end = set(futs), time.time() + _VERIFY_TIMEOUT
@@ -1764,11 +1820,13 @@ def _verify(key, k):
             except (NocError, OSError):
                 d, line = None, waiting[nm].replace("belum menjawab", "tidak terbaca")
             res[nm] = line
+            k.setdefault("_st", {})[nm] = d  # True = turun, False = normal, None = tidak tahu
             down += bool(d)
             router_down = router_down or (nm == "mt" and bool(d))
         if down >= 2:  # cukup 2 sumber sepakat; sumber ketiga diberi tenggang 2 dtk (GenieACS ±1,3 dtk)
             t_end = min(t_end, time.time() + 2)
     ex.shutdown(wait=False)
+    k["vt"] = time.time()  # waktu verifikasi, ditampilkan di pesan
     return (down >= 2) or (router_down and k.get("seen", 0) >= 3), [res[n] for n in names]
 
 
@@ -1777,15 +1835,19 @@ def _off_block(k):
     """Satu pelanggan offline, rapi untuk layar HP: tiap info satu baris pendek, tanpa indentasi."""
     head, _, rest = k["line"].partition("\n")
     title, _, dur = head.partition(" \u00b7 ")
-    why = rest.strip()
+    t0 = (k.get("ref") or {}).get("t0")
+    if t0:
+        dur = "%s (sejak %s WIB)" % (_dur(time.time() - t0), _hms(t0)[:5])
+    why = k.get("why") or rest.strip()
+    lab = "Dugaan penyebab" if k.get("why") else "Penyebab"
     if why:
         ico, _, txt = why.partition(" ")
-        why = "%s *Penyebab:* %s" % (ico, txt) if txt and not ico[:1].isalnum() else "\u2754 *Penyebab:* " + why
+        why = "%s *%s:* %s" % (ico, lab, txt) if txt and not ico[:1].isalnum() else "\u2754 *" + lab + ":* " + why
     else:
         why = "\u2754 *Penyebab:* belum diketahui (lihat verifikasi di bawah)"
     out = [title] + (["\u23f1\ufe0f " + dur] if dur else []) + [why]
     if k.get("ev"):
-        out += ["", "\U0001f50e *Verifikasi langsung*"] + list(k["ev"])
+        out += ["", "\U0001f50e *Verifikasi langsung* \u00b7 %s WIB" % _hms(k.get("vt") or k.get("evt"))] + list(k["ev"])
     return out
 
 
@@ -1819,8 +1881,8 @@ def _compose(pend, back):
         if k.get("age"):
             out.append("\u23f1\ufe0f Sempat %s %s" % ("terputus" if dev else "offline", _dur(k["age"])))
         if k.get("ev"):
-            out += ["", "\U0001f50e *Verifikasi langsung*"] + list(k["ev"])
-    return "\n".join(out) + "\n\n\U0001f4a1 Ketik *alert* atau *cek (nama pelanggan)* untuk detail." + _TAG_NOTIF
+            out += ["", "\U0001f50e *Verifikasi langsung* \u00b7 %s WIB" % _hms(k.get("vt") or k.get("evt"))] + list(k["ev"])
+    return "\n".join(out) + "\n\n\U0001f4a1 Ketik *alert* atau *cek (nama pelanggan)* untuk detail.\n\u2139\ufe0f Data diambil langsung pukul " + _hms() + " WIB. Dugaan penyebab dibuat dari data, bukan hasil cek di lokasi." + _TAG_NOTIF
 
 
 def _notify_cycle():
@@ -1857,7 +1919,7 @@ def _notify_cycle():
         if k.get("kind") == "off" and k.get("ref"):
             k["ev"] = _verify(None, k)[1]  # bukti bahwa sudah normal: sesi PPPoE aktif, ONU/modem online
     pb = st.setdefault("pb", [])  # kabar pulih yang belum terkirim (WhatsApp putus): dicoba lagi sampai berhasil
-    pb.extend({"kind": k.get("kind") or "dev", "name": k.get("name"), "age": k.get("age"), "ev": k.get("ev")} for k in back)
+    pb.extend({"kind": k.get("kind") or "dev", "name": k.get("name"), "age": k.get("age"), "ev": k.get("ev"), "evt": k.get("vt")} for k in back)
     del pb[:-20]
     back = pb
     budget = _NOTIFY_VERIFY_MAX  # batas verifikasi langsung per pemeriksaan (jaga beban router/OLT/GenieACS)
@@ -1866,6 +1928,7 @@ def _notify_cycle():
             continue
         budget -= 1
         k["confirmed"], k["ev"] = _verify(key, k)
+        k["why"] = _cause_from(k, _pon_off(k))
         cid = (k.get("ref") or {}).get("cid")
         if k["confirmed"] and now - st.setdefault("cool", {}).get(cid, 0) < _NOTIFY_COOLDOWN:
             k["notified"] = True  # pelanggan ini baru saja diumumkan (sering kedip): tidak diulang
@@ -1873,13 +1936,12 @@ def _notify_cycle():
     if pend or back:
         sent = [t for t in st.get("sent", []) if t > now - 3600]
         phones = _recipients()
-        if len(sent) >= _NOTIFY_MAX_PER_HOUR:
-            if now - st.get("held_at", 0) > 3600 and phones:  # satu catatan saja per jam
-                for p in phones:
-                    _wa_send(_chat_of(p), "⏸️ *Notifikasi NOC ditahan* (batas %d pesan/jam). Ketik *alert* untuk melihat semuanya." % _NOTIFY_MAX_PER_HOUR + _TAG_NOTIF)
-                st["held_at"] = now
-        elif phones:
+        if phones:
             ok = sum(1 for p in phones if _wa_send(_chat_of(p), _compose(pend, back)))
+            try:  # salinan Telegram: juga jalan bila WhatsApp sedang putus
+                ok += bool(_tg_mirror(pend, back))
+            except Exception:
+                _nlog.warning("salinan notifikasi ke Telegram gagal", exc_info=True)
             if ok:
                 for k in pend:
                     k["notified"] = True
@@ -2057,6 +2119,18 @@ def _notify_loop():
             _notify_cycle()
         except Exception:
             _nlog.exception("pemeriksaan notifikasi gagal")
+        try:
+            _group_cycle()
+        except Exception:
+            _nlog.exception("pemeriksaan notifikasi grup gagal")
+        try:
+            _tg_install()
+        except Exception:
+            _nlog.warning("pemasangan menu Telegram gagal", exc_info=True)
+        try:
+            _tg_live_tick()
+        except Exception:
+            _nlog.warning("panel Telegram langsung gagal", exc_info=True)
         time.sleep(_NOTIFY_EVERY)
 
 
@@ -2086,7 +2160,7 @@ def _notifikasi(arg):
         return ("\U0001f514 *Notifikasi hidup*\n• Kondisi yang sedang berlangsung sekarang tidak diumumkan, hanya kejadian baru\n"
                 "• Real-time: dicek tiap %d dtk; offline diumumkan segera setelah *dikonfirmasi langsung* ke MikroTik, OLT, dan GenieACS (minimal 2 sumber sepakat)\n"
                 "• Pelanggan yang sama tidak diumumkan ulang dalam 30 menit (anti kedip)\n"
-                "• Maksimal %d pesan per jam; kejadian bersamaan digabung\n• Penerima: %s" % (_NOTIFY_EVERY, _NOTIFY_MAX_PER_HOUR, who))
+                "• Tanpa batas jumlah: setiap gangguan yang terverifikasi diumumkan; kejadian bersamaan digabung\n• Penerima: %s" % (_NOTIFY_EVERY, who))
     if a in ("mati", "off", "nonaktif"):
         st["enabled"] = False
         _nsave(st)
@@ -2112,8 +2186,1128 @@ def _notifikasi(arg):
     return "\n".join([
         "%s *Notifikasi %s*" % ("\U0001f514" if st.get("enabled") else "\U0001f515", "HIDUP" if st.get("enabled") else "MATI"), _LINE,
         "\U0001f465 Penerima: %s" % who, "\U0001f50e Pemeriksaan terakhir: %s (tiap %d dtk)" % (last, _NOTIFY_EVERY),
-        "\U0001f4ca Dipantau: %d kondisi · terkirim 1 jam terakhir: %d/%d" % (len(st.get("known", {})), sent, _NOTIFY_MAX_PER_HOUR), "",
+        "\U0001f4ca Dipantau: %d kondisi · terkirim 1 jam terakhir: %d (tanpa batas, hanya yang terverifikasi)" % (len(st.get("known", {})), sent), "",
         "*/notifikasi hidup* · *mati* · *cek* (pratinjau) · *uji* (kirim contoh ke chat ini saja)"])
+
+
+# ---- grup & komunitas pelanggan: kirim manual (langsung) dan pemberitahuan otomatis TERVERIFIKASI ----
+# Hanya nomor penerima terdaftar (3 nomor) yang boleh mengatur/mengirim. Grup harus didaftarkan dulu (tidak ada kirim ke grup
+# sembarang). Isi pesan ke grup TIDAK memuat nama/PPPoE/redaman pelanggan (dibaca banyak orang). Otomatis hanya bila gangguan
+# terverifikasi lintas sumber (data OLT segar + sesi PPPoE MikroTik sepakat, bertahan >= 2 menit); manual langsung terkirim.
+_GROUPS_FILE = "/opt/data/noc_groups.json"
+_GROUP_MAX_PER_HOUR, _GROUP_GAP_S, _GROUP_TRIES = 30, 2, 5  # 30/jam = pengaman bila data rusak, bukan pembatas gangguan nyata
+_INC_MIN_ONU, _INC_MIN_S, _INC_SEEN, _INC_CLEAR, _INC_FRESH_S = 3, 120, 4, 3, 300
+_SERVER_MIN, _SERVER_PCT = 10, 40
+_GTPL = {"pemeliharaan": ("\U0001f6e0️", "Informasi Pemeliharaan Jaringan", "Selama pekerjaan berlangsung koneksi bisa terputus sementara. Terima kasih atas pengertiannya."),
+        "info": ("\U0001f4e2", "Informasi dari Tim NOC", "")}
+
+
+_quoted = {}  # perintah /kirim -> (teks pesan yang di-reply, apakah pesan bot sendiri, waktu); diisi hook saat pengguna me-reply
+_ALIAS = {"open": "gangguan", "close": "pulih", "selesai": "pulih"}
+_KIRIM_TPL = set(_GTPL) | {"gangguan", "pulih"}
+_SIGN = "PT. Net Synergy Inovate"  # penutup surat ke pelanggan
+_HARI_ID = ("Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu", "Minggu")
+_BULAN_ID = ("Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember")
+_LBL = ("judul", "down", "up", "problem", "impact", "rc", "status")
+
+
+def _tgl_wib(ts):
+    d = datetime.fromtimestamp(ts, timezone.utc).astimezone(timezone(timedelta(hours=7)))
+    return "%s, %d %s %d (%s WIB)" % (_HARI_ID[d.weekday()], d.day, _BULAN_ID[d.month - 1], d.year, d.strftime("%H:%M"))
+
+
+def _notif(close, judul, problem, impact=None, rc=None, down=None, up=None, status=None):
+    """Surat pemberitahuan ke pelanggan (gangguan / pulih), rapi untuk layar HP: ikon + label tebal, tanpa kolom spasi.
+    Judul memakai bahasa biasa dan menyebut jenis gangguannya."""
+    now = time.time()
+    jenis = re.sub(r"^gangguan\s+", "", (judul or "").strip(), flags=re.I)
+    if close:
+        title, intro = "✅ *Internet Sudah Normal Kembali%s*", "Sehubungan gangguan pada layanan kami sebelumnya, dengan ini kami informasikan bahwa layanan telah *pulih*:"
+    else:
+        title, intro = "\U0001f6a8 *Gangguan Internet%s*", "Sehubungan telah terjadi gangguan pada layanan kami dengan keterangan sebagai berikut:"
+    rows = [
+        ("\U0001f550", "Down time", down or (_tgl_wib(now) if not close else "-")),
+        ("\U0001f551", "Up time", up or (_tgl_wib(now) if close else "_menunggu pemulihan_")),
+        ("\U0001f527", "Problem", problem),
+        ("\U0001f4f5" if not close else "\U0001f4f6", "Impact", impact or ("Internet sudah dapat digunakan kembali" if close else "Internet tidak bisa digunakan")),
+        ("\U0001f50d", "RC", rc or ("Gangguan telah selesai ditangani" if close else "Link dalam proses penelusuran gangguan oleh team terkait")),
+        ("\U0001f7e2" if close else "\U0001f534", "Status", "*%s*" % (status or ("UP" if close else "DOWN")).upper()),
+    ]
+    end = ("Terimakasih atas kesabaran Bapak/Ibu. Bila masih ada kendala, silakan hubungi admin kami. \U0001f64f"
+           if close else "Mohon maaf atas ketidaknyamanan Bapak/Ibu yang mengakibatkan terganggunya kegiatan operasional di perusahaan Bapak/Ibu. "
+                         "\U0001f64f\nKami akan mengabari kembali setelah layanan pulih.")
+    return "\n".join([title % (": " + jenis if jenis else ""), _LINE, "\U0001f44b Pelanggan Yth.",
+                      "Terimakasih atas kepercayaan Anda menggunakan layanan kami. " + intro, ""]
+                     + ["%s *%s:* %s" % r for r in rows]
+                     + ["", _LINE, end, "", "Demikian kami sampaikan, atas perhatian dan kerjasamanya kami ucapkan terimakasih.",
+                        "", "\U0001f91d Salam Hangat,", "*%s*" % _SIGN])
+
+
+def _notif_fields(text, close, quote=""):
+    """'judul | problem | impact: ... | rc: ... | down: ... | up: ... | status: ...' -> surat. Bagian tanpa label: yang pertama judul
+    (bila ada >= 2 bagian), berikutnya problem. -> (pesan, galat)."""
+    f, free = {}, []
+    for seg in (x.strip() for x in text.split("|") if x.strip()):
+        k, sep, v = seg.partition(":")
+        if sep and k.strip().lower() in _LBL:
+            f[k.strip().lower()] = v.strip()
+        else:
+            free.append(seg)
+    if quote and "problem" not in f:  # reply: pesan yang di-reply menjadi problem; teks bebas pertama = judul
+        if free and "judul" not in f:
+            f["judul"] = free.pop(0)
+        f["problem"] = " ".join(quote.split())
+    if free and "judul" not in f and len(free) >= 2:
+        f["judul"] = free.pop(0)
+    if free:
+        f.setdefault("problem", free[0])
+    if not f.get("problem"):
+        return None, ("Tulis problem-nya. Contoh: */kirim semua gangguan Kabel Utama | Kabel utama loss, posisi pasti di (lokasi) | rc: sedang ditelusuri*"
+                      if not close else "Tulis problem-nya. Contoh: */kirim semua pulih Kabel Utama | Kabel utama sudah tersambung | down: Kamis, 26 November 2026 (11:40 WIB)*")
+    if not close:
+        f.setdefault("down", _tgl_wib(time.time()))  # tercatat supaya surat pulih memakai waktu down yang sama
+    return f, None
+
+
+def _notif_from(close, f):
+    return _notif(close, f.get("judul"), f["problem"], f.get("impact"), f.get("rc"), f.get("down"), f.get("up"), f.get("status"))
+
+
+def _notif_args(text, close, quote=""):
+    f, err = _notif_fields(text, close, quote)
+    return (None, err) if err else (_notif_from(close, f), None)
+
+
+def _dm_bold(t):
+    """Balasan DM lewat Hermes mengubah *tebal* menjadi miring; **tebal** tetap tebal."""
+    return re.sub(r"(?<!\*)\*([^*\n]+)\*(?!\*)", r"**\1**", t)
+
+
+_INTENT_PULIH = re.compile(r"^(?:ya |ok |oke |sip )?(?:sudah |udah |telah |sdh )?(?:pulih|normal|beres|selesai|teratasi|up)\b[\s,.!:-]*(?:kembali\b[\s,.!:-]*)?(.*)$", re.I | re.S)
+_INTENT_UPDATE = re.compile(r"^(?:update|kabar terbaru|info terbaru|perbarui|pembaruan)\b[\s,.!:-]*(.*)$", re.I | re.S)
+
+
+def _reply_intent(text):
+    """Jawaban singkat yang di-reply ke surat gangguan: 'sudah pulih [keterangan]' atau 'update <isi>'. -> (jenis, keterangan) atau None."""
+    t = " ".join(str(text).split())
+    if not t or len(t) > 300 or t.startswith("/") or t.endswith("?"):
+        return None
+    m = _INTENT_PULIH.match(t)
+    if m:
+        return "pulih", m.group(1).strip()
+    m = _INTENT_UPDATE.match(t)
+    return ("update", m.group(1).strip()) if m else None
+
+
+def _parse_letter(q):
+    """Baca isi surat gangguan dari teks pesan yang di-reply (surat itu sendiri atau pesan 'Notifikasi terkirim'-nya).
+    Tahan terhadap *tebal* maupun _miring_ pada label. -> dict atau {} bila bukan surat."""
+    def fld(name):
+        m = re.search(name + r"[:\s]*[*_]{0,2}:?[*_]{0,2}[ \t]*([^\n]+)", q)
+        return m.group(1).strip() if m else None
+    if not re.search(r"Gangguan Internet|Problem[*_]*\s*:", q):
+        return {}
+    t = re.search(r"Gangguan Internet(?::[ \t]*([^*_\n]+))?", q)
+    g = re.search(r"Ke \d+ grup:[ \t]*([^\n]+)", q)
+    return {"judul": (t.group(1).strip() if t and t.group(1) else None), "problem": fld(r"Problem"), "down": fld(r"Down time"),
+            "groups": [x.strip() for x in g.group(1).split(",")] if g else []}
+
+
+def _kirim_follow(kind, quote, extra):
+    """Surat susulan (pulih/pembaruan) ke grup yang sama. Surat dikenali dari catatan kirim (log) atau, bila tidak ada
+    (mis. dikirim sebelum catatan ada), dibaca langsung dari pesan yang di-reply."""
+    g = _gload()
+    reg = g.get("groups") or {}
+    log = g.setdefault("log", [])
+    qn = " ".join(str(quote).split())
+    if re.search(r"Internet Sudah Normal Kembali", qn):
+        return "Pesan itu sudah surat *pulih*. Reply surat gangguannya untuk mengabari pulih atau update."
+    hit = next((e for e in reversed(log) if (e.get("f") or {}).get("problem") and e.get("tpl") == "gangguan"
+                and " ".join(str(e["f"]["problem"]).split()) in qn), None)
+    if hit and not hit.get("open"):
+        return "Gangguan itu sudah pernah dikabari *pulih*. Bila ada gangguan baru, kirim surat gangguan baru."
+    if hit:
+        f, jids = dict(hit["f"]), [j for j in hit.get("jids", []) if j in reg]
+    else:  # tidak ada di catatan: baca dari isi pesan yang di-reply
+        pl = _parse_letter(str(quote))
+        if not pl.get("problem"):
+            return ("Saya belum menemukan surat gangguan di pesan itu. Reply *surat gangguannya* (atau pesan *Notifikasi terkirim*-nya), "
+                    "lalu tulis *sudah pulih* atau *update (isi)*.")
+        f = {k: pl.get(k) for k in ("judul", "problem", "down")}
+        want = {n.lower() for n in pl["groups"]}
+        jids = [j for j, v in reg.items() if v["name"].lower() in want]
+        if not jids:
+            return ("Surat gangguan dikenali (*%s*) tetapi grup tujuannya tidak terbaca dari pesan itu. Reply pesan *Notifikasi terkirim*-nya, "
+                    "atau kirim manual dengan */kirim (grup) pulih ...*" % f["problem"][:60])
+        hit = {"t": time.time(), "by": "reply", "to": [reg[j]["name"] for j in jids], "jids": jids, "tpl": "gangguan", "f": f, "open": True,
+               "text": f["problem"][:120]}
+        log.append(hit)
+        del log[:-30]
+    if not jids:
+        return "Grup tujuan gangguan itu sudah tidak ada di daftar. Kirim manual dengan */kirim*."
+    if kind == "update":
+        if not extra:
+            return "Tulis isi pembaruannya. Contoh: *update teknisi sudah di lokasi*"
+        f["rc"] = extra
+        msg = _notif_from(False, f)
+    else:
+        msg = _notif_from(True, {"judul": f.get("judul"), "problem": f["problem"], "down": f.get("down"), "up": _tgl_wib(time.time()), "rc": extra or None})
+    ok, bad = _g_send(jids, reg, msg)
+    if ok:
+        if kind == "update":
+            hit["f"]["rc"] = extra
+        else:
+            hit["open"] = False
+    _gsave(g)
+    names = [reg[j]["name"] for j in ok]
+    out = ["%s *Notifikasi %s*" % ("✅" if ok else "❌", ("pulih" if kind == "pulih" else "pembaruan") + (" terkirim" if ok else " GAGAL terkirim"))]
+    out += ["\U0001f465 Ke %d grup: %s" % (len(names), ", ".join(names))] if names else []
+    out += ["⚠️ %s: %s" % b for b in bad]
+    return "\n".join(out + ([] if not ok else ["", "\U0001f4dd *Isi pesan:*", _dm_bold(msg)]))
+
+
+# ---- reply ke PESAN APA PUN: jawaban singkat dijalankan terhadap pelanggan/PON yang disebut di pesan itu ----
+_ctxmsg = {}  # id -> teks jawaban (mis. pertanyaan "pelanggan yang mana?"), diambil perintah /konteks
+
+
+_CAUSE_WORDS = {"penyebab", "penyebabnya", "kenapa", "mengapa", "sebab", "sebabnya", "alasan", "alasannya"}
+
+
+def _cause_from(k, same_pon=0):
+    """Kesimpulan penyebab dari hasil verifikasi 3 sumber (MikroTik, OLT, GenieACS). Aturan tetap, bukan model; None = belum bisa disimpulkan."""
+    st = k.get("_st") or {}
+    mt, olt, cpe, rx = st.get("mt"), st.get("olt"), st.get("cpe"), k.get("_rx")
+    if mt is False:
+        return "\U0001f7e2 Sesi PPPoE sudah aktif lagi di MikroTik (pelanggan sudah online)"
+    if mt is None or olt is None:
+        return None
+    if olt:
+        base = ("\U0001f526 ONU tidak mengirim sinyal ke OLT: kabel/fiber putus atau modem/ONU mati listrik" if rx is None else
+                "\U0001f526 ONU offline di OLT (Rx terakhir %s dBm): kabel/fiber putus atau modem/ONU mati listrik" % rx)
+        return base + (" · %d ONU lain di PON yang sama juga offline: kemungkinan gangguan jalur bersama" % same_pon if same_pon >= 2 else "")
+    if cpe:
+        return "\U0001f4e1 ONU hidup di OLT tetapi modem offline dan PPPoE putus: periksa modem/router pelanggan (mati, lepas dari ONU, atau restart)"
+    if cpe is None:
+        return "\U0001f4e1 ONU hidup di OLT tetapi tidak ada sesi PPPoE (modem tidak terdaftar di GenieACS): periksa modem/router pelanggan atau akun PPPoE"
+    return "\U0001f510 ONU dan modem hidup tetapi sesi PPPoE tidak terbentuk: periksa akun PPPoE (password), status isolir, atau pengaturan WAN modem"
+
+
+def _pon_off(k):
+    """ONU lain yang offline di PON yang sama dengan pelanggan ini."""
+    p = k.get("_pon")
+    if not p:
+        return 0
+    try:
+        n = sum(1 for x in _onus() if [_f(x, "oltId"), _f(x, "ponIndex")] == list(p) and _f(x, "status") != "online")
+    except NocError:
+        return 0
+    return max(0, n - (1 if (k.get("_st") or {}).get("olt") else 0))
+
+
+def _penyebab(arg):
+    """Penyebab pelanggan offline, dikonfirmasi LANGSUNG ke MikroTik, OLT, dan GenieACS lalu disimpulkan dengan aturan tetap."""
+    c, msg = _one(arg)
+    if not c:
+        return msg
+    rid = next((_f(a, "routerId", "router_id") for a in _alerts_of(c) if _f(a, "status") == "active" and _f(a, "type") == "offline"), None)
+    k = {"ref": {"cid": _f(c, "id"), "rid": rid}, "seen": 1}
+    _, lines = _verify(None, k)
+    why = _cause_from(k, _pon_off(k))
+    out = ["\U0001f50d *Penyebab %s*" % _f(c, "name"), _LINE, "", "\U0001f50e *Verifikasi langsung*"] + lines
+    out += ["", "\U0001f3af *Dugaan penyebab:* " + (why or "belum bisa disimpulkan (ada sumber yang belum menjawab); ulangi sebentar lagi")]
+    extra = _quick(c)
+    if extra:
+        out += ["", "\U0001f4cc *Catatan dari data aplikasi*"] + extra
+    out += ["", "\U0001f916 Butuh analisa lebih dalam? Tulis *Hermes (pertanyaan Anda)* agar dijawab model."]
+    return "\n".join(out)
+
+
+def _quote_customers(quote):
+    """Pelanggan yang namanya/PPPoE-nya disebut di teks pesan yang di-reply, urut kemunculan."""
+    ql = " ".join(str(quote).lower().split())
+    hits, seen = [], set()
+    for c in _dataset("customers"):
+        for key in (_f(c, "name"), _pppoe(c)):
+            k = " ".join(str(key or "").lower().split())
+            if len(k) >= 4 and k in ql and _f(c, "id") not in seen:
+                seen.add(_f(c, "id"))
+                hits.append((ql.index(k), c))
+                break
+    return [c for _, c in sorted(hits, key=lambda x: x[0])]
+
+
+def _reply_cmd(text, quote):
+    """Jawaban singkat (<= 4 kata) yang di-reply ke pesan apa pun: 'cek', 'redaman', 'wifi', 'ping', 'riwayat', 'sudah online belum?', ...
+    Subjek (pelanggan / PON) diambil dari isi pesan yang di-reply, maksudnya diurai mesin bahasa biasa (_natural_cust).
+    -> perintah ('/optik marsam01') atau None (bukan urusan NOC: biarkan model menjawab dengan kutipannya)."""
+    t = _norm(text).strip("?!. ")
+    words = t.split()
+    cause = bool(set(words) & _CAUSE_WORDS)
+    if not t or len(words) > (8 if cause else 4) or t.startswith("/"):
+        return None
+    cs = _quote_customers(quote)
+    if cause and cs:  # "cek di mikrotik apa penyebabnya?" -> penyebab terverifikasi tiap pelanggan di pesan itu (maks 4)
+        names = [_pppoe(c) or _f(c, "name") for c in cs[:4]]
+        return "/penyebab " + names[0] if len(names) == 1 else "/multi\n" + "\n".join("/penyebab " + n for n in names)
+    if cs:
+        first = _natural_cust("%s %s" % (t, _pppoe(cs[0]) or _f(cs[0], "name")))
+        if first and len(cs) > 1:
+            _ctxmsg["x"] = ("\U0001f4cb *Pesan itu memuat %d pelanggan:*\n%s\n\nTulis nama yang dimaksud, mis. *%s %s*." % (
+                len(cs), "\n".join("• %s" % _f(c, "name") for c in cs[:8]), t.split()[0], _f(cs[0], "name")))
+            return "/konteks x"
+        return first
+    pon = re.search(r"\bpon\s*(\d{1,2})\b", str(quote), re.I)
+    return _natural_cust("%s pon %s" % (t, pon.group(1))) if pon else None
+
+
+def _konteks(arg):
+    return _ctxmsg.pop(arg.strip(), "Konteks sudah kedaluwarsa.")
+
+
+def _strip_filler(body):
+    """Buang kata pengisi di depan ('kirim notifikasi ke grup ...'), isi pesan tetap utuh (huruf asli)."""
+    while True:
+        parts = body.split(None, 1)
+        if len(parts) == 2 and parts[0].lower() in ("notifikasi", "notif", "pesan", "ke", "grup", "grub"):
+            body = parts[1]
+        else:
+            return body
+
+
+def _gload():
+    try:
+        return json.load(open(_GROUPS_FILE))
+    except (OSError, ValueError):
+        return {}
+
+
+def _gsave(g):
+    tmp = _GROUPS_FILE + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(g, f)
+    os.replace(tmp, _GROUPS_FILE)
+
+
+def _bridge_groups():
+    """Grup/komunitas tempat bot berada (dari bridge), cache 60 dtk. None bila bridge tidak menjawab."""
+    hit = _cache.get("_grp")
+    if hit and time.time() - hit[0] < 60:
+        return hit[1]
+    try:
+        with urllib.request.urlopen("http://127.0.0.1:%s/groups" % _env("WHATSAPP_BRIDGE_PORT", "3000"), timeout=15) as r:
+            rows = json.load(r)
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError):
+        return None
+    _cache["_grp"] = (time.time(), rows)
+    return rows
+
+
+def _operator(key):
+    """Pengirim perintah adalah salah satu nomor penerima terdaftar (nomor tak terpetakan = ditolak)."""
+    who = _phone(_senders.get(key))
+    return len(who) >= 8 and any(who.endswith(r) or r.endswith(who) for r in _recipients())
+
+
+def _line_txt(ln):
+    if ln.get("manual"):
+        return "manual saja"
+    bits = (["OLT " + ln["olt"]] if ln.get("olt") else []) + (["PON %s" % ln["pon"]] if ln.get("pon") is not None else [])
+    return " ".join(bits) or "semua jalur"
+
+
+def _peel_line(s):
+    """Ambil penentu jalur dari ujung teks: 'semua' | 'manual' | 'olt X' | 'pon N'. -> (nama, jalur atau None)."""
+    toks, ln = s.split(), None
+    while toks:
+        if len(toks) >= 2 and toks[-2].lower() == "pon" and toks[-1].isdigit() and "pon" not in (ln or {}):
+            ln = dict(ln or {}, pon=int(toks[-1]))
+            del toks[-2:]
+        elif len(toks) >= 2 and toks[-2].lower() == "olt" and "olt" not in (ln or {}):
+            ln = dict(ln or {}, olt=toks[-1].lower())
+            del toks[-2:]
+        elif toks[-1].lower() in ("semua", "manual"):
+            ln = {"manual": 1} if toks[-1].lower() == "manual" else (ln or {})
+            toks.pop()
+            break
+        else:
+            break
+    return " ".join(toks), ln
+
+
+def _g_hits(ln, olt, pon):
+    """Apakah grup berjalur `ln` terkena gangguan di OLT `olt` (nama) / PON `pon` (None = tingkat OLT atau server)."""
+    if ln.get("manual"):
+        return False
+    if ln.get("olt") and ln["olt"] not in str(olt or "").lower():
+        return False
+    return ln.get("pon") is None or pon is None or ln["pon"] == pon
+
+
+def _g_pick(reg, q):
+    """Cari grup terdaftar dari nomor urut atau potongan nama. -> (daftar jid, pesan_galat)."""
+    keys = list(reg)
+    q = q.strip()
+    if q.isdigit():
+        return ([keys[int(q) - 1]], None) if 0 < int(q) <= len(keys) else ([], "Nomor %s tidak ada. Ketik */grup* untuk daftar." % q)
+    hit = [k for k in keys if q.lower() in reg[k]["name"].lower()]
+    if len(hit) == 1:
+        return hit, None
+    if not hit:
+        return [], "Tidak ada grup terdaftar bernama “%s”. Ketik */grup* untuk daftar." % q
+    return [], "Ada %d grup cocok (%s). Tulis nama lebih lengkap atau nomornya." % (len(hit), ", ".join(reg[k]["name"] for k in hit))
+
+
+def _pub(tpl, text):
+    """Pesan untuk grup: judul, jam, isi, penutup. Tanpa data pribadi pelanggan."""
+    ico, title, tail = _GTPL[tpl]
+    return "\n".join(["%s *%s*" % (ico, title), "\U0001f552 %s WIB" % _wib().strftime("%H:%M"), _LINE, text.strip()] + (["", tail] if tail else [])
+                     + ["", "_— Tim NOC_"])
+
+
+def _g_send(jids, reg, msg):
+    """Kirim ke tiap grup berurutan (jeda agar tidak dianggap spam). -> (jid_terkirim, [(nama, alasan)])."""
+    live = {x["id"]: x for x in (_bridge_groups() or [])}
+    ok, bad = [], []
+    for i, j in enumerate(jids):
+        name = reg[j]["name"]
+        if j in live and not live[j].get("canSend", True):
+            bad.append((name, "bot bukan admin (grup hanya admin yang bisa kirim)"))
+        elif _wa_send(j, msg):
+            ok.append(j)
+        else:
+            bad.append((name, "bridge WhatsApp gagal mengirim"))
+        if i < len(jids) - 1:
+            time.sleep(_GROUP_GAP_S)
+    return ok, bad
+
+
+def _kirim(arg):
+    """Kirim notifikasi ke grup/komunitas terdaftar. LANGSUNG terkirim (tanpa verifikasi): /kirim <tujuan> [gangguan|pemeliharaan|pulih|info] <isi>."""
+    if not _operator(_norm("/kirim " + arg)):
+        return "\U0001f512 Hanya nomor penerima terdaftar yang boleh mengirim ke grup."
+    reg = (_gload().get("groups") or {})
+    if not reg:
+        return "Belum ada grup terdaftar. Ketik */grup cari* lalu */grup tambah (nama grup)*."
+    q = _quoted.pop(_norm("/kirim " + arg), None)
+    quote = ""
+    if q and q.get("intent") and time.time() - q["t"] <= 120:
+        return _kirim_follow(q["intent"], q["q"], q["extra"])
+    if q and time.time() - q["t"] <= 120:
+        if q["own"]:
+            return ("\U0001f512 Pesan bot tidak diteruskan ke grup (memuat data pelanggan seperti nama, PPPoE, redaman). "
+                    "Tulis ulang isinya lewat */kirim <tujuan> gangguan ...*")
+        if not q["q"]:
+            return "Pesan yang di-reply tidak berisi teks (gambar/berkas belum didukung). Kirim teksnya lewat */kirim*."
+        quote = q["q"]
+    rest, jids, err = arg.strip(), [], None
+    if not rest and not quote:
+        return "Tulis isi pesannya. Contoh: */kirim semua info besok ada pemeliharaan jaringan*, atau reply sebuah pesan lalu ketik *kirim*."
+    t1, _, tail = rest.partition(" ")
+    if not rest and quote:  # reply + "kirim" saja: ke semua grup terdaftar
+        jids = list(reg)
+    elif t1.lower() == "semua":
+        jids, rest = list(reg), tail
+    elif t1.lower() in ("pon", "olt"):
+        mm = re.match(r"((?:(?:pon\s+\d+|olt\s+\S+)\s*)+)", rest, re.I)
+        sel, toks = {}, (mm.group(1).split() if mm else [])
+        rest = rest[mm.end():] if mm else rest
+        while len(toks) >= 2:
+            if toks[0].lower() == "pon":
+                sel["pon"] = int(toks[1])
+            else:
+                sel["olt"] = toks[1].lower()
+            del toks[:2]
+        jids = [k for k, v in reg.items() if not v["line"].get("manual") and all(v["line"].get(a) is not None and (str(v["line"][a]) == str(b) if a == "pon" else b in str(v["line"][a])) for a, b in sel.items())]
+        if not jids:
+            return "Tidak ada grup terdaftar untuk jalur itu. Ketik */grup* untuk melihat jalur tiap grup."
+    else:  # nomor urut, atau nama grup (boleh beberapa kata, mis. "TES NOTIF")
+        toks = rest.split(None, 4)
+        for k in range(0 if t1.isdigit() else min(4, len(toks)), 0, -1):
+            hit = [x for x in reg if " ".join(toks[:k]).lower() in reg[x]["name"].lower()]
+            if len(hit) == 1:
+                jids, rest = hit, (rest.split(None, k) + [""])[k]
+                break
+        else:
+            jids, err = _g_pick(reg, t1)
+            rest = tail
+    if err:
+        return err
+    first, _, after = rest.strip().partition(" ")
+    first = _ALIAS.get(first.lower(), first.lower())
+    tpl, text = (first, after) if first in _KIRIM_TPL else (None if quote else "info", rest)
+    if not text.strip() and not quote:
+        return "Tulis isi pesannya. Contoh: */kirim semua info besok ada pemeliharaan jaringan* atau */kirim semua gangguan Kabel Utama | Kabel utama loss*"
+    flds = None
+    if tpl in ("gangguan", "pulih"):
+        flds, err = _notif_fields(text, tpl == "pulih", quote)
+        if err:
+            return err
+        msg = _notif_from(tpl == "pulih", flds)
+    else:  # reply tanpa template: pesan yang di-reply dikirim apa adanya (diawali penjelasan bila ada)
+        body = "\n\n".join(x for x in (text.strip(), quote) if x)
+        msg = _pub(tpl, body) if tpl else body
+    ok, bad = _g_send(jids, reg, msg)
+    okj, ok = ok, [reg[j]["name"] for j in ok]
+    g = _gload()
+    g.setdefault("log", []).append({"t": time.time(), "by": _phone(_senders.get(_norm("/kirim " + arg))), "to": ok, "jids": okj, "tpl": tpl, "f": flds,
+                                  "open": tpl == "gangguan" and bool(okj), "text": (text or quote)[:120]})
+    del g["log"][:-30]
+    _gsave(g)
+    out = ["%s *Notifikasi %s*" % ("✅" if ok else "❌", "terkirim" if ok else "GAGAL terkirim"), _LINE]
+    if ok:
+        out.append("\U0001f465 Ke %d grup: %s" % (len(ok), ", ".join(ok)))
+    out += ["⚠️ %s: %s" % b for b in bad]
+    return "\n".join(out + ["", "\U0001f4dd *Isi pesan:*", _dm_bold(msg)] + (["", "💡 Kabar pulih: reply pesan ini dengan *sudah pulih*."] if ok and tpl == "gangguan" else []))
+
+
+def _grup(arg):
+    """Atur grup/komunitas tujuan: daftar, cari, tambah/atur, hapus, otomatis, cek."""
+    if not _operator(_norm("/grup " + arg)):
+        return "\U0001f512 Hanya nomor penerima terdaftar yang boleh mengatur grup."
+    g = _gload()
+    reg = g.setdefault("groups", {})
+    cmd, _, a = arg.strip().partition(" ")
+    cmd, a = cmd.lower(), a.strip()
+    if cmd == "cari":
+        rows = _bridge_groups()
+        if rows is None:
+            return "⚠️ Bridge WhatsApp tidak menjawab; daftar grup belum bisa dibaca."
+        rows = [r for r in rows if r["id"] not in reg and (not a or a.lower() in r["name"].lower())]
+        out = ["\U0001f50d *Grup/komunitas bot* (belum terdaftar)", _LINE]
+        for r in sorted(rows, key=lambda r: r["name"].lower())[:25]:
+            kind = "\U0001f4e3 pengumuman komunitas" if r.get("announce") else "\U0001f3d8️ induk komunitas (tidak dipakai)" if r.get("community") else "\U0001f465 grup"
+            out.append("• *%s* · %s · %s anggota%s" % (r["name"], kind, r["size"], "" if r.get("canSend", True) else " · ⚠️ bot bukan admin"))
+        return "\n".join(out + ([] if rows else ["(tidak ada)"]) + ["", "\U0001f4a1 */grup tambah (nama) [semua|manual|olt X|pon N]*"])
+    if cmd in ("tambah", "atur"):
+        name, ln = _peel_line(a)
+        if not name:
+            return "Pakai: */grup tambah (nama grup) [semua|manual|olt X|pon N]*"
+        rows = _bridge_groups()
+        if rows is None:
+            return "⚠️ Bridge WhatsApp tidak menjawab; grup belum bisa dicari."
+        hit = [r for r in rows if name.lower() in r["name"].lower() and not (r.get("community") and not r.get("announce"))]
+        if len(hit) != 1:
+            return ("Tidak ada grup bernama “%s”. Ketik */grup cari*." % name) if not hit else \
+                "Ada %d grup cocok (%s). Tulis nama lebih lengkap." % (len(hit), ", ".join(r["name"] for r in hit[:6]))
+        r = hit[0]
+        reg[r["id"]] = {"name": r["name"], "line": ln if ln is not None else (reg.get(r["id"]) or {}).get("line", {"manual": 1})}
+        _gsave(g)
+        return "✅ *%s* terdaftar · jalur: *%s*%s" % (r["name"], _line_txt(reg[r["id"]]["line"]), "" if ln is not None else " (belum dipilih; ubah dengan */grup atur ...*)")
+    if cmd == "hapus":
+        jids, err = _g_pick(reg, a)
+        if err:
+            return err
+        name = reg.pop(jids[0])["name"]
+        _gsave(g)
+        return "\U0001f5d1️ *%s* dihapus dari daftar (bot tetap di grupnya)." % name
+    if cmd == "otomatis":
+        sub = a.lower()
+        if sub in ("hidup", "mati"):
+            g["auto"] = sub == "hidup"
+            if g["auto"]:
+                g["baseline_pending"] = True
+            _gsave(g)
+            return ("\U0001f514 Notifikasi otomatis ke grup *HIDUP*. Hanya gangguan yang terverifikasi, dan gangguan yang sudah berlangsung sekarang tidak diumumkan."
+                    if g["auto"] else "\U0001f515 Notifikasi otomatis ke grup *MATI*. Kirim manual tetap bisa.")
+        if sub == "cek":
+            cur = _group_incidents()
+            if not cur:
+                return "✅ Tidak ada gangguan terverifikasi saat ini (tidak ada yang akan dikirim ke grup)."
+            return "\n".join(["\U0001f50e *Gangguan terverifikasi sekarang*", _LINE] + ["• " + _inc_text(c) for c in cur.values()])
+        return "Pakai: */grup otomatis hidup* · *mati* · *cek*"
+    out = ["\U0001f465 *Grup & komunitas terdaftar*", _LINE]
+    for n, v in enumerate(reg.values(), 1):
+        out.append("%d. *%s* — %s" % (n, v["name"], _line_txt(v["line"])))
+    out += [] if reg else ["(belum ada)"]
+    out += ["", "%s Otomatis (terverifikasi): *%s*" % ("\U0001f514" if g.get("auto") else "\U0001f515", "HIDUP" if g.get("auto") else "MATI"), "",
+            "*/grup cari* · *tambah (nama) [semua|manual|olt X|pon N]* · *hapus (nama)* · *otomatis hidup|mati|cek*",
+            "*/kirim <semua|nama|nomor|pon N> [gangguan|pemeliharaan|pulih|info] <isi>*"]
+    return "\n".join(out)
+
+
+def _inc_text(c):
+    if c["kind"] == "pon":
+        return "jalur *PON %s* (%s): %s dari %s pelanggan terputus" % (c["pon"], c["olt"], c["n"], c["total"])
+    if c["kind"] == "olt":
+        return "*%s*: semua jalur PON terdampak, %s dari %s pelanggan terputus" % (c["olt"], c["n"], c["total"])
+    return "*sisi server/jaringan pusat*: %s dari %s pelanggan (ONU hidup) tidak punya sesi internet" % (c["n"], c["total"])
+
+
+def _group_incidents():
+    """Gangguan TERVERIFIKASI sesaat: {kunci: info}. PON: >= 3 ONU offline dan >= separuh ONU port itu, data OLT segar, dan sesi
+    PPPoE MikroTik pelanggannya >= 80% tidak aktif. OLT: semua port PON-nya (>= 2) terkena. Server: ONU hidup tetapi tidak
+    punya sesi PPPoE (>= 10 dan >= 40%). Melempar NocError bila data NOC tidak terjangkau."""
+    onus, olts = _onus(), _get("/api/olts").get("data") or []
+    custs = {_f(c, "id"): c for c in _dataset("customers")}
+
+    def fresh(ts):
+        a = _age_s(ts)
+        return a is not None and a <= _INC_FRESH_S
+
+    def pppoe_off(x):
+        c = custs.get(_f(x, "customerId"))
+        return None if c is None or not fresh(_f(c, "lastUpdatedAt", "last_updated_at")) else not _f(c, "isOnline", "is_online")
+
+    out, ports = {}, {}
+    for o in olts:
+        oid, oname = _f(o, "id"), _f(o, "name")
+        mine_olt = [x for x in onus if _f(x, "oltId") == oid]
+        for idx in sorted({_f(x, "ponIndex") for x in mine_olt if _f(x, "ponIndex") is not None}):
+            mine = [x for x in mine_olt if _f(x, "ponIndex") == idx]
+            if len(mine) < _INC_MIN_ONU:
+                continue
+            ports.setdefault(oid, []).append(idx)
+            off = [x for x in mine if _f(x, "status") != "online"]
+            if len(off) < _INC_MIN_ONU or len(off) * 2 < len(mine) or not any(fresh(_f(x, "capturedAt")) for x in mine):
+                continue
+            chk = [v for v in map(pppoe_off, off) if v is not None]
+            if len(chk) >= _INC_MIN_ONU and sum(chk) * 5 >= len(chk) * 4:
+                out["pon:%s:%s" % (oid, idx)] = {"kind": "pon", "oid": oid, "olt": oname, "pon": idx, "n": len(off), "total": len(mine)}
+        hit = [i for i in ports.get(oid, []) if "pon:%s:%s" % (oid, i) in out]
+        if len(hit) >= 2 and len(hit) == len(ports[oid]):
+            rows = [out.pop("pon:%s:%s" % (oid, i)) for i in hit]
+            out["olt:%s" % oid] = {"kind": "olt", "oid": oid, "olt": oname, "pon": None, "n": sum(r["n"] for r in rows), "total": sum(r["total"] for r in rows)}
+    up = [x for x in onus if _f(x, "status") == "online" and _f(x, "customerId")]
+    chk = [v for v in map(pppoe_off, up) if v is not None]
+    bad = sum(chk)
+    if len(chk) >= 20 and bad >= _SERVER_MIN and bad * 100 >= len(chk) * _SERVER_PCT:
+        out["server"] = {"kind": "server", "oid": None, "olt": None, "pon": None, "n": bad, "total": len(chk)}
+    return out
+
+
+def _inc_pub(k, back=False):
+    judul, problem = {
+        "pon": ("Jalur PON %s" % k.get("pon"), "Jalur PON %s (%s) terputus, sekitar %s pelanggan di jalur ini terdampak" % (k.get("pon"), k.get("olt"), k.get("n"))),
+        "olt": ("Perangkat Pusat %s" % k.get("olt"), "Seluruh jalur PON pada %s terputus, sekitar %s pelanggan terdampak" % (k.get("olt"), k.get("n"))),
+        "server": ("Server / Jaringan Pusat", "Sesi internet banyak pelanggan terputus walau perangkat pelanggan menyala (gangguan sisi server/jaringan pusat)"),
+    }[k["kind"]]
+    return _notif(back, judul, problem, down=_tgl_wib(k["first"]), up=_tgl_wib(time.time()) if back else None,
+                  rc="Gangguan telah selesai ditangani, koneksi kembali normal" if back else None)
+
+
+def _group_cycle():
+    g = _gload()
+    reg = g.get("groups") or {}
+    if not g.get("auto") or all(v["line"].get("manual") for v in reg.values()):
+        return
+    now = time.time()
+    try:
+        cur = _group_incidents()
+    except NocError:
+        return  # data NOC tidak ada: tidak menilai, tidak mengumumkan apa pun
+    inc = g.setdefault("inc", {})
+    for key, c in cur.items():
+        k = inc.setdefault(key, {"first": now, "seen": 0, "announced": False, "sent_to": [], "tries": 0})
+        k.update(c, seen=k["seen"] + 1, clear=0)
+    back = []
+    for key in [x for x in inc if x not in cur]:
+        inc[key]["clear"] = inc[key].get("clear", 0) + 1
+        if inc[key]["clear"] >= _INC_CLEAR:  # pulih: beberapa pemeriksaan berturut-turut tanpa gangguan
+            k = inc.pop(key)
+            if k.get("announced"):
+                back.append(k)
+    if g.pop("baseline_pending", False):  # baru dihidupkan: gangguan yang sudah berlangsung tidak diumumkan
+        for k in inc.values():
+            k["announced"] = True
+        back = []
+    sent = [t for t in g.get("sent", []) if t > now - 3600]
+    done = []
+    jobs = [(k, True) for k in back] + [(k, False) for k in inc.values()
+                                         if not k["announced"] and k["seen"] >= _INC_SEEN and now - k["first"] >= _INC_MIN_S]
+    for k, is_back in jobs:
+        if len(sent) >= _GROUP_MAX_PER_HOUR:
+            break
+        todo = [j for j, v in reg.items() if _g_hits(v["line"], k.get("olt"), k.get("pon")) and (is_back or j not in k["sent_to"])
+                and (not is_back or j in k.get("sent_to", []))]
+        ok, bad = _g_send(todo, reg, _inc_pub(k, is_back)) if todo else ([], [])
+        sent += [now] * bool(todo)
+        if not is_back:
+            k["sent_to"] += ok
+            k["tries"] += 1
+            k["announced"] = not bad or k["tries"] >= _GROUP_TRIES
+        if ok:
+            done.append((k, is_back, [reg[j]["name"] for j in ok]))
+    g["sent"] = sent
+    _gsave(g)
+    for k, is_back, ok in done:  # salinan ke 3 nomor: apa yang terkirim ke grup dan kenapa
+        for ph in _recipients():
+            _wa_send(_chat_of(ph), "\U0001f4e3 *Notifikasi %s terkirim ke grup*\n%s\n\U0001f465 %s\n\U0001f50e %s%s" % (
+                "pulih" if is_back else "gangguan", _LINE, ", ".join(ok), _inc_text(k), "" if is_back else " (terverifikasi OLT + MikroTik)") + _TAG_NOC)
+
+
+# ---- Telegram: menu tombol (bot Telegram Hermes yang sama), fungsi dan data sama dengan WhatsApp ----
+# Hanya pengguna di NOC_TG_USERS (bawaan: NOC_ALERT_TELEGRAM_CHAT) dan hanya di chat pribadi. Alur kirim: jenis -> grup -> isi -> pratinjau -> kirim.
+_TG_TTL = 1800
+_tgs = {}  # chat -> {"t": waktu, "await": kolom yang sedang ditunggu, "flow": alur kirim, "pick": daftar pilihan, "mode": ...}
+_TG_APP = {"id": None}
+_TG_ASK = {"judul": "*judul* gangguan, mis. Kabel Utama", "problem": "*problem*, mis. Kabel utama Loss Puts, posisi pasti di (lokasi)",
+           "rc": "*RC* (penyebab / penanganan)", "impact": "*impact* (dampak ke pelanggan)",
+           "down": "*Down time*, mis. Kamis, 26 November 2026 (11:40 WIB)", "up": "*Up time*, mis. Kamis, 26 November 2026 (14:05 WIB)",
+           "text": "*isi pesan* yang akan dikirim",
+           "hermes": "*pertanyaan* untuk Hermes (dijawab model, memakai token)"}
+_TG_TPL = {"gangguan": "\U0001f6a8 Gangguan", "pulih": "✅ Pulih", "pemeliharaan": "\U0001f6e0️ Pemeliharaan", "info": "\U0001f4e2 Info umum"}
+
+
+def _tg_users():
+    return {x.strip() for x in (_env("NOC_TG_USERS") or _env("NOC_ALERT_TELEGRAM_CHAT")).split(",") if x.strip()}
+
+
+def _tg_api(method, **p):
+    token = _env("TELEGRAM_BOT_TOKEN")
+    if not token:
+        return None
+    req = urllib.request.Request("https://api.telegram.org/bot%s/%s" % (token, method), data=json.dumps(p).encode(), headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=12) as r:
+            return json.load(r)
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError):
+        return None
+
+
+def _wa2tg(t):
+    """Format WhatsApp (*tebal*, _miring_) -> HTML Telegram."""
+    import html
+    t = html.escape(str(t), quote=False)
+    t = re.sub(r"\*([^*\n]+)\*", r"<b>\1</b>", t)
+    return re.sub(r"(?<!\w)_([^_\n]+)_(?!\w)", r"<i>\1</i>", t)
+
+
+def _kb(*rows):
+    return {"inline_keyboard": [[{"text": t, "callback_data": "noc:" + d} for t, d in r] for r in rows]}
+
+
+def _tg_send(chat, text, kb=None, mid=None):
+    """Kirim (atau ubah pesan `mid`) dengan format HTML; format gagal -> teks polos. Teks panjang dipecah per 3800 huruf."""
+    chunks, cur = [], ""
+    for ln in str(text).split("\n"):
+        if len(cur) + len(ln) + 1 > 3800:
+            chunks.append(cur)
+            cur = ""
+        cur += ln + "\n"
+    chunks.append(cur.rstrip("\n") or "-")
+    r = None
+    for i, c in enumerate(chunks):
+        last = i == len(chunks) - 1
+        for mode in ("HTML", None):
+            body = dict(chat_id=chat, text=_wa2tg(c) if mode else c)
+            if mode:
+                body["parse_mode"] = mode
+            if kb and last:
+                body["reply_markup"] = kb
+            if mid and i == 0:
+                body["message_id"] = int(mid)
+            r = _tg_api("editMessageText" if mid and i == 0 else "sendMessage", **body)
+            if r:
+                break
+    return r
+
+
+def _tg_state(chat):
+    st = _tgs.get(chat)
+    if not st or time.time() - st["t"] > _TG_TTL:
+        if len(_tgs) > 50:
+            _tgs.clear()
+        st = _tgs[chat] = {"t": time.time()}
+    st["t"] = time.time()
+    return st
+
+
+def _tg_menu():
+    return "\U0001f3e0 *Menu NOC*\nPilih dengan tombol di bawah.", _kb(
+        [("\U0001f4ca Ringkasan", "r:ringkas"), ("\U0001f6a8 Alert", "r:alert")],
+        [("\U0001f534 Offline", "r:offline"), ("\U0001f526 Sinyal lemah", "r:lemah")],
+        [("\U0001f4e1 Router", "r:router"), ("\U0001f3e2 OLT & PON", "r:olt")],
+        [("\U0001f4cc Cek PON", "ponpick"), ("\U0001f464 Pelanggan", "pel")],
+        [("\U0001f4b3 Tunggakan", "r:tunggakan"), ("\u26d4 Isolir", "r:isolir")],
+        [("\U0001f50c Koneksi sistem", "r:koneksi"), ("\U0001f514 Notifikasi WA", "notif")],
+        [("\U0001f4e1 Panel langsung", "live"), ("\U0001f4c4 Ekspor offline (CSV)", "csv")],
+        [("\U0001f4e3 Kirim notifikasi ke grup", "kirim")],
+        [("\U0001f465 Kelola grup", "grup"), ("\U0001f916 Tanya Hermes", "hermes")])
+
+
+_PEL = [("\U0001f50d Cek", "cek"), ("\U0001f9ed Penyebab", "penyebab"), ("\U0001f4f6 Redaman", "optik"), ("\U0001f4b3 Tagihan", "tagihan"),
+        ("\U0001f3d3 Ping", "ping"), ("\U0001f511 WiFi", "wifi"), ("\U0001f4dc Riwayat", "riwayat"), ("\U0001fa7a Diagnosa", "diagnosa"),
+        ("\U0001f4f1 Perangkat", "perangkat"), ("\U0001f4e6 Paket", "paket")]
+_tg_wifi = set()  # kunci "/wifi <nama>" yang dibuka dari menu Telegram (pengguna Telegram sudah dibatasi NOC_TG_USERS)
+_tg_live = {}  # chat -> panel status langsung {"mid", "until", "t"}
+
+
+_HOME = [("\U0001f3e0 Menu", "menu")]
+
+
+def _tg_groups_view(note=""):
+    g = _gload()
+    reg = g.get("groups") or {}
+    out = ["\U0001f465 *Grup & komunitas terdaftar*", _LINE] + ["%d. *%s* — %s" % (n, v["name"], _line_txt(v["line"])) for n, v in enumerate(reg.values(), 1)]
+    out += [] if reg else ["(belum ada)"]
+    out += ["", "%s Otomatis (terverifikasi): *%s*" % ("\U0001f514" if g.get("auto") else "\U0001f515", "HIDUP" if g.get("auto") else "MATI")]
+    return ((note + "\n\n") if note else "") + "\n".join(out), _kb(
+        [("➕ Tambah grup", "g+"), ("\U0001f6e3️ Ubah jalur", "gc")],
+        [("\U0001f5d1️ Hapus grup", "g-"), ("\U0001f514 Otomatis: %s" % ("matikan" if g.get("auto") else "hidupkan"), "ga")],
+        [("\U0001f50e Cek gangguan terverifikasi", "gk")], _HOME)
+
+
+def _tg_targets(chat, mid, st):
+    fl = st["flow"]
+    reg = _gload().get("groups") or {}
+    fl["jids"] = list(reg)
+    if not reg:
+        return _tg_send(chat, "Belum ada grup terdaftar. Buka *Kelola grup* untuk menambahkan.", _kb([("\U0001f465 Kelola grup", "grup")], _HOME), mid)
+    rows = [[("%s %s" % ("☑️" if i in fl["sel"] else "⬜", reg[j]["name"]), "ks:%d" % i)] for i, j in enumerate(fl["jids"])]
+    rows += [[("☑️ Pilih semua", "ks:all")], [("➡️ Lanjut", "kn"), ("❌ Batal", "kx")]]
+    return _tg_send(chat, "\U0001f4e3 *%s*\nPilih grup tujuan (ketuk untuk memilih):" % _TG_TPL.get(fl["tpl"], "Kirim pesan"), _kb(*rows), mid)
+
+
+def _tg_compose(fl):
+    f, tpl = fl["f"], fl["tpl"]
+    if tpl == "gangguan":
+        f.setdefault("down", _tgl_wib(time.time()))  # tercatat, dipakai surat pulih nanti
+    if tpl in ("gangguan", "pulih"):
+        return _notif(tpl == "pulih", f.get("judul") or None, f.get("problem") or "-", f.get("impact") or None, f.get("rc") or None,
+                      f.get("down") or None, f.get("up") or None)
+    return f.get("text", "") if tpl == "raw" else _pub(tpl, f.get("text", ""))
+
+
+def _tg_ask(chat, st, field, mid=None):
+    st["await"] = field
+    skip = [("⏭️ Lewati", "kk")] if field == "judul" else []
+    _tg_send(chat, "✏️ Ketik %s" % (_TG_ASK.get(field) or ("*nama pelanggan* (atau PPPoE) untuk /%s" % field[4:] if field.startswith("cmd:") else field)), _kb(skip + [("❌ Batal", "kx")]), mid)
+
+
+def _tg_preview(chat, st):
+    fl = st["flow"]
+    reg = _gload().get("groups") or {}
+    names = [reg[fl["jids"][i]]["name"] for i in sorted(fl["sel"]) if fl["jids"][i] in reg]
+    if fl["tpl"] in ("gangguan", "pulih"):
+        edit = [[("✏️ Judul", "ke:judul"), ("✏️ Problem", "ke:problem")], [("✏️ RC", "ke:rc"), ("✏️ Impact", "ke:impact")],
+                [("\U0001f550 Down time", "ke:down"), ("\U0001f551 Up time", "ke:up")]]
+    else:
+        edit = [[("✏️ Ubah isi", "ke:text")]]
+    _tg_send(chat, "\U0001f4dd *Pratinjau*\n\U0001f465 Ke: %s\n%s\n%s" % (", ".join(names) or "-", _LINE, _tg_compose(fl)),
+             _kb([("✅ Kirim sekarang", "ksend")], *edit, [("\U0001f501 Ganti grup", "kg"), ("❌ Batal", "kx")]))
+
+
+def _tg_advance(chat, st, mid=None):
+    q = st["flow"]["queue"]
+    if q:
+        _tg_ask(chat, st, q.pop(0), mid)
+    else:
+        st["await"] = None
+        _tg_preview(chat, st)
+
+
+def _tg_pon_rows():
+    idx = sorted({_f(p, "ponIndex") for p in _dataset("olt-pon-ports") if _f(p, "ponIndex") is not None})
+    return [[("PON %s" % i, "pon:%s" % i) for i in idx[k:k + 4]] for k in range(0, len(idx), 4)]
+
+
+def _tg_line_picker(chat, st, mid):
+    jid, name = st["gsel"]
+    rows = [[("Manual (tidak otomatis)", "gl:m"), ("Semua jalur", "gl:s")]] + [[(t, "gl:p" + d.split(":")[1]) for t, d in r] for r in _tg_pon_rows()]
+    _tg_send(chat, "\U0001f6e3️ Jalur untuk *%s*\nGangguan di jalur ini yang akan diumumkan otomatis ke grup tersebut." % name, _kb(*rows, [("❌ Batal", "gx")]), mid)
+
+
+def _tg_do(chat, mid, st, act, arg):
+    if act == "menu":
+        _tg_send(chat, *_tg_menu())
+    elif act == "home":
+        st.pop("await", None)
+        _tg_send(chat, *_tg_menu(), mid=mid)
+    elif act == "r":
+        _tg_send(chat, _safe(COMMANDS[arg][0])(""), _kb(_HOME))
+    elif act == "ponpick":
+        _tg_send(chat, "\U0001f4cc Pilih port PON:", _kb(*_tg_pon_rows(), _HOME), mid)
+    elif act == "pon":
+        _tg_send(chat, _safe(_pon)(arg), _kb(_HOME))
+    elif act == "cek":
+        _tg_ask(chat, st, "cek", mid)
+    elif act in ("notif", "nh", "nm", "nc"):
+        arg = {"nh": "hidup", "nm": "mati", "nc": "cek"}.get(act, "")
+        _tg_send(chat, _safe(_notifikasi)(arg), _kb([("\U0001f514 Hidupkan", "nh"), ("\U0001f515 Matikan", "nm")], [("\U0001f50e Pratinjau", "nc")], _HOME), mid if act != "nc" else None)
+    elif act == "pel":
+        rows = [[(x, "ask:" + y), (x2, "ask:" + y2)] for (x, y), (x2, y2) in zip(_PEL[::2], _PEL[1::2])]
+        _tg_send(chat, "\U0001f464 *Pelanggan*\nPilih yang ingin dilihat, lalu ketik nama atau PPPoE pelanggan:", _kb(*rows, _HOME), mid)
+    elif act == "ask":
+        _tg_ask(chat, st, "cmd:" + arg, mid)
+    elif act == "hermes":
+        _tg_ask(chat, st, "hermes", mid)
+    elif act == "cs":  # tombol di notifikasi pelanggan mati: p=penyebab, r=redaman, g=ping, c=cek
+        code, _, pp = arg.partition(":")
+        _tg_send(chat, _safe(COMMANDS[{"p": "penyebab", "r": "optik", "g": "ping", "c": "cek"}[code]][0])(pp), _kb([("\U0001f9ed Penyebab", "cs:p:" + pp)], _HOME))
+    elif act == "live":
+        _tg_live[chat] = {"mid": mid, "until": time.time() + 900, "t": time.time()}
+        _tg_live_render(chat, mid)
+    elif act == "csv":
+        _tg_csv(chat)
+    elif act == "kirim":
+        st.pop("flow", None)
+        _tg_send(chat, "\U0001f4e3 *Kirim notifikasi ke grup*\nPilih jenis pesan:", _kb(
+            [("\U0001f6a8 Gangguan", "kt:gangguan"), ("✅ Pulih", "kt:pulih")], [("\U0001f6e0️ Pemeliharaan", "kt:pemeliharaan"), ("\U0001f4e2 Info umum", "kt:info")], _HOME), mid)
+    elif act == "kt":
+        st["flow"] = {"tpl": arg, "sel": [], "f": {}, "queue": []}
+        _tg_targets(chat, mid, st)
+    elif act in ("ks", "kg", "kn", "kk", "ke", "ksend", "kx"):
+        _tg_flow(chat, mid, st, act, arg)
+    elif act == "grup":
+        _tg_send(chat, *_tg_groups_view(), mid=mid)
+    elif act == "ga":
+        g = _gload()
+        g["auto"] = not g.get("auto")
+        if g["auto"]:
+            g["baseline_pending"] = True
+        _gsave(g)
+        _tg_send(chat, *_tg_groups_view("Otomatis %s." % ("HIDUP: hanya gangguan terverifikasi; yang sudah berlangsung tidak diumumkan" if g["auto"] else "MATI")), mid=mid)
+    elif act == "gk":
+        cur = _group_incidents()
+        _tg_send(chat, "\U0001f50e *Gangguan terverifikasi sekarang*\n" + _LINE + "\n" + ("\n".join("• " + _inc_text(c) for c in cur.values()) if cur else "✅ Tidak ada (tidak ada yang akan dikirim ke grup)"),
+                 _kb([("\U0001f465 Grup", "grup")], _HOME))
+    elif act in ("g+", "gc", "g-"):
+        reg = _gload().get("groups") or {}
+        if act == "g+":
+            rows = [r for r in (_bridge_groups() or []) if r["id"] not in reg and r.get("canSend", True) and not (r.get("community") and not r.get("announce"))]
+            st["pick"] = [(r["id"], r["name"]) for r in rows[:20]]
+        else:
+            st["pick"] = [(j, v["name"]) for j, v in reg.items()]
+        st["mode"] = act
+        _tg_send(chat, ("Pilih grup yang ditambahkan:" if act == "g+" else "Pilih grup untuk diubah jalurnya:" if act == "gc" else "Pilih grup yang dihapus dari daftar:")
+                 if st["pick"] else "Tidak ada grup yang bisa dipilih.", _kb(*[[(n, "gp:%d" % i)] for i, (_, n) in enumerate(st["pick"])], [("❌ Batal", "gx")]), mid)
+    elif act == "gp":
+        st["gsel"] = st["pick"][int(arg)]
+        if st["mode"] == "g-":
+            reg = _gload()
+            reg["groups"].pop(st["gsel"][0], None)
+            _gsave(reg)
+            _tg_send(chat, *_tg_groups_view("\U0001f5d1️ %s dihapus dari daftar (bot tetap di grupnya)." % st["gsel"][1]), mid=mid)
+        else:
+            _tg_line_picker(chat, st, mid)
+    elif act == "gl":
+        jid, name = st["gsel"]
+        line = {"manual": 1} if arg == "m" else {} if arg == "s" else {"pon": int(arg[1:])}
+        g = _gload()
+        g.setdefault("groups", {})[jid] = {"name": name, "line": line}
+        _gsave(g)
+        _tg_send(chat, *_tg_groups_view("✅ *%s* — jalur: %s" % (name, _line_txt(line))), mid=mid)
+    elif act == "gx":
+        _tg_send(chat, *_tg_groups_view(), mid=mid)
+
+
+def _tg_flow(chat, mid, st, act, arg):
+    fl = st.get("flow")
+    if act == "kx":
+        st.pop("flow", None)
+        st.pop("await", None)
+        return _tg_send(chat, "❌ Dibatalkan.", _kb(_HOME), mid)
+    if not fl:
+        return _tg_send(chat, "Alur kirim sudah kedaluwarsa. Mulai lagi dari menu.", _kb([("\U0001f4e3 Kirim notifikasi", "kirim")], _HOME), mid)
+    if act == "ks":
+        fl["sel"] = list(range(len(fl["jids"]))) if arg == "all" and len(fl["sel"]) < len(fl["jids"]) else [] if arg == "all" else sorted(set(fl["sel"]) ^ {int(arg)})
+        return _tg_targets(chat, mid, st)
+    if act == "kg":
+        st.pop("await", None)
+        return _tg_targets(chat, mid, st)
+    if act == "kn":
+        if not fl["sel"]:
+            return _tg_send(chat, "⚠️ Pilih minimal satu grup dulu.")
+        fl["queue"] = [f for f in (["judul", "problem"] if fl["tpl"] in ("gangguan", "pulih") else ["text"]) if f not in fl["f"]]
+        return _tg_advance(chat, st, mid)
+    if act == "kk":  # lewati judul
+        fl["f"]["judul"] = ""
+        return _tg_advance(chat, st, mid)
+    if act == "ke":
+        fl["queue"] = [arg]
+        return _tg_advance(chat, st, mid)
+    if act == "ksend":
+        reg = _gload().get("groups") or {}
+        jids = [fl["jids"][i] for i in fl["sel"] if fl["jids"][i] in reg]
+        if not jids:
+            return _tg_send(chat, "⚠️ Grup tujuan tidak ada lagi di daftar.", _kb(_HOME))
+        msg = _tg_compose(fl)
+        ok, bad = _g_send(jids, reg, msg)
+        names = [reg[j]["name"] for j in ok]
+        g = _gload()
+        g.setdefault("log", []).append({"t": time.time(), "by": "telegram:" + chat, "to": names, "jids": ok, "tpl": fl["tpl"],
+                                        "f": dict(fl["f"]) if fl["tpl"] in ("gangguan", "pulih") else None, "open": fl["tpl"] == "gangguan" and bool(ok),
+                                        "text": (fl["f"].get("problem") or fl["f"].get("text") or "")[:120]})
+        del g["log"][:-30]
+        _gsave(g)
+        st.pop("flow", None)
+        st.pop("await", None)
+        out = ["%s *Notifikasi %s*" % ("✅" if ok else "❌", "terkirim" if ok else "GAGAL terkirim")]
+        out += ["\U0001f465 Ke %d grup: %s" % (len(names), ", ".join(names))] if names else []
+        out += ["⚠️ %s: %s" % b for b in bad]
+        if ok:
+            out += ["", "\U0001f4dd *Isi pesan:*", msg, "", "\U0001f4a1 Kabar pulih: reply pesan ini dengan *sudah pulih*."]
+        _tg_send(chat, "\n".join(out), _kb([("\U0001f4e3 Kirim lagi", "kirim")], _HOME))
+
+
+def _tg_callback(q):
+    """Tombol ditekan (jalan di thread, bukan di loop Telegram)."""
+    uid, msg = str((q.get("from") or {}).get("id", "")), q.get("message") or {}
+    chat, mid = str((msg.get("chat") or {}).get("id", "")), msg.get("message_id")
+    if uid not in _tg_users() or chat != uid:
+        _tg_api("answerCallbackQuery", callback_query_id=q.get("id"), text="⛔ Tidak diizinkan", show_alert=True)
+        return
+    _tg_api("answerCallbackQuery", callback_query_id=q.get("id"))
+    act, _, arg = str(q.get("data", ""))[4:].partition(":")
+    try:
+        _tg_do(chat, mid, _tg_state(chat), act, arg)
+    except NocError as e:
+        _tg_send(chat, _TPL[e.kind] % {"code": e.code}, _kb(_HOME))
+    except Exception as e:
+        _nlog.warning("tombol Telegram gagal: %s", e, exc_info=True)
+        _tg_send(chat, "⚠️ Gagal: %s" % e, _kb(_HOME))
+
+
+def _tg_text(event, text):
+    """Pesan Telegram dari pengguna terdaftar: /menu, ketikan yang diminta menu, dan reply + 'kirim'. -> {'action':'skip'} bila ditangani."""
+    src = getattr(event, "source", None)
+    plat = getattr(src, "platform", "")
+    if str(getattr(plat, "value", plat)).lower() != "telegram":
+        return None
+    uid, chat = str(getattr(src, "user_id", "")), str(getattr(src, "chat_id", ""))
+    if uid not in _tg_users() or chat != uid:
+        return None
+    t = text.strip()
+    st = _tg_state(chat)
+    skip = {"action": "skip", "reason": "ditangani menu NOC"}
+    if t.lower() in ("/menu", "menu", "/start"):
+        st.pop("await", None)
+        _tg_send(chat, *_tg_menu())
+        return skip
+    rq = str(getattr(event, "reply_to_text", None) or "").strip()
+    it = _reply_intent(t) if rq else None
+    if it:  # reply singkat "sudah pulih" / "update ..." ke surat yang pernah dikirim
+        _tg_send(chat, _kirim_follow(it[0], rq, it[1]), _kb(_HOME))
+        return skip
+    rc = _reply_cmd(t, rq) if rq else None
+    if rc:  # reply singkat ke pesan apa pun: jalankan terhadap pelanggan/PON yang disebut di pesan itu
+        n, _, a = rc.lstrip("/").partition("\n" if rc.startswith("/multi") else " ")
+        _tg_send(chat, _safe(COMMANDS[n.strip()][0])(a), _kb(_HOME))
+        return skip
+    if t.lower() in ("kirim", "/kirim") and (rq or getattr(event, "reply_to_message_id", None)):
+        if getattr(event, "reply_to_is_own_message", False):
+            _tg_send(chat, "\U0001f512 Pesan bot tidak diteruskan ke grup (memuat data pelanggan). Pakai tombol *Kirim notifikasi* dan tulis ulang isinya.", _kb(_HOME))
+        elif not rq:
+            _tg_send(chat, "Pesan yang di-reply tidak berisi teks (gambar/berkas belum didukung).", _kb(_HOME))
+        else:
+            st["flow"] = {"tpl": "raw", "sel": [], "f": {"text": rq}, "queue": []}
+            _tg_targets(chat, None, st)
+        return skip
+    fld = st.get("await")
+    if fld == "hermes" and t and t.lower() not in ("batal", "/batal"):
+        st.pop("await", None)
+        return {"action": "rewrite", "text": t}  # langsung ke model (tanpa templat NOC)
+    if fld and t:
+        if t.lower() in ("batal", "/batal"):
+            st.pop("await", None)
+            st.pop("flow", None)
+            _tg_send(chat, "❌ Dibatalkan.", _kb(_HOME))
+        elif fld.startswith("cmd:"):
+            st.pop("await", None)
+            cmd = fld[4:]
+            if cmd == "wifi":
+                _tg_wifi.add("/wifi " + _norm(t))
+            try:
+                out = _safe(COMMANDS[cmd][0])(t)
+            finally:
+                _tg_wifi.discard("/wifi " + _norm(t))
+            _tg_send(chat, out, _kb([("\u21a9\ufe0f Lagi", "ask:" + cmd), ("\U0001f464 Pelanggan", "pel")], _HOME))
+        elif fld == "cek":
+            st.pop("await", None)
+            _tg_send(chat, _safe(_cek)(t), _kb([("\U0001f50d Cek lagi", "cek")], _HOME))
+        elif st.get("flow"):
+            st["flow"]["f"][fld] = t
+            _tg_advance(chat, st)
+        return skip
+    return None
+
+
+async def _tg_on_cb(update, context):
+    q = update.callback_query
+    if q is not None and str(q.data or "").startswith("noc:"):
+        await asyncio.to_thread(_tg_callback, q.to_dict())
+        from telegram.ext import ApplicationHandlerStop
+        raise ApplicationHandlerStop
+
+
+def _tg_install():
+    """Pasang penangan tombol 'noc:*' ke aplikasi Telegram milik Hermes (dipanggil berkala; aman diulang)."""
+    run = getattr(sys.modules.get("gateway.run"), "_gateway_runner_ref", lambda: None)()
+    ad = next((a for pl, a in (getattr(run, "adapters", None) or {}).items() if str(getattr(pl, "value", pl)).lower() == "telegram"), None)
+    app = getattr(ad, "_app", None)
+    if app is None or _TG_APP["id"] == id(app):
+        return
+    from telegram.ext import CallbackQueryHandler
+    app.add_handler(CallbackQueryHandler(_tg_on_cb, pattern=r"^noc:"), group=-1)
+    _TG_APP["id"] = id(app)
+    _nlog.warning("noc-notify: menu tombol Telegram terpasang")
+
+
+def _tg_doc(chat, name, data, caption=""):
+    """Kirim berkas ke Telegram (multipart)."""
+    token = _env("TELEGRAM_BOT_TOKEN")
+    if not token:
+        return False
+    b = "----noc%d" % time.time_ns()
+    parts = [('--%s\r\nContent-Disposition: form-data; name="%s"\r\n\r\n%s\r\n' % (b, k, v)).encode() for k, v in (("chat_id", chat), ("caption", caption))]
+    parts.append(('--%s\r\nContent-Disposition: form-data; name="document"; filename="%s"\r\nContent-Type: text/csv\r\n\r\n' % (b, name)).encode() + data + b"\r\n")
+    parts.append(("--%s--\r\n" % b).encode())
+    req = urllib.request.Request("https://api.telegram.org/bot%s/sendDocument" % token, data=b"".join(parts), headers={"Content-Type": "multipart/form-data; boundary=" + b})
+    try:
+        with urllib.request.urlopen(req, timeout=20) as r:
+            return r.status == 200
+    except (urllib.error.URLError, TimeoutError, OSError):
+        return False
+
+
+def _tg_csv(chat):
+    import csv
+    import io
+    rows = [c for c in _dataset("customers") if not _f(c, "isOnline", "is_online")]
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(["Nama", "PPPoE", "Billing", "Diperbarui"])
+    for c in rows:
+        w.writerow([_f(c, "name"), _pppoe(c), _f(c, "billingStatus", "billing_status"), _f(c, "lastUpdatedAt", "last_updated_at")])
+    ok = _tg_doc(chat, "pelanggan-offline-%s.csv" % _wib().strftime("%Y%m%d-%H%M"), ("\ufeff" + buf.getvalue()).encode("utf-8"), "Pelanggan offline: %d" % len(rows))
+    if not ok:
+        _tg_send(chat, "\u26a0\ufe0f Gagal mengirim berkas.", _kb(_HOME))
+
+
+def _tg_live_render(chat, mid, stopped=False):
+    foot = ("\u23f9\ufe0f Pembaruan otomatis berhenti. Tekan *Perbarui* untuk menyalakan lagi." if stopped else
+            "\U0001f504 Diperbarui otomatis tiap menit (15 menit).")
+    _tg_send(chat, "%s\n\n\U0001f550 %s WIB \u00b7 %s" % (_safe(_ringkas)(""), _wib().strftime("%H:%M:%S"), foot),
+             _kb([("\U0001f504 Perbarui", "live"), ("\U0001f3e0 Menu", "menu")]), mid)
+
+
+def _tg_live_tick():
+    """Panel status langsung: ubah pesan yang sama tiap menit selama 15 menit (dipanggil dari thread pemantau)."""
+    now = time.time()
+    for chat, d in list(_tg_live.items()):
+        if now > d["until"]:
+            _tg_live.pop(chat, None)
+            _tg_live_render(chat, d["mid"], True)
+        elif now - d["t"] >= 60:
+            d["t"] = now
+            _tg_live_render(chat, d["mid"])
+
+
+def _tg_mirror(pend, back):
+    """Salinan notifikasi ke Telegram dengan tombol per pelanggan (Penyebab / Redaman / Ping). True bila terkirim ke minimal satu pengguna."""
+    users = sorted(_tg_users())
+    if not users:
+        return False
+    cust = {_f(c, "id"): c for c in _dataset("customers")}
+    rows = []
+    for k in [x for x in pend if x.get("kind") == "off"][:4]:
+        c = cust.get((k.get("ref") or {}).get("cid"))
+        pp = _pppoe(c) if c else None
+        if pp:
+            rows.append([("\U0001f9ed %s" % str(k.get("name"))[:16], "cs:p:" + pp), ("\U0001f4f6 Redaman", "cs:r:" + pp), ("\U0001f3d3 Ping", "cs:g:" + pp)])
+    rows.append([("\U0001f4ca Ringkasan", "r:ringkas"), ("\U0001f3e0 Menu", "menu")])
+    text = _compose(pend, back).replace(_TAG_NOTIF, "")
+    return any(_tg_send(u, text, _kb(*rows)) for u in users)
 
 
 COMMANDS = {
@@ -2156,6 +3350,10 @@ COMMANDS = {
     "pilih": (_pilih, "Pilih dari daftar /cek"),
     "detail": (_detail, "Detail pelanggan"),
     "riwayat": (_riwayat, "Gangguan 7 hari pelanggan"),
+    "grup": (_grup, "Atur grup/komunitas tujuan notifikasi"),
+    "kirim": (_kirim, "Kirim notifikasi ke grup/komunitas"),
+    "konteks": (_konteks, "Jawaban konteks reply"),
+    "penyebab": (_penyebab, "Penyebab pelanggan offline (terverifikasi)"),
 }
 
 

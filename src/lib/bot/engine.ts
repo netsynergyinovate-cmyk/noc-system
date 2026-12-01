@@ -364,13 +364,41 @@ function menuText(sender: Sender, brand: string, now: Date, name?: string): stri
 
 const CANCEL_TEXT = "👌 Oke, dibatalkan. Ketik *MENU* kalau ada yang bisa dibantu lagi ya, Kak.";
 
+// Pelanggan bingung di tengah alur ("Hah?", "maksudnya?"): jelaskan ulang, jangan dianggap jawaban.
+const CONFUSED = /^(hah|ha|hm+|apa|apaan|apa ini|apa itu|maksud|maksudnya|maksudnya apa|gimana|gimana maksudnya|bagaimana|bingung|saya bingung|ga ngerti|gak ngerti|nggak ngerti|tidak mengerti|kurang paham|ga paham|gak paham)$/;
+const SORRY = "🙏 Maaf kalau membingungkan, Kak.\n";
+const STATE_HELP: Record<string, string> = {
+  wifi_ssid: `${SORRY}Saat ini kita sedang *mengganti WiFi* 📶\nKetik *nama WiFi baru* yang Kakak mau (contoh: *RumahBudi*), atau ketik *TETAP* kalau namanya tidak diganti.`,
+  wifi_pass: `${SORRY}Sekarang ketik *sandi WiFi baru*, minimal 8 karakter (contoh: *budi2026*).\nSandi ini nanti dipakai untuk menyambungkan HP/laptop ke WiFi. 🔑`,
+  wifi_confirm: `${SORRY}Ketik ulang sandi yang sama sekali lagi, supaya tidak ada salah ketik. 🔁`,
+  reboot_confirm: `${SORRY}Modem akan dimatikan lalu dinyalakan lagi otomatis dari sini 🔄, internet putus sebentar (±1-3 menit) lalu normal lagi.\nBalas *YA* untuk lanjut.`,
+  bind_id: `${SORRY}*ID pelanggan* ada di nota/tagihan internet Kakak (contoh: *17060001092*). Ketik ID itu di sini ya. 🔗`,
+  reg_name: `${SORRY}Untuk daftar pasang baru, ketik *nama lengkap* Kakak dulu ya. 🏠`,
+  reg_addr: `${SORRY}Ketik *alamat lengkap* lokasi pemasangan, sertakan patokan (mis. dekat masjid). 📍`,
+  reg_pkg: `${SORRY}Ketik *paket* yang diminati (mis. 20 Mbps). Belum tahu? Ketik *ADMIN* untuk tanya petugas. 📦`,
+  reloc_addr: `${SORRY}Ketik *alamat baru* lengkap untuk pindah pemasangan, beserta rencana tanggal pindah. 🏠`,
+  pkg_change: `${SORRY}Ketik *paket baru* yang diinginkan (mis. 30 Mbps). 📦`,
+  wifi_choice: `${SORRY}Balas *1* kalau mau ganti nama/sandi WiFi, atau *2* kalau WiFi-nya bermasalah/lemot. 📶`,
+};
+const CANCEL_HINT = "\n\n_Kalau tidak jadi, ketik *BATAL*._";
+
+// Permintaan ganti WiFi yang jelas; sekadar menyebut "wifi" ditanya dulu maksudnya.
+const WIFI_CHANGE = / (ganti|ubah|lupa|password|pasword|sandi|pw|ssid|nama wifi|kata sandi) /;
+
 export async function runBot(input: BotInput, deps: BotDeps): Promise<BotResult> {
   const { now, sender, phone } = input;
   let text = input.text.trim();
   let cmd = normalizeText(text).trim();
   let session: BotSession = { ...input.session, data: { ...input.session.data } };
+  // Nama WhatsApp seperti "~" atau emoji saja bukan nama.
+  const name = /\p{L}/u.test(input.name ?? "") ? input.name : undefined;
+  // Salam dijawab dulu sebelum isi balasan.
+  const salam = / (assalamualaikum|assalamu alaikum|asalamualaikum|assalamu|salam) /.test(normalizeText(text))
+    ? "Wa'alaikumsalam warahmatullah, Kak 🙏\n\n"
+    : "";
   const done = (r: Omit<BotResult, "session">, s: BotSession = session): BotResult => ({
     ...r,
+    text: r.action === "reply" && r.text ? salam + r.text : r.text,
     session: { ...s, updatedAt: now },
   });
   const reply = (t: string, s?: BotSession) => done({ action: "reply", text: t }, s);
@@ -391,10 +419,16 @@ export async function runBot(input: BotInput, deps: BotDeps): Promise<BotResult>
   if (session.state !== "idle" && now.getTime() - session.updatedAt.getTime() > limit)
     session = toIdle();
   if (cmd === "batal" || cmd === "cancel") return reply(CANCEL_TEXT, toIdle());
+  if (session.state !== "idle") {
+    // Minta menu di tengah alur = keluar dari alur.
+    if (["menu", "keluar", "kembali"].includes(cmd)) session = toIdle();
+    else if (STATE_HELP[session.state] && (CONFUSED.test(cmd) || text === "?"))
+      return reply(STATE_HELP[session.state] + CANCEL_HINT);
+  }
 
   const HANDOVER =
     "\n\n_Selama dibantu petugas, asisten otomatis diam dulu. Ketik *BOT ON* kalau ingin kembali ke asisten otomatis._";
-  const who = `${input.name ? `${input.name} ` : ""}(${phone})`;
+  const who = `${name ? `${name} ` : ""}(${phone})`;
   const escalate = (
     why: string,
     text = "🙋 Baik, Kak! Pesan Kakak sudah kami teruskan ke *petugas*. Mohon ditunggu sebentar, kami balas secepatnya. 🙏",
@@ -442,7 +476,7 @@ export async function runBot(input: BotInput, deps: BotDeps): Promise<BotResult>
           {
             action: "reply",
             text: `🎉 Berhasil! Nomor ini jadi *nomor utama* akun ${customer.name}.\n\n👨‍👩‍👧 Nomor keluarga (maks ${MAX_PHONES - 1} lagi) bisa daftar sendiri, nanti Kakak yang mengizinkan.\nKetik *MENU* untuk mulai. 😊`,
-            adminNotice: `Nomor ${phone}${input.name ? ` (${input.name})` : ""} mendaftar sebagai nomor UTAMA akun ${customer.name} (ID ${text.trim()}). Bila bukan pemilik, hapus di detail pelanggan > Bot WhatsApp.`,
+            adminNotice: `Nomor ${phone}${name ? ` (${name})` : ""} mendaftar sebagai nomor UTAMA akun ${customer.name} (ID ${text.trim()}). Bila bukan pemilik, hapus di detail pelanggan > Bot WhatsApp.`,
           },
           cleared,
         );
@@ -454,7 +488,7 @@ export async function runBot(input: BotInput, deps: BotDeps): Promise<BotResult>
           notify: [
             {
               phone: primary.phone,
-              text: `📲 Nomor ${phone}${input.name ? ` (${input.name})` : ""} minta akses ke akun WiFi Kakak.\n\n✅ Balas *IZINKAN ${phone}* untuk menyetujui\n❌ Balas *TOLAK ${phone}* untuk menolak`,
+              text: `📲 Nomor ${phone}${name ? ` (${name})` : ""} minta akses ke akun WiFi Kakak.\n\n✅ Balas *IZINKAN ${phone}* untuk menyetujui\n❌ Balas *TOLAK ${phone}* untuk menolak`,
             },
           ],
         },
@@ -506,6 +540,14 @@ export async function runBot(input: BotInput, deps: BotDeps): Promise<BotResult>
         state: "reg_pkg",
         data: { ...session.data, addr: text.slice(0, 300) },
       });
+    case "wifi_choice":
+      if (sender.kind === "customer" && ["1", "ganti", "ubah", "ganti sandi", "ganti password"].includes(cmd))
+        return reply(
+          "📶 *Ganti WiFi*\nKetik *nama WiFi baru* yang Kakak mau.\nKalau namanya tidak diganti, ketik *TETAP*." + CANCEL_HINT,
+          { ...session, state: "wifi_ssid", data: {} },
+        );
+      // "2" = WiFi bermasalah -> cek gangguan; jawaban lain diproses sebagai pesan biasa.
+      return runBot({ ...input, text: cmd === "2" ? "gangguan" : input.text, session: toIdle() }, deps);
     case "reloc_addr":
       return done(
         {
@@ -601,7 +643,7 @@ export async function runBot(input: BotInput, deps: BotDeps): Promise<BotResult>
     case "human":
       return escalate(text.slice(0, 200));
     case "menu":
-      if (wordCount(text) <= 4) return reply(menuText(sender, deps.config.brand, now, input.name));
+      if (wordCount(text) <= 4) return reply(menuText(sender, deps.config.brand, now, name));
       break;
     case "package":
       if (deps.config.packageInfo && wordCount(text) <= 6)
@@ -622,7 +664,15 @@ export async function runBot(input: BotInput, deps: BotDeps): Promise<BotResult>
     }
     case "wifi":
       if (sender.kind !== "customer") return reply(needAccount);
-      return reply("📶 *Ganti WiFi*\nKetik *nama WiFi baru* yang Kakak mau.\nKalau namanya tidak diganti, ketik *TETAP*.", { ...session, state: "wifi_ssid", data: {} });
+      if (!WIFI_CHANGE.test(normalizeText(text)) && !picked)
+        return reply(
+          "📶 Soal WiFi, mau dibantu yang mana, Kak?\n1️⃣ 🔑 Ganti nama/sandi WiFi\n2️⃣ 📡 WiFi bermasalah, lemot, atau putus\n\n_Balas angkanya ya._",
+          { ...session, state: "wifi_choice", data: {} },
+        );
+      return reply(
+        "📶 *Ganti WiFi*\nKetik *nama WiFi baru* yang Kakak mau.\nKalau namanya tidak diganti, ketik *TETAP*." + CANCEL_HINT,
+        { ...session, state: "wifi_ssid", data: {} },
+      );
     case "reboot":
       if (sender.kind !== "customer") return reply(needAccount);
       return reply("🔄 *Restart Modem*\nModem akan dinyalakan ulang dan internet putus ±1-3 menit.\n\nLanjutkan? Balas *YA*, atau *BATAL*.", { ...session, state: "reboot_confirm", data: {} });

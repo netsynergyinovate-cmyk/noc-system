@@ -171,7 +171,7 @@ test("ganti WiFi: sandi tidak disimpan polos di sesi, konfirmasi harus sama", as
 
 test("sandi WiFi pendek ditolak", async () => {
   const { deps, calls } = makeDeps();
-  const { out } = await chat(deps, customer, ["wifi", "RumahBudi", "123"]);
+  const { out } = await chat(deps, customer, ["ganti wifi", "RumahBudi", "123"]);
   assert.match(out[2].text, /8-63/);
   assert.equal(calls.wifi.length, 0);
 });
@@ -255,7 +255,7 @@ test("balasan angka menjalankan menu", async () => {
   const bind = await chat(deps, guest, ["3"]);
   assert.equal(bind.out[0].session.state, "bind_id");
   // Angka di tengah alur adalah jawaban alur, bukan menu (mis. nama WiFi "1").
-  const wifi = await chat(deps, customer, ["wifi", "1"]);
+  const wifi = await chat(deps, customer, ["ganti wifi", "1"]);
   assert.equal(wifi.out[1].session.state, "wifi_pass");
 });
 
@@ -314,6 +314,32 @@ test("tempo & konfirmasi bayar diteruskan dengan data tunggakan; tamu diarahkan 
   assert.match(g.out[0].text, /DAFTAR NOMOR/);
   const thx = await chat(deps, customer, ["makasih ya kak"]);
   assert.match(thx.out[0].text, /Sama-sama/);
+});
+
+test("percakapan dari screenshot: salam, WiFi samar, 'Hah?' di tengah alur, nama '~'", async () => {
+  const { deps, calls } = makeDeps();
+  const s = await runBot({ phone: "62822", text: "Assalamualaikum mas Wifi toh mas", name: "~", sender: customer, session: idleSession(T0), now: T0 }, deps);
+  assert.match(s.text, /^Wa'alaikumsalam/);
+  assert.match(s.text, /1️⃣ 🔑 Ganti nama\/sandi WiFi/);
+  assert.equal(s.session.state, "wifi_choice");
+  const h = await runBot({ phone: "62822", text: "halo", name: "~", sender: customer, session: idleSession(T0), now: T0 }, deps);
+  assert.doesNotMatch(h.text, /~/);
+  // Pilih 2 = WiFi bermasalah -> cek koneksi.
+  const two = await runBot({ phone: "62822", text: "2", sender: customer, session: s.session, now: T0 }, deps);
+  assert.match(two.text, /Cek Koneksi/);
+  // Pilih 1 lalu bingung: dijelaskan ulang, bukan dianggap nama/sandi.
+  const { out } = await chat(deps, customer, ["Assalamualaikum mas Wifi toh mas", "1", "Tetap", "Hah?", "budi2026", "budi2026"]);
+  assert.equal(out[2].session.state, "wifi_pass");
+  assert.match(out[3].text, /Maaf kalau membingungkan[\s\S]*minimal 8 karakter/);
+  assert.equal(out[3].session.state, "wifi_pass", "tetap di langkah yang sama");
+  assert.deepEqual(calls.wifi, [[null, "budi2026"]]);
+  // Jawaban lain pada pilihan WiFi diproses biasa.
+  const other = await chat(deps, customer, ["wifi", "cek tagihan"]);
+  assert.match(other.out[1].text, /Tagihan Internet/);
+  // "menu" di tengah alur = keluar ke menu.
+  const m = await chat(deps, customer, ["ganti wifi", "menu"]);
+  assert.match(m.out[1].text, /Mau dibantu apa/);
+  assert.equal(m.out[1].session.state, "idle");
 });
 
 test("gangguan: modem offline + redaman kritis → lapor teknisi", () => {

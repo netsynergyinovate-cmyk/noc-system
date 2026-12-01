@@ -51,7 +51,7 @@ dan hook pertama yang mengembalikan aksi menang.
 docker cp integrations/hermes/bot-pelanggan <hermes>:/opt/data/plugins/
 # /opt/data/config.yaml: plugins.enabled tambahkan `bot-pelanggan`
 # /opt/data/.env:
-NOC_BOT_API_KEY=noc_...          # wajib
+NOC_BOT_API_KEY=noc_...          # opsional; bawaan NOC_API_KEY (harus read-write + cpe:manage)
 NOC_BOT_ADMIN_CHAT=628xxx        # atau ID grup ...@g.us
 NOC_BOT_IGNORE=628xxx,628yyy     # nomor pribadi/vendor yang tidak boleh dibalas bot
 # NOC_BOT_URL bawaan = NOC_API_URL; model bawaan = model utama Hermes (NOC_BOT_LLM_* untuk mengganti)

@@ -96,7 +96,11 @@ def _post_noc(payload: dict[str, Any]) -> dict[str, Any]:
         f"{base.rstrip('/')}/api/bot/inbound",
         data=json.dumps(payload).encode("utf-8"),
         method="POST",
-        headers={"Content-Type": "application/json", "Authorization": f"Bearer {_env('NOC_BOT_API_KEY')}"},
+        headers={
+            "Content-Type": "application/json",
+            # Bawaan: key plugin `noc` (harus read-write, pemilik ber-izin cpe:manage).
+            "Authorization": f"Bearer {_env('NOC_BOT_API_KEY') or _env('NOC_API_KEY')}",
+        },
     )
     with urllib.request.urlopen(req, timeout=NOC_TIMEOUT_S) as res:
         return json.loads(res.read().decode("utf-8"))

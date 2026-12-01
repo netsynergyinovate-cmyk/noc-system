@@ -5,12 +5,11 @@ author: "NOC SYSTEM"
 kind: standalone
 provides_hooks:
   - pre_gateway_dispatch
-requires_env:
+optional_env:
   - name: NOC_BOT_API_KEY
-    description: "API key NOC (noc_..., scope tulis) milik akun layanan ber-izin cpe:manage"
+    description: "API key NOC (read-write, pemilik ber-izin cpe:manage); bawaan NOC_API_KEY"
     prompt: "API key NOC"
     password: true
-optional_env:
   - name: NOC_BOT_URL
     description: "URL aplikasi NOC (bawaan: NOC_API_URL)"
     prompt: "URL NOC"

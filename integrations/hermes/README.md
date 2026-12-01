@@ -73,3 +73,33 @@ Persona model pelanggan ada di `bot-pelanggan/soul.md` (bukan `/opt/data/SOUL.md
 - Riwayat obrolan model disimpan di memori proses (6 giliran, 30 menit), hilang saat Hermes restart.
 - TAMBAH/HAPUS nomor memakai format 62; nomor luar negeri hanya lewat DAFTAR NOMOR.
 - Notifikasi admin hanya teks ke `NOC_BOT_ADMIN_CHAT`; belum ada tabel tiket.
+
+## Menu Telegram pemilik (NOC_TG_USERS / NOC_ALERT_TELEGRAM_CHAT, chat pribadi)
+
+- `/operator` — daftar nomor operator WhatsApp; `/operator tambah 08xxx`, `/operator hapus 08xxx`
+  (menyimpan `WHATSAPP_ALLOWED_USERS` di `.env` Hermes dan berlaku seketika; operator terakhir tidak bisa dihapus).
+  Nomor yang dihapus dilayani sebagai pelanggan/tamu, cara mudah menguji alur pelanggan.
+- **💬 Sesi admin** (⚙️ Pengaturan) — chat yang sedang ditangani petugas: tombol **✅ Tutup sesi** (bot aktif
+  lagi, pelanggan diberi tahu lewat WA) dan **⏸ Ambil alih nomor** (bot diam 60 menit), lewat `GET/POST /api/bot/sessions`.
+- `/nomorbot <ID>` — nomor terhubung ke pelanggan; `/nomorbot tambah <ID> 08xxx` (langsung, tanpa izin nomor utama);
+  `/nomorbot hapus 08xxx` (lewat `GET/POST/DELETE /api/bot/phones`).
+
+## Syarat di bridge WhatsApp
+
+`WHATSAPP_DM_POLICY=pairing` wajib: bawaan bridge (`open`) membuang DM dari nomor di luar
+`WHATSAPP_ALLOWED_USERS` sebelum sampai ke Hermes. Plugin fail-closed: bila error, DM WhatsApp di-skip,
+tidak pernah jatuh ke agent operator.
+
+## Menu Telegram: keyboard di area ketik
+
+Menu plugin `noc` memakai reply keyboard (muncul saat dibutuhkan, tertutup sesudah dipakai); notifikasi
+gangguan tetap tombol inline per pelanggan. Menu utama punya **⚙️ Pengaturan** (Operator WA, Nomor bot
+pelanggan, Notifikasi WA, Kelola grup); Operator WA & Nomor bot pelanggan ditangani `bot-pelanggan` secara
+terpandu (tombol hapus per nomor, tombol tambah lalu ketik nomor, ✖️ Batal).
+
+## Patch di server (bukan kode repo ini; pasang ulang bila image Hermes / plugin noc diganti)
+
+- `patches/patch_whatsapp_bridge_wait.py` — adapter menunggu bridge 60 dtk (bawaan 15 dtk). Root, di kontainer.
+- `patches/patch_noc_keyboard.py <path __init__.py plugin noc> write` — keyboard Telegram + tombol Pengaturan.
+- Plugin `noc`: notifikasi "Server NOC tidak terjangkau" baru dikirim bila mati >= 5 menit (`_NOC_DOWN_AFTER_S`).
+- `.env` Hermes: `WHATSAPP_DM_POLICY=pairing`, `GATEWAY_ALLOW_ALL_USERS=false`.

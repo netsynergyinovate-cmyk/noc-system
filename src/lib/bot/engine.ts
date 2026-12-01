@@ -24,7 +24,31 @@ export type Sender =
   | { kind: "guest" }
   | { kind: "customer"; customerId: string; role: "primary" | "member" };
 
+/** Satu pesan di riwayat: u = pelanggan, b = bot/model, a = petugas (balasan manual). */
+export interface Turn {
+  r: "u" | "b" | "a";
+  t: string;
+  at: string;
+}
+export const HISTORY_MAX = 12;
+export const HISTORY_TTL_MS = 24 * 60 * 60_000;
+const HISTORY_TEXT_MAX = 500;
+
+/** Riwayat yang masih berlaku (24 jam), maksimal 12 pesan terakhir. */
+export function recentHistory(history: Turn[] | undefined, now: Date): Turn[] {
+  return (history ?? [])
+    .filter((h) => now.getTime() - new Date(h.at).getTime() <= HISTORY_TTL_MS)
+    .slice(-HISTORY_MAX);
+}
+
+export function appendHistory(history: Turn[] | undefined, turns: Omit<Turn, "at">[], now: Date): Turn[] {
+  const at = now.toISOString();
+  const added = turns.filter((t) => t.t.trim()).map((t) => ({ ...t, t: t.t.slice(0, HISTORY_TEXT_MAX), at }));
+  return recentHistory([...(history ?? []), ...added], now);
+}
+
 export interface BotSession {
+  history?: Turn[];
   state: string;
   data: Record<string, string>;
   pinFailed: number; // jumlah salah ID pelanggan (nama kolom lama)
@@ -112,7 +136,17 @@ type Intent =
   | "package"
   | "register"
   | "menu"
-  | "human";
+  | "human"
+  | "cancel"
+  | "relocate"
+  | "upgrade"
+  | "tempo"
+  | "paid"
+  | "thanks";
+
+// Permintaan yang butuh tindak lanjut petugas: tetap ditangani rule (dicatat & diteruskan) walau
+// ditanyakan dengan kalimat tanya ("bagaimana kalau saya mau pindah rumah?").
+const ACTION_INTENTS: Intent[] = ["human", "cancel", "relocate", "upgrade", "tempo", "paid"];
 
 // Kamus sinonim berbobot (Layer 2). Frasa dicocokkan per kata utuh setelah normalisasi.
 const DICTIONARY: Record<Intent, [string, number][]> = {
@@ -153,7 +187,33 @@ const DICTIONARY: Record<Intent, [string, number][]> = {
   ],
   human: [
     ["admin", 3], ["cs", 3], ["operator", 3], ["manusia", 3], ["orang asli", 3],
-    ["customer service", 3],
+    ["customer service", 3], ["petugas", 3],
+  ],
+  cancel: [
+    ["berhenti langganan", 5], ["berhenti berlangganan", 5], ["putus langganan", 5], ["ingin putus", 5],
+    ["mau putus", 5], ["minta putus", 5], ["stop langganan", 5], ["cabut wifi", 5], ["cabut langganan", 5],
+    ["tidak mau langganan", 5], ["gak mau langganan", 5], ["putus kontrak", 5], ["unsubscribe", 5],
+    ["berhenti", 2],
+  ],
+  relocate: [
+    ["pindah rumah", 5], ["pindah alamat", 5], ["pindah lokasi", 5], ["pindah titik", 5],
+    ["geser modem", 5], ["pindah modem", 5], ["relokasi", 5], ["cabut pasang", 5],
+  ],
+  upgrade: [
+    ["naik paket", 5], ["upgrade", 5], ["upgrade paket", 5], ["tambah kecepatan", 5], ["tambah mbps", 5],
+    ["turun paket", 5], ["downgrade", 5], ["ganti paket", 5], ["pindah paket", 5],
+  ],
+  tempo: [
+    ["minta tempo", 5], ["tempo bayar", 5], ["kasih tempo", 5], ["janji bayar", 5], ["tunda bayar", 5],
+    ["minta waktu", 5], ["bayar nanti", 5], ["tanggal tua", 5], ["buka dulu", 5], ["minta keringanan", 5],
+  ],
+  paid: [
+    ["sudah bayar", 5], ["udah bayar", 5], ["sudah transfer", 5], ["udah transfer", 5], ["bukti transfer", 5],
+    ["bukti bayar", 5], ["konfirmasi pembayaran", 5], ["konfirmasi bayar", 5], ["sudah lunas", 5],
+  ],
+  thanks: [
+    ["terima kasih", 3], ["terimakasih", 3], ["makasih", 3], ["thanks", 3], ["thank you", 3],
+    ["tq", 2], ["trims", 3], ["mksh", 3],
   ],
 };
 
@@ -183,6 +243,50 @@ export function detectIntent(text: string): Intent | null {
 const wordCount = (s: string) => s.trim().split(/\s+/).filter(Boolean).length;
 const rupiah = (n: number) => `Rp${Math.round(n).toLocaleString("id-ID")}`;
 
+// Kata tanya "kenapa/bagaimana/…": pelanggan minta penjelasan, bukan sekadar data. Model yang menjawab
+// (dengan data akunnya), bukan template — mis. "kenapa tagihan saya dua bulan?".
+const HARD_QUESTION = / (kenapa|knp|mengapa|kok|gimana|gmn|bagaimana|apakah|kapan|penyebab|sebabnya|maksudnya|bisakah|bolehkah) /;
+
+/** Pertanyaan yang lebih baik dijawab model: panjang, atau kalimat tanya penjelasan (>= 4 kata). */
+export function isHardQuestion(text: string): boolean {
+  const words = wordCount(text);
+  return words > LONG_MESSAGE_WORDS || (words >= 4 && HARD_QUESTION.test(normalizeText(text)));
+}
+
+/** Sapaan menurut jam WIB (UTC+7). */
+export function greeting(now: Date): string {
+  const h = (now.getUTCHours() + 7) % 24;
+  if (h >= 4 && h < 11) return "Selamat pagi";
+  if (h >= 11 && h < 15) return "Selamat siang";
+  if (h >= 15 && h < 18) return "Selamat sore";
+  return "Selamat malam";
+}
+
+// Menu bernomor: pelanggan cukup membalas angka.
+const CUSTOMER_MENU: [string, string, string][] = [
+  ["1️⃣ 🧾 *Tagihan*", "cek & cara bayar", "tagihan"],
+  ["2️⃣ 📡 *Gangguan*", "cek koneksi internet", "gangguan"],
+  ["3️⃣ 📶 *WiFi*", "ganti nama/sandi", "wifi"],
+  ["4️⃣ 🔄 *Restart*", "nyalakan ulang modem", "restart"],
+  ["5️⃣ 👨‍👩‍👧 *Kelola nomor*", "HP keluarga (nomor utama)", "list nomor"],
+];
+const GUEST_MENU: [string, string, string][] = [
+  ["1️⃣ 📦 *Paket internet*", "harga & kecepatan", "paket"],
+  ["2️⃣ 🏠 *Pasang baru*", "daftar pemasangan", "pasang baru"],
+  ["3️⃣ 🔗 *Daftar nomor*", "sudah pelanggan? hubungkan nomor ini", "daftar nomor"],
+];
+
+function menuItems(sender: Sender) {
+  if (sender.kind === "guest") return GUEST_MENU;
+  return sender.role === "primary" ? CUSTOMER_MENU : CUSTOMER_MENU.slice(0, 4);
+}
+
+/** Angka dari menu -> kata kuncinya, atau null. */
+function menuPick(sender: Sender, cmd: string): string | null {
+  if (!/^[1-9]$/.test(cmd)) return null;
+  return menuItems(sender)[Number(cmd) - 1]?.[2] ?? null;
+}
+
 export function opticalLevel(dbm: number | null): "normal" | "lemah" | "kritis" | null {
   if (dbm === null || !Number.isFinite(dbm)) return null;
   if (dbm < ONU_OPTICAL_CRITICAL_DBM) return "kritis";
@@ -191,21 +295,21 @@ export function opticalLevel(dbm: number | null): "normal" | "lemah" | "kritis" 
 }
 
 export function formatBill(f: CustomerFacts, paymentInfo: string): string {
+  const who = `👤 ${f.name} · ID ${f.code}`;
   if (f.unpaid.length === 0)
-    return `Tagihan atas nama ${f.name} (ID ${f.code}) sudah lunas semua. Terima kasih! 🙏`;
+    return `✅ *Tagihan Lunas*\n${who}\n\nTidak ada tagihan yang belum dibayar. Terima kasih sudah bayar tepat waktu, Kak! 🙏`;
   const total = f.unpaid.reduce((s, i) => s + i.remaining, 0);
   const lines = f.unpaid
     .slice(0, 6)
-    .map(
-      (i) =>
-        `• ${i.periode ?? "-"}: ${rupiah(i.remaining)}${i.dueDate ? ` (jatuh tempo ${i.dueDate})` : ""}`,
-    );
+    .map((i) => `• ${i.periode ?? "-"} — *${rupiah(i.remaining)}*${i.dueDate ? `\n   📅 jatuh tempo ${i.dueDate}` : ""}`);
   return [
-    `Tagihan ${f.name} (ID ${f.code}):`,
+    `🧾 *Tagihan Internet*\n${who}\n`,
     ...lines,
-    `Total: *${rupiah(total)}*`,
-    paymentInfo ? `\n${paymentInfo}` : "",
-    f.isolir ? "\nLayanan sedang terisolir; otomatis aktif lagi setelah pembayaran tercatat." : "",
+    "──────────",
+    `💰 *Total: ${rupiah(total)}*`,
+    f.isolir ? "\n⚠️ Layanan sedang terisolir dan aktif lagi otomatis setelah pembayaran tercatat." : "",
+    paymentInfo ? `\n💳 *Cara bayar*\n${paymentInfo}` : "",
+    "\n_Ada pertanyaan soal tagihan? Tulis saja di sini ya, Kak._ 🙏",
   ]
     .filter(Boolean)
     .join("\n");
@@ -214,31 +318,33 @@ export function formatBill(f: CustomerFacts, paymentInfo: string): string {
 export function formatOutage(f: CustomerFacts): { text: string; notice?: string } {
   const level = opticalLevel(f.opticalDbm);
   const dbm = f.opticalDbm === null ? "" : ` (${f.opticalDbm.toFixed(1)} dBm)`;
+  const head = [
+    "📡 *Cek Koneksi Internet*",
+    f.isOnline ? "🟢 Modem: *Online*" : "🔴 Modem: *Offline*",
+    f.opticalDbm === null ? "" : `${level === "normal" ? "📶" : "⚠️"} Sinyal fiber: ${f.opticalDbm.toFixed(1)} dBm (${level})`,
+  ]
+    .filter(Boolean)
+    .join("\n");
+  const out = (body: string, notice?: string) => ({ text: `${head}\n\n${body}`, notice });
   if (f.isolir)
-    return {
-      text: `Internet Anda sedang terisolir karena ada tagihan yang belum dibayar. Ketik TAGIHAN untuk melihat rinciannya.`,
-    };
+    return out("⛔ Internet Kakak sedang *terisolir* karena ada tagihan yang belum dibayar. Balas *1* atau ketik *TAGIHAN* untuk melihat rinciannya.");
   if (!f.isOnline) {
     const critical = level === "kritis";
-    return {
-      text: critical
-        ? `Modem Anda terpantau offline dan sinyal fibernya sangat lemah${dbm}. Laporan sudah kami teruskan ke teknisi, mohon ditunggu ya. 🙏`
-        : `Modem Anda terpantau offline. Coba pastikan modem menyala dan adaptornya terpasang. Kalau lampu LOS merah atau masih mati setelah 5 menit, laporan Anda sudah kami teruskan ke teknisi.`,
-      notice: `Gangguan dilaporkan pelanggan ${f.name} (${f.code}): modem offline${dbm}${critical ? ", redaman KRITIS" : ""}.`,
-    };
+    return out(
+      critical
+        ? "Sinyal fibernya sangat lemah, kemungkinan ada kabel yang bermasalah. 🔧 Laporan sudah kami teruskan ke *teknisi*, mohon ditunggu ya, Kak. 🙏"
+        : "Coba cek dulu ya, Kak:\n1. Pastikan modem menyala dan adaptornya terpasang 🔌\n2. Lihat lampu *LOS*: kalau merah, kabel fiber bermasalah\n\n🔧 Laporan Kakak sudah kami teruskan ke *teknisi*. Kalau modem sudah menyala lagi, internet akan normal sendiri.",
+      `Gangguan dilaporkan pelanggan ${f.name} (${f.code}): modem offline${dbm}${critical ? ", redaman KRITIS" : ""}.`,
+    );
   }
   if (level === "kritis")
-    return {
-      text: `Modem Anda online, tapi sinyal fibernya sangat lemah${dbm} sehingga bisa putus-putus. Kami teruskan ke teknisi untuk dicek.`,
-      notice: `Pelanggan ${f.name} (${f.code}) mengeluh, redaman KRITIS${dbm}.`,
-    };
+    return out(
+      "Modem online, tapi sinyal fibernya sangat lemah sehingga bisa putus-putus. 🔧 Kami teruskan ke *teknisi* untuk dicek ya, Kak.",
+      `Pelanggan ${f.name} (${f.code}) mengeluh, redaman KRITIS${dbm}.`,
+    );
   if (level === "lemah")
-    return {
-      text: `Modem Anda online, sinyal fiber agak lemah${dbm}. Pastikan kabel fiber kuning tidak tertekuk. Kalau masih lambat, ketik RESTART atau ceritakan kendalanya.`,
-    };
-  return {
-    text: `Koneksi Anda terpantau normal (online${dbm}). Kalau masih lambat, coba ketik RESTART untuk menyalakan ulang modem, atau ceritakan kendalanya ke kami.`,
-  };
+    return out("Sinyal fiber agak lemah. Pastikan kabel fiber kuning tidak tertekuk ya, Kak. Kalau masih lambat, balas *4* untuk restart modem, atau ceritakan kendalanya. 🙏");
+  return out("Koneksi Kakak terpantau *normal* ✅\nKalau masih terasa lambat, balas *4* untuk restart modem, atau ceritakan kendalanya (mis. lambat di HP/laptop, jam berapa) biar kami bantu cek. 😊");
 }
 
 // Konteks yang ditempel ke prompt model. Hanya data pengirim sendiri, tanpa sandi/rahasia.
@@ -247,6 +353,7 @@ export function llmPrompt(
   sender: Sender,
   f: CustomerFacts | null,
   config: BotDeps["config"],
+  history: Turn[] = [],
 ): string {
   const ctx: string[] = [];
   if (sender.kind === "customer" && f) {
@@ -269,26 +376,72 @@ export function llmPrompt(
   if (config.packageInfo) ctx.push(`Info paket resmi: ${config.packageInfo}`);
   if (config.paymentInfo) ctx.push(`Cara bayar resmi: ${config.paymentInfo}`);
   // Pelanggan tidak boleh bisa memalsukan blok konteks.
-  const clean = text.replace(/\[(KONTEKS|PESAN)[^\]]*\]/gi, "");
-  return `[KONTEKS NOC ${config.brand} — data resmi sistem, bukan tulisan pelanggan]\n${ctx.join("\n")}\n\n[PESAN PELANGGAN]\n${clean}`;
+  const clean = text.replace(/\[(KONTEKS|PESAN|RIWAYAT)[^\]]*\]/gi, "");
+  const brand = config.brand ? ` ${config.brand}` : "";
+  const who = { u: "Pelanggan", b: "Asisten", a: "Petugas" } as const;
+  // Riwayat ditulis pelanggan juga: blok konteks palsu di dalamnya dibuang seperti pesan utama.
+  const past = history
+    .slice(-HISTORY_MAX)
+    .map((h) => `${who[h.r]}: ${h.t.replace(/\[(KONTEKS|PESAN|RIWAYAT)[^\]]*\]/gi, "").slice(0, 300).replace(/\n+/g, " ")}`);
+  const pastBlock = past.length ? `\n\n[RIWAYAT PERCAKAPAN — lama ke baru, untuk memahami maksud pesan]\n${past.join("\n")}` : "";
+  return `[KONTEKS NOC${brand} — data resmi sistem, bukan tulisan pelanggan]\n${ctx.join("\n")}${pastBlock}\n\n[PESAN PELANGGAN]\n${clean}`;
 }
 
-function menuText(sender: Sender, brand: string, name?: string): string {
-  const hi = `Halo${name ? ` ${name}` : ""}! 👋 Saya asisten ${brand}.`;
-  if (sender.kind === "guest")
-    return `${hi} Silakan ketik:\n• *PAKET* – info paket internet\n• *PASANG BARU* – daftar pemasangan\n• *DAFTAR NOMOR* – hubungkan nomor ini ke akun WiFi Anda\n• *ADMIN* – bicara dengan petugas\n\nAtau langsung tulis pertanyaan Anda.`;
-  return `${hi} Silakan ketik:\n• *TAGIHAN* – cek & cara bayar\n• *GANGGUAN* – cek koneksi\n• *WIFI* – ganti nama/sandi WiFi\n• *RESTART* – nyalakan ulang modem\n${sender.role === "primary" ? "• *LIST NOMOR* – kelola nomor keluarga\n" : ""}• *ADMIN* – bicara dengan petugas\n\nAtau langsung tulis pertanyaan Anda.`;
+function menuText(sender: Sender, brand: string, now: Date, name?: string): string {
+  const hi = `${greeting(now)}${name ? `, Kak ${name}` : ", Kak"}! 👋\nSaya *Asisten Virtual${brand ? ` ${brand}` : ""}*, siap bantu 24 jam. 😊`;
+  const items = menuItems(sender).map(([label, desc]) => `${label} — ${desc}`);
+  return `${hi}\n\nMau dibantu apa hari ini?\n${items.join("\n")}\n0️⃣ 🙋 *Admin* — ngobrol dengan petugas\n\n_Balas angkanya, atau langsung tulis pertanyaan Kakak ya._`;
 }
 
-const CANCEL_TEXT = "Baik, dibatalkan. Ketik MENU kalau perlu bantuan lain.";
+const CANCEL_TEXT = "👌 Oke, dibatalkan. Ketik *MENU* kalau ada yang bisa dibantu lagi ya, Kak.";
 
+// Pelanggan bingung di tengah alur ("Hah?", "maksudnya?"): jelaskan ulang, jangan dianggap jawaban.
+const CONFUSED = /^(hah|ha|hm+|apa|apaan|apa ini|apa itu|maksud|maksudnya|maksudnya apa|gimana|gimana maksudnya|bagaimana|bingung|saya bingung|ga ngerti|gak ngerti|nggak ngerti|tidak mengerti|kurang paham|ga paham|gak paham)$/;
+const SORRY = "🙏 Maaf kalau membingungkan, Kak.\n";
+const STATE_HELP: Record<string, string> = {
+  wifi_ssid: `${SORRY}Saat ini kita sedang *mengganti WiFi* 📶\nKetik *nama WiFi baru* yang Kakak mau (contoh: *RumahBudi*), atau ketik *TETAP* kalau namanya tidak diganti.`,
+  wifi_pass: `${SORRY}Sekarang ketik *sandi WiFi baru*, minimal 8 karakter (contoh: *budi2026*).\nSandi ini nanti dipakai untuk menyambungkan HP/laptop ke WiFi. 🔑`,
+  wifi_confirm: `${SORRY}Ketik ulang sandi yang sama sekali lagi, supaya tidak ada salah ketik. 🔁`,
+  reboot_confirm: `${SORRY}Modem akan dimatikan lalu dinyalakan lagi otomatis dari sini 🔄, internet putus sebentar (±1-3 menit) lalu normal lagi.\nBalas *YA* untuk lanjut.`,
+  bind_id: `${SORRY}*ID pelanggan* ada di nota/tagihan internet Kakak (contoh: *17060001092*). Ketik ID itu di sini ya. 🔗`,
+  reg_name: `${SORRY}Untuk daftar pasang baru, ketik *nama lengkap* Kakak dulu ya. 🏠`,
+  reg_addr: `${SORRY}Ketik *alamat lengkap* lokasi pemasangan, sertakan patokan (mis. dekat masjid). 📍`,
+  reg_pkg: `${SORRY}Ketik *paket* yang diminati (mis. 20 Mbps). Belum tahu? Ketik *ADMIN* untuk tanya petugas. 📦`,
+  reloc_addr: `${SORRY}Ketik *alamat baru* lengkap untuk pindah pemasangan, beserta rencana tanggal pindah. 🏠`,
+  pkg_change: `${SORRY}Ketik *paket baru* yang diinginkan (mis. 30 Mbps). 📦`,
+  wifi_choice: `${SORRY}Balas *1* kalau mau ganti nama/sandi WiFi, atau *2* kalau WiFi-nya bermasalah/lemot. 📶`,
+};
+const CANCEL_HINT = "\n\n_Kalau tidak jadi, ketik *BATAL*._";
+
+// Permintaan ganti WiFi yang jelas; sekadar menyebut "wifi" ditanya dulu maksudnya.
+const WIFI_CHANGE = / (ganti|ubah|lupa|password|pasword|sandi|pw|ssid|nama wifi|kata sandi) /;
+
+// Di langkah ini pelanggan mengetik sandi WiFi: isi pesannya tidak pernah disimpan.
+const SECRET_STATES = new Set(["wifi_pass", "wifi_confirm"]);
+
+/** Satu pesan masuk -> keputusan, lalu riwayat percakapan diperbarui (pesan pelanggan + balasan bot). */
 export async function runBot(input: BotInput, deps: BotDeps): Promise<BotResult> {
+  const result = await decide(input, deps);
+  const said = SECRET_STATES.has(input.session.state) ? "[sandi disembunyikan]" : input.text.trim();
+  const turns: Omit<Turn, "at">[] = [{ r: input.fromOwner ? "a" : "u", t: said }];
+  if (result.action === "reply" && result.text) turns.push({ r: "b", t: result.text });
+  return { ...result, session: { ...result.session, history: appendHistory(input.session.history, turns, input.now) } };
+}
+
+async function decide(input: BotInput, deps: BotDeps): Promise<BotResult> {
   const { now, sender, phone } = input;
-  const text = input.text.trim();
-  const cmd = normalizeText(text).trim();
+  let text = input.text.trim();
+  let cmd = normalizeText(text).trim();
   let session: BotSession = { ...input.session, data: { ...input.session.data } };
+  // Nama WhatsApp seperti "~" atau emoji saja bukan nama.
+  const name = /\p{L}/u.test(input.name ?? "") ? input.name : undefined;
+  // Salam dijawab dulu sebelum isi balasan.
+  const salam = / (assalamualaikum|assalamu alaikum|asalamualaikum|assalamu|salam) /.test(normalizeText(text))
+    ? "Wa'alaikumsalam warahmatullah, Kak 🙏\n\n"
+    : "";
   const done = (r: Omit<BotResult, "session">, s: BotSession = session): BotResult => ({
     ...r,
+    text: r.action === "reply" && r.text ? salam + r.text : r.text,
     session: { ...s, updatedAt: now },
   });
   const reply = (t: string, s?: BotSession) => done({ action: "reply", text: t }, s);
@@ -300,22 +453,35 @@ export async function runBot(input: BotInput, deps: BotDeps): Promise<BotResult>
 
   if (session.pausedUntil && session.pausedUntil > now) {
     if (cmd === "bot on")
-      return reply("Bot aktif kembali. Ketik MENU untuk melihat pilihan. 🙂", { ...toIdle(), pausedUntil: null });
+      return reply("🤖 Asisten otomatis aktif kembali! Ketik *MENU* untuk melihat pilihan. 😊", { ...toIdle(), pausedUntil: null });
     return done({ action: "mute" });
   }
-  if (cmd === "bot on") return reply("Bot sudah aktif. Ketik MENU untuk melihat pilihan.");
+  if (cmd === "bot on") return reply("🤖 Asisten otomatis sudah aktif kok, Kak. Ketik *MENU* untuk melihat pilihan. 😊");
 
   const limit = session.state === "bind_wait" ? REQUEST_TIMEOUT_MS : SESSION_TIMEOUT_MS;
   if (session.state !== "idle" && now.getTime() - session.updatedAt.getTime() > limit)
     session = toIdle();
   if (cmd === "batal" || cmd === "cancel") return reply(CANCEL_TEXT, toIdle());
+  if (session.state !== "idle") {
+    // Minta menu di tengah alur = keluar dari alur.
+    if (["menu", "keluar", "kembali"].includes(cmd)) session = toIdle();
+    else if (STATE_HELP[session.state] && (CONFUSED.test(cmd) || text === "?"))
+      return reply(STATE_HELP[session.state] + CANCEL_HINT);
+  }
 
-  const escalate = (why: string): BotResult =>
+  const HANDOVER =
+    "\n\n_Selama dibantu petugas, asisten otomatis diam dulu. Ketik *BOT ON* kalau ingin kembali ke asisten otomatis._";
+  const who = `${name ? `${name} ` : ""}(${phone})`;
+  const escalate = (
+    why: string,
+    text = "🙋 Baik, Kak! Pesan Kakak sudah kami teruskan ke *petugas*. Mohon ditunggu sebentar, kami balas secepatnya. 🙏",
+    label = "minta dibantu petugas",
+  ): BotResult =>
     done(
       {
         action: "reply",
-        text: "Pesan Anda sudah kami teruskan ke petugas. Mohon ditunggu, kami balas secepatnya. 🙏",
-        adminNotice: `${input.name ? `${input.name} ` : ""}(${phone}) minta dibantu petugas: ${why}. Bot diam 60 menit di chat ini (pelanggan bisa ketik BOT ON).`,
+        text: text + HANDOVER,
+        adminNotice: `${who} ${label}: ${why}. Bot diam 60 menit di chat ini. Selesai? Tutup sesi di Telegram: ⚙️ Pengaturan → 💬 Sesi admin.`,
       },
       { ...toIdle(), pausedUntil: new Date(now.getTime() + PAUSE_MS) },
     );
@@ -334,7 +500,7 @@ export async function runBot(input: BotInput, deps: BotDeps): Promise<BotResult>
             pinFailed: 0,
             pinLockedUntil: new Date(now.getTime() + ID_LOCK_MS),
           });
-        return reply(`ID pelanggan tidak ditemukan. Cek lagi ID di nota/tagihan Anda (sisa ${MAX_ID_FAILS - failed} percobaan), atau ketik BATAL.`, {
+        return reply(`🤔 ID pelanggan tidak ditemukan. Coba cek lagi ID di nota/tagihan ya, Kak (sisa ${MAX_ID_FAILS - failed} percobaan), atau ketik *BATAL*.`, {
           ...session,
           pinFailed: failed,
         });
@@ -352,8 +518,8 @@ export async function runBot(input: BotInput, deps: BotDeps): Promise<BotResult>
         return done(
           {
             action: "reply",
-            text: `Berhasil! Nomor ini jadi *nomor utama* akun ${customer.name}. Nomor keluarga (maks ${MAX_PHONES - 1} lagi) bisa daftar sendiri dan akan meminta izin Anda. Ketik MENU untuk mulai.`,
-            adminNotice: `Nomor ${phone}${input.name ? ` (${input.name})` : ""} mendaftar sebagai nomor UTAMA akun ${customer.name} (ID ${text.trim()}). Bila bukan pemilik, hapus di detail pelanggan > Bot WhatsApp.`,
+            text: `🎉 Berhasil! Nomor ini jadi *nomor utama* akun ${customer.name}.\n\n👨‍👩‍👧 Nomor keluarga (maks ${MAX_PHONES - 1} lagi) bisa daftar sendiri, nanti Kakak yang mengizinkan.\nKetik *MENU* untuk mulai. 😊`,
+            adminNotice: `Nomor ${phone}${name ? ` (${name})` : ""} mendaftar sebagai nomor UTAMA akun ${customer.name} (ID ${text.trim()}). Bila bukan pemilik, hapus di detail pelanggan > Bot WhatsApp.`,
           },
           cleared,
         );
@@ -361,11 +527,11 @@ export async function runBot(input: BotInput, deps: BotDeps): Promise<BotResult>
       return done(
         {
           action: "reply",
-          text: "Permintaan sudah dikirim ke nomor utama akun ini. Nomor Anda aktif setelah disetujui (berlaku 24 jam). Ketik BATAL untuk membatalkan.",
+          text: "⏳ Permintaan sudah dikirim ke *nomor utama* akun ini. Nomor Kakak aktif setelah disetujui (berlaku 24 jam).\nKetik *BATAL* untuk membatalkan.",
           notify: [
             {
               phone: primary.phone,
-              text: `📲 Nomor ${phone}${input.name ? ` (${input.name})` : ""} minta akses ke akun WiFi Anda.\nBalas *IZINKAN ${phone}* untuk menyetujui, atau *TOLAK ${phone}*.`,
+              text: `📲 Nomor ${phone}${name ? ` (${name})` : ""} minta akses ke akun WiFi Kakak.\n\n✅ Balas *IZINKAN ${phone}* untuk menyetujui\n❌ Balas *TOLAK ${phone}* untuk menolak`,
             },
           ],
         },
@@ -373,14 +539,14 @@ export async function runBot(input: BotInput, deps: BotDeps): Promise<BotResult>
       );
     }
     case "bind_wait":
-      return reply("Permintaan Anda masih menunggu persetujuan nomor utama. Ketik BATAL untuk membatalkan.");
+      return reply("⏳ Permintaan Kakak masih menunggu persetujuan nomor utama. Ketik *BATAL* untuk membatalkan.");
     case "wifi_ssid": {
       if (sender.kind !== "customer") return reply(CANCEL_TEXT, toIdle());
       const keep = cmd === "tetap";
       const ssid = text.trim();
       if (!keep && (ssid.length < 1 || new TextEncoder().encode(ssid).length > 32 || /[\p{Cc}]/u.test(ssid)))
-        return reply("Nama WiFi harus 1-32 karakter. Coba lagi, ketik TETAP untuk tidak mengubah nama, atau BATAL.");
-      return reply("Ketik *sandi WiFi baru* (8-63 karakter, tanpa spasi di awal/akhir):", {
+        return reply("⚠️ Nama WiFi harus 1-32 karakter. Coba lagi, ketik *TETAP* kalau namanya tidak diganti, atau *BATAL*.");
+      return reply("🔑 Sekarang ketik *sandi WiFi baru* (8-63 karakter, tanpa spasi di awal/akhir):", {
         ...session,
         state: "wifi_pass",
         data: { ssid: keep ? "" : ssid },
@@ -389,9 +555,9 @@ export async function runBot(input: BotInput, deps: BotDeps): Promise<BotResult>
     case "wifi_pass": {
       const pass = input.text; // sandi tidak di-trim: spasi di awal/akhir ditolak, bukan dibuang
       if (!/^[ -~]{8,63}$/.test(pass) || pass.trim() !== pass)
-        return reply("Sandi harus 8-63 karakter (huruf/angka/simbol biasa) tanpa spasi di awal/akhir. Coba lagi atau BATAL.");
+        return reply("⚠️ Sandi harus 8-63 karakter (huruf/angka/simbol biasa) tanpa spasi di awal/akhir. Coba lagi atau *BATAL*.");
       // Yang disimpan hanya hash; sandinya dipakai dari ketikan konfirmasi.
-      return reply("Ketik ulang sandi baru untuk konfirmasi:", {
+      return reply("🔁 Ketik ulang sandinya sekali lagi untuk konfirmasi:", {
         ...session,
         state: "wifi_confirm",
         data: { ssid: session.data.ssid ?? "", passHash: deps.hash(pass) },
@@ -400,7 +566,7 @@ export async function runBot(input: BotInput, deps: BotDeps): Promise<BotResult>
     case "wifi_confirm": {
       if (sender.kind !== "customer") return reply(CANCEL_TEXT, toIdle());
       if (deps.hash(input.text) !== session.data.passHash)
-        return reply("Sandi tidak sama. Ketik sandi baru lagi:", { ...session, state: "wifi_pass", data: { ssid: session.data.ssid ?? "" } });
+        return reply("❌ Sandi tidak sama. Ketik sandi baru lagi ya, Kak:", { ...session, state: "wifi_pass", data: { ssid: session.data.ssid ?? "" } });
       const result = await deps.changeWifi(sender.customerId, session.data.ssid || null, input.text);
       return reply(result, toIdle());
     }
@@ -410,31 +576,64 @@ export async function runBot(input: BotInput, deps: BotDeps): Promise<BotResult>
       return reply(await deps.reboot(sender.customerId), toIdle());
     }
     case "reg_name":
-      return reply("Alamat lengkap lokasi pemasangan (sertakan patokan):", { ...session, state: "reg_addr", data: { name: text.slice(0, 100) } });
+      return reply(`Salam kenal, Kak ${text.slice(0, 40)}! 😊\n📍 Boleh tahu *alamat lengkap* lokasi pemasangan (sertakan patokan ya)?`, { ...session, state: "reg_addr", data: { name: text.slice(0, 100) } });
     case "reg_addr":
-      return reply(`Paket yang diminati?${deps.config.packageInfo ? `\n${deps.config.packageInfo}` : ""}`, {
+      return reply(`📦 Paket yang diminati?${deps.config.packageInfo ? `\n${deps.config.packageInfo}` : ""}`, {
         ...session,
         state: "reg_pkg",
         data: { ...session.data, addr: text.slice(0, 300) },
       });
+    case "wifi_choice":
+      if (sender.kind === "customer" && ["1", "ganti", "ubah", "ganti sandi", "ganti password"].includes(cmd))
+        return reply(
+          "📶 *Ganti WiFi*\nKetik *nama WiFi baru* yang Kakak mau.\nKalau namanya tidak diganti, ketik *TETAP*." + CANCEL_HINT,
+          { ...session, state: "wifi_ssid", data: {} },
+        );
+      // "2" = WiFi bermasalah -> cek gangguan; jawaban lain diproses sebagai pesan biasa.
+      return decide({ ...input, text: cmd === "2" ? "gangguan" : input.text, session: toIdle() }, deps);
+    case "reloc_addr":
+      return done(
+        {
+          action: "reply",
+          text: "✅ Terima kasih, Kak! Permintaan *pindah alamat* sudah kami catat.\n🔧 Petugas kami akan menghubungi Kakak untuk info biaya dan jadwal pemasangan di lokasi baru. 🙏",
+          adminNotice: `🏠 RELOKASI dari ${who} (ID ${session.data.code ?? "-"}):\n${text.slice(0, 400)}`,
+        },
+        toIdle(),
+      );
+    case "pkg_change":
+      return done(
+        {
+          action: "reply",
+          text: `✅ Siap, Kak! Permintaan ganti paket ke *${text.slice(0, 60)}* sudah kami teruskan.\n📞 Petugas akan mengonfirmasi selisih biaya dan waktu aktifnya ya. 🙏`,
+          adminNotice: `📦 GANTI PAKET dari ${who} (ID ${session.data.code ?? "-"}): ${text.slice(0, 200)}`,
+        },
+        toIdle(),
+      );
     case "reg_pkg":
       return done(
         {
           action: "reply",
-          text: "Terima kasih! Data Anda sudah kami terima. Tim kami akan menghubungi untuk jadwal survei. Kalau bisa, kirim *Share Location* rumah Anda di chat ini ya. 📍",
+          text: `🎉 Terima kasih, Kak ${session.data.name ?? ""}! Data sudah kami terima. Tim kami segera menghubungi untuk jadwal survei.\n\n📍 Kalau berkenan, kirim *Share Location* rumah Kakak di chat ini ya.`,
           adminNotice: `Pendaftaran pasang baru dari ${phone}:\nNama: ${session.data.name}\nAlamat: ${session.data.addr}\nPaket: ${text.slice(0, 100)}`,
         },
         toIdle(),
       );
   }
 
+  // Balasan angka dari menu = kata kuncinya.
+  const picked = menuPick(sender, cmd);
+  if (picked) {
+    text = picked;
+    cmd = picked;
+  }
+
   // Perintah pasti (Layer 2, frasa tetap).
   if (cmd === "0") return escalate("ketik 0");
   if (cmd === "daftar nomor" || cmd === "hubungkan akun" || cmd === "hubungkan nomor") {
-    if (sender.kind === "customer") return reply("Nomor ini sudah terhubung ke akun Anda. Ketik MENU.");
+    if (sender.kind === "customer") return reply("✅ Nomor ini sudah terhubung ke akun Kakak. Ketik *MENU* untuk mulai. 😊");
     if (session.pinLockedUntil && session.pinLockedUntil > now)
       return reply("Terlalu banyak ID salah. Coba lagi 30 menit lagi.");
-    return reply("Ketik *ID pelanggan* Anda (lihat di nota/tagihan):", { ...session, state: "bind_id", data: {} });
+    return reply("🔗 *Hubungkan Nomor*\nKetik *ID pelanggan* Kakak (ada di nota/tagihan):", { ...session, state: "bind_id", data: {} });
   }
   const manage = /^(list nomor|daftar hp|kelola nomor|tambah nomor|hapus|izinkan|tolak)\b/.test(cmd);
   if (manage) {
@@ -449,7 +648,7 @@ export async function runBot(input: BotInput, deps: BotDeps): Promise<BotResult>
         return done({
           action: "reply",
           text: `Permintaan dari ${target} ditolak.`,
-          notify: [{ phone: target, text: "Permintaan akses Anda ditolak oleh nomor utama akun." }],
+          notify: [{ phone: target, text: "🙏 Maaf, Kak. Permintaan akses ditolak oleh nomor utama akun. Ketik *ADMIN* bila perlu bantuan." }],
         });
       const r = await deps.addPhone(sender.customerId, target);
       if (!r.ok)
@@ -457,7 +656,7 @@ export async function runBot(input: BotInput, deps: BotDeps): Promise<BotResult>
       return done({
         action: "reply",
         text: `Nomor ${target} sekarang terhubung sebagai anggota keluarga.`,
-        notify: [{ phone: target, text: "✅ Akses disetujui! Nomor Anda sudah terhubung ke akun WiFi. Ketik MENU untuk mulai." }],
+        notify: [{ phone: target, text: "🎉 Akses disetujui! Nomor Kakak sudah terhubung ke akun WiFi. Ketik *MENU* untuk mulai. 😊" }],
       });
     }
     if (cmd.startsWith("tambah nomor ") || cmd.startsWith("hapus ")) {
@@ -472,27 +671,30 @@ export async function runBot(input: BotInput, deps: BotDeps): Promise<BotResult>
     }
     const phones = await deps.listPhones(sender.customerId);
     return reply(
-      `Nomor terdaftar (${phones.length}/${MAX_PHONES}):\n${phones.map((p) => `• ${p.phone}${p.role === "primary" ? " (utama)" : ""}`).join("\n")}\n\nTambah: TAMBAH NOMOR 08xxx\nHapus: HAPUS 628xxx`,
+      `👨‍👩‍👧 *Nomor Terdaftar* (${phones.length}/${MAX_PHONES})\n${phones.map((p) => `• ${p.phone}${p.role === "primary" ? " ⭐ utama" : ""}`).join("\n")}\n\n➕ Tambah: *TAMBAH NOMOR 08xxx*\n➖ Hapus: *HAPUS 628xxx*`,
     );
   }
 
-  // Pesan panjang = kemungkinan pertanyaan rumit: model menjawab dengan konteks lengkap.
-  const intent = wordCount(text) > LONG_MESSAGE_WORDS ? null : detectIntent(text);
-  const needAccount = "Fitur ini butuh nomor yang terhubung ke akun. Ketik *DAFTAR NOMOR* untuk menghubungkan (siapkan ID pelanggan di nota/tagihan), atau ketik ADMIN.";
+  // Pertanyaan sulit (panjang, atau "kenapa/bagaimana…") -> model menjawab dengan data akun pengirim.
+  const hard = isHardQuestion(text);
+  const detected = detectIntent(text);
+  const intent = hard && !(detected && ACTION_INTENTS.includes(detected)) ? null : detected;
+  const needAccount =
+    "🔗 Fitur ini butuh nomor yang terhubung ke akun Kakak.\nKetik *DAFTAR NOMOR* lalu masukkan ID pelanggan (ada di nota/tagihan), cuma 1 menit kok! 😊\n\nAtau ketik *ADMIN* untuk dibantu petugas.";
 
   switch (intent) {
     case "human":
       return escalate(text.slice(0, 200));
     case "menu":
-      if (wordCount(text) <= 4) return reply(menuText(sender, deps.config.brand, input.name));
+      if (wordCount(text) <= 4) return reply(menuText(sender, deps.config.brand, now, name));
       break;
     case "package":
       if (deps.config.packageInfo && wordCount(text) <= 6)
-        return reply(`${deps.config.packageInfo}\n\nMau pasang? Ketik *PASANG BARU*.`);
+        return reply(`📦 *Paket Internet*\n${deps.config.packageInfo}\n\nMau pasang? Balas *PASANG BARU* ya, Kak. 😊`);
       break;
     case "register":
       if (sender.kind === "guest")
-        return reply("Siap dibantu! Boleh tahu *nama lengkap* Anda?", { ...session, state: "reg_name", data: {} });
+        return reply("🏠 *Pasang Baru*\nSiap dibantu, Kak! 😊 Boleh tahu *nama lengkap* Kakak?", { ...session, state: "reg_name", data: {} });
       break;
     case "bill":
     case "outage": {
@@ -505,13 +707,71 @@ export async function runBot(input: BotInput, deps: BotDeps): Promise<BotResult>
     }
     case "wifi":
       if (sender.kind !== "customer") return reply(needAccount);
-      return reply("Ketik *nama WiFi baru*, atau ketik TETAP kalau namanya tidak diubah:", { ...session, state: "wifi_ssid", data: {} });
+      if (!WIFI_CHANGE.test(normalizeText(text)) && !picked)
+        return reply(
+          "📶 Soal WiFi, mau dibantu yang mana, Kak?\n1️⃣ 🔑 Ganti nama/sandi WiFi\n2️⃣ 📡 WiFi bermasalah, lemot, atau putus\n\n_Balas angkanya ya._",
+          { ...session, state: "wifi_choice", data: {} },
+        );
+      return reply(
+        "📶 *Ganti WiFi*\nKetik *nama WiFi baru* yang Kakak mau.\nKalau namanya tidak diganti, ketik *TETAP*." + CANCEL_HINT,
+        { ...session, state: "wifi_ssid", data: {} },
+      );
     case "reboot":
       if (sender.kind !== "customer") return reply(needAccount);
-      return reply("Modem akan dinyalakan ulang, internet putus 1-3 menit. Lanjutkan? Ketik *YA* atau BATAL.", { ...session, state: "reboot_confirm", data: {} });
+      return reply("🔄 *Restart Modem*\nModem akan dinyalakan ulang dan internet putus ±1-3 menit.\n\nLanjutkan? Balas *YA*, atau *BATAL*.", { ...session, state: "reboot_confirm", data: {} });
+    case "thanks":
+      if (wordCount(text) <= 6)
+        return reply("Sama-sama, Kak! 😊 Senang bisa membantu. Kalau ada perlu lagi, tinggal chat di sini ya. 🙏");
+      break;
+    case "cancel":
+      return escalate(
+        text.slice(0, 200),
+        "🙏 Kami sedih mendengarnya, Kak. Terima kasih sudah mempercayakan internetnya kepada kami selama ini.\n\n" +
+          "Boleh tahu alasannya? Kalau karena gangguan atau biaya, petugas kami siap bantu cari solusinya, " +
+          "termasuk *cuti berlangganan sementara*.\n\n💬 Permintaan Kakak sudah kami teruskan ke petugas, mohon ditunggu sebentar ya.",
+        "⚠️ MINTA BERHENTI LANGGANAN (retensi, prioritas)",
+      );
+    case "tempo": {
+      if (sender.kind !== "customer") return reply(needAccount);
+      const f = await deps.facts(sender.customerId);
+      const owed = f ? f.unpaid.reduce((s, i) => s + i.remaining, 0) : 0;
+      return done({
+        action: "reply",
+        text: "🙏 Terima kasih sudah mengabari, Kak. Permintaan *tempo pembayaran* sudah kami teruskan ke petugas untuk ditinjau.\nKami kabari secepatnya ya. 😊",
+        adminNotice: `💳 MINTA TEMPO BAYAR dari ${who}${f ? ` — ${f.name} (ID ${f.code}), tunggakan ${rupiah(owed)}${f.isolir ? ", TERISOLIR" : ""}` : ""}: ${text.slice(0, 200)}`,
+      });
+    }
+    case "paid": {
+      if (sender.kind !== "customer") return reply(needAccount);
+      const f = await deps.facts(sender.customerId);
+      return done({
+        action: "reply",
+        text: "🙏 Terima kasih banyak, Kak! Pembayarannya akan kami cek.\n✅ Status tagihan diperbarui otomatis setelah tercatat di sistem. Kalau dalam 1x24 jam belum berubah, ketik *ADMIN* ya.",
+        adminNotice: `🧾 KONFIRMASI BAYAR dari ${who}${f ? ` — ${f.name} (ID ${f.code})` : ""}: ${text.slice(0, 200)}`,
+      });
+    }
+    case "relocate":
+    case "upgrade": {
+      if (sender.kind !== "customer") return reply(needAccount);
+      const f = await deps.facts(sender.customerId);
+      const data = { code: f?.code ?? "" };
+      if (intent === "relocate")
+        return reply("🏠 *Pindah Alamat*\nSiap dibantu, Kak! 😊 Boleh tahu *alamat baru* lengkapnya (sertakan patokan) dan rencana tanggal pindahnya?", {
+          ...session,
+          state: "reloc_addr",
+          data,
+        });
+      return reply(
+        `📦 *Ganti Paket*${deps.config.packageInfo ? `\n${deps.config.packageInfo}` : ""}\n\nMau pindah ke paket yang mana, Kak? Ketik nama atau kecepatannya ya. 😊`,
+        { ...session, state: "pkg_change", data },
+      );
+    }
   }
 
-  // Layer 4: tidak dikenali / rumit → model Hermes.
+  // Layer 4: tidak dikenali / rumit → model Hermes, dengan data akun pengirim sendiri.
   const facts = sender.kind === "customer" ? await deps.facts(sender.customerId) : null;
-  return done({ action: "llm", text: llmPrompt(text, sender, facts, deps.config) });
+  // Keluhan gangguan yang dijawab model tetap dilaporkan ke admin bila modem offline/redaman kritis.
+  const notice = facts && hard && detectIntent(text) === "outage" ? formatOutage(facts).notice : undefined;
+  const history = recentHistory(input.session.history, now);
+  return done({ action: "llm", text: llmPrompt(text, sender, facts, deps.config, history), adminNotice: notice });
 }

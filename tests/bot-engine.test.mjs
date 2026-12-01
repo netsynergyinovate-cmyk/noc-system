@@ -4,7 +4,9 @@ import { createHash } from "node:crypto";
 import {
   detectIntent,
   formatOutage,
+  greeting,
   idleSession,
+  isHardQuestion,
   runBot,
 } from "../src/lib/bot/engine.ts";
 
@@ -169,7 +171,7 @@ test("ganti WiFi: sandi tidak disimpan polos di sesi, konfirmasi harus sama", as
 
 test("sandi WiFi pendek ditolak", async () => {
   const { deps, calls } = makeDeps();
-  const { out } = await chat(deps, customer, ["wifi", "RumahBudi", "123"]);
+  const { out } = await chat(deps, customer, ["ganti wifi", "RumahBudi", "123"]);
   assert.match(out[2].text, /8-63/);
   assert.equal(calls.wifi.length, 0);
 });
@@ -225,6 +227,148 @@ test("sesi kedaluwarsa 10 menit kembali ke idle", async () => {
   const later = new Date(T0.getTime() + 11 * 60_000);
   const r = await runBot({ phone: "62822", text: "ya", sender: customer, session, now: later }, deps);
   assert.notEqual(r.session.state, "reboot_confirm");
+});
+
+test("sapaan mengikuti jam WIB dan menu bernomor sesuai jenis pengirim", async () => {
+  assert.equal(greeting(new Date("2026-12-01T00:00:00Z")), "Selamat pagi"); // 07.00 WIB
+  assert.equal(greeting(new Date("2026-12-01T06:00:00Z")), "Selamat siang"); // 13.00 WIB
+  assert.equal(greeting(new Date("2026-12-01T09:30:00Z")), "Selamat sore"); // 16.30 WIB
+  assert.equal(greeting(new Date("2026-12-01T14:00:00Z")), "Selamat malam"); // 21.00 WIB
+  const { deps } = makeDeps();
+  const c = await runBot({ phone: "62822", text: "halo", name: "Budi", sender: customer, session: idleSession(T0), now: T0 }, deps);
+  assert.match(c.text, /Selamat pagi, Kak Budi/); // T0 = 03:00Z = 10.00 WIB
+  assert.match(c.text, /5️⃣/, "nomor utama melihat Kelola nomor");
+  const m = await runBot({ phone: "62822", text: "menu", sender: member, session: idleSession(T0), now: T0 }, deps);
+  assert.doesNotMatch(m.text, /5️⃣/, "anggota keluarga tidak");
+  const g = await runBot({ phone: "62822", text: "halo", sender: guest, session: idleSession(T0), now: T0 }, deps);
+  assert.match(g.text, /Pasang baru/);
+});
+
+test("balasan angka menjalankan menu", async () => {
+  const { deps } = makeDeps();
+  const bill = await chat(deps, customer, ["1"]);
+  assert.match(bill.out[0].text, /Tagihan Internet/);
+  const reboot = await chat(deps, customer, ["4"]);
+  assert.equal(reboot.out[0].session.state, "reboot_confirm");
+  const reg = await chat(deps, guest, ["2"]);
+  assert.equal(reg.out[0].session.state, "reg_name");
+  const bind = await chat(deps, guest, ["3"]);
+  assert.equal(bind.out[0].session.state, "bind_id");
+  // Angka di tengah alur adalah jawaban alur, bukan menu (mis. nama WiFi "1").
+  const wifi = await chat(deps, customer, ["ganti wifi", "1"]);
+  assert.equal(wifi.out[1].session.state, "wifi_pass");
+});
+
+test("pertanyaan sulit (kenapa/bagaimana) → model dengan data akun, gangguan tetap dilaporkan", async () => {
+  assert.equal(isHardQuestion("cek tagihan"), false);
+  assert.equal(isHardQuestion("kenapa tagihan saya dua bulan"), true);
+  assert.equal(isHardQuestion("kenapa mati"), false, "terlalu pendek: tetap rule");
+  const { deps } = makeDeps({
+    facts: async () => ({ name: "Budi", code: "budi01", isOnline: false, opticalDbm: -29, isolir: false, updatedAt: T0, unpaid: [] }),
+  });
+  const bill = await chat(deps, customer, ["kenapa tagihan saya dua bulan ya kak"]);
+  assert.equal(bill.out[0].action, "llm");
+  assert.match(bill.out[0].text, /Tagihan belum dibayar/);
+  const out = await chat(deps, customer, ["kok internet saya mati terus ya dari tadi pagi"]);
+  assert.equal(out.out[0].action, "llm");
+  assert.match(out.out[0].adminNotice, /KRITIS/);
+  const plain = await chat(deps, customer, ["gangguan"]);
+  assert.equal(plain.out[0].action, "reply");
+  assert.match(plain.out[0].text, /Modem: \*Offline\*/);
+});
+
+test("'saya ingin putus' = berhenti langganan (retensi), 'internet putus' tetap gangguan", async () => {
+  assert.equal(detectIntent("Saya ingin putus"), "cancel");
+  assert.equal(detectIntent("internet putus"), "outage");
+  assert.equal(detectIntent("mau pindah rumah"), "relocate");
+  assert.equal(detectIntent("mau naik paket"), "upgrade");
+  assert.equal(detectIntent("minta tempo bayar"), "tempo");
+  assert.equal(detectIntent("kapan jatuh tempo"), "bill");
+  assert.equal(detectIntent("saya sudah bayar"), "paid");
+  const { deps } = makeDeps();
+  const { out } = await chat(deps, customer, ["Saya ingin putus"]);
+  assert.match(out[0].text, /cuti berlangganan/);
+  assert.match(out[0].adminNotice, /BERHENTI LANGGANAN/);
+  assert.ok(out[0].session.pausedUntil > T0, "petugas mengambil alih");
+});
+
+test("relokasi & ganti paket: alur singkat lalu diteruskan ke admin", async () => {
+  const { deps } = makeDeps();
+  const r = await chat(deps, customer, ["mau pindah rumah", "Jl. Merdeka 10, pindah tgl 5"]);
+  assert.equal(r.out[0].session.state, "reloc_addr");
+  assert.match(r.out[1].adminNotice, /RELOKASI.*budi01[\s\S]*Merdeka/);
+  // Kalimat tanya tetap ditangani rule bila berupa permintaan tindak lanjut.
+  const q = await chat(deps, customer, ["bagaimana kalau saya mau ganti paket"]);
+  assert.equal(q.out[0].session.state, "pkg_change");
+  const p = await chat(deps, customer, ["ganti paket", "20 Mbps"]);
+  assert.match(p.out[1].adminNotice, /GANTI PAKET.*20 Mbps/);
+});
+
+test("tempo & konfirmasi bayar diteruskan dengan data tunggakan; tamu diarahkan daftar", async () => {
+  const { deps } = makeDeps();
+  const t = await chat(deps, customer, ["minta tempo bayar sampai tanggal 10"]);
+  assert.match(t.out[0].adminNotice, /TEMPO.*Rp150\.000/);
+  const pd = await chat(deps, customer, ["saya sudah bayar ya"]);
+  assert.match(pd.out[0].adminNotice, /KONFIRMASI BAYAR/);
+  const g = await chat(deps, guest, ["minta tempo bayar"]);
+  assert.match(g.out[0].text, /DAFTAR NOMOR/);
+  const thx = await chat(deps, customer, ["makasih ya kak"]);
+  assert.match(thx.out[0].text, /Sama-sama/);
+});
+
+test("percakapan dari screenshot: salam, WiFi samar, 'Hah?' di tengah alur, nama '~'", async () => {
+  const { deps, calls } = makeDeps();
+  const s = await runBot({ phone: "62822", text: "Assalamualaikum mas Wifi toh mas", name: "~", sender: customer, session: idleSession(T0), now: T0 }, deps);
+  assert.match(s.text, /^Wa'alaikumsalam/);
+  assert.match(s.text, /1️⃣ 🔑 Ganti nama\/sandi WiFi/);
+  assert.equal(s.session.state, "wifi_choice");
+  const h = await runBot({ phone: "62822", text: "halo", name: "~", sender: customer, session: idleSession(T0), now: T0 }, deps);
+  assert.doesNotMatch(h.text, /~/);
+  // Pilih 2 = WiFi bermasalah -> cek koneksi.
+  const two = await runBot({ phone: "62822", text: "2", sender: customer, session: s.session, now: T0 }, deps);
+  assert.match(two.text, /Cek Koneksi/);
+  // Pilih 1 lalu bingung: dijelaskan ulang, bukan dianggap nama/sandi.
+  const { out } = await chat(deps, customer, ["Assalamualaikum mas Wifi toh mas", "1", "Tetap", "Hah?", "budi2026", "budi2026"]);
+  assert.equal(out[2].session.state, "wifi_pass");
+  assert.match(out[3].text, /Maaf kalau membingungkan[\s\S]*minimal 8 karakter/);
+  assert.equal(out[3].session.state, "wifi_pass", "tetap di langkah yang sama");
+  assert.deepEqual(calls.wifi, [[null, "budi2026"]]);
+  // Jawaban lain pada pilihan WiFi diproses biasa.
+  const other = await chat(deps, customer, ["wifi", "cek tagihan"]);
+  assert.match(other.out[1].text, /Tagihan Internet/);
+  // "menu" di tengah alur = keluar ke menu.
+  const m = await chat(deps, customer, ["ganti wifi", "menu"]);
+  assert.match(m.out[1].text, /Mau dibantu apa/);
+  assert.equal(m.out[1].session.state, "idle");
+});
+
+test("sesi percakapan disimpan: riwayat masuk prompt model, sandi tidak pernah tersimpan", async () => {
+  const { deps } = makeDeps();
+  const { out, session } = await chat(deps, customer, ["gangguan", "ganti password wifi", "TETAP", "rahasia123", "rahasia123", "terus gimana kalau masih lemot?"]);
+  const h = session.history;
+  assert.deepEqual(h.slice(0, 2).map((x) => x.r), ["u", "b"]);
+  assert.equal(h[0].t, "gangguan");
+  assert.match(h[1].t, /Cek Koneksi/);
+  assert.ok(!JSON.stringify(h).includes("rahasia123"), "sandi tidak boleh tersimpan");
+  assert.equal(h.filter((x) => x.t === "[sandi disembunyikan]").length, 2);
+  // Pertanyaan lanjutan -> model, dengan riwayat sebelumnya (tanpa sandi) di prompt.
+  const last = out.at(-1);
+  assert.equal(last.action, "llm");
+  assert.match(last.text, /\[RIWAYAT PERCAKAPAN[\s\S]*Pelanggan: gangguan[\s\S]*Asisten: .*Cek Koneksi/);
+  assert.ok(!last.text.includes("rahasia123"));
+  assert.equal(h.at(-1).t, "terus gimana kalau masih lemot?", "pesan ke model ikut tercatat");
+});
+
+test("riwayat dibatasi 12 pesan & 24 jam; balasan petugas dicatat sebagai Petugas", async () => {
+  const { deps } = makeDeps();
+  let session = idleSession(T0);
+  for (let i = 0; i < 10; i++) session = (await runBot({ phone: "62822", text: "makasih", sender: customer, session, now: T0 }, deps)).session;
+  assert.equal(session.history.length, 12);
+  const later = new Date(T0.getTime() + 25 * 60 * 60_000);
+  const r = await runBot({ phone: "62822", text: "halo pak", fromOwner: true, sender: customer, session, now: later }, deps);
+  assert.deepEqual(r.session.history.map((x) => x.r), ["a"], "riwayat lama (>24 jam) dibuang");
+  const q = await runBot({ phone: "62822", text: "maksudnya bagaimana ya kak?", sender: customer, session: { ...r.session, pausedUntil: null }, now: later }, deps);
+  assert.match(q.text, /Petugas: halo pak/);
 });
 
 test("gangguan: modem offline + redaman kritis → lapor teknisi", () => {

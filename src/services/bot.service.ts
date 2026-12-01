@@ -11,8 +11,10 @@ import {
   runsnetInvoices,
 } from "@/db/schema";
 import {
+  appendHistory,
   idleSession,
   MAX_PHONES,
+  PAUSE_MS,
   REQUEST_TIMEOUT_MS,
   runBot,
   type BotDeps,
@@ -30,6 +32,21 @@ import { isolirSql } from "./customer-isolir";
 
 const REBOOT_GAP_MS = 5 * 60_000;
 const env = (k: string) => (process.env[k] ?? "").replace(/\\n/g, "\n").trim();
+
+/** Pelanggan dari ID pelanggan (username PPPoE tanpa @domain). Null bila tidak ada atau ambigu. */
+export async function findCustomerByCodeAny(code: string) {
+  const clean = code.trim().toLowerCase();
+  if (!/^[\w.\-]{2,64}$/.test(clean)) return null;
+  const rows = await db
+    .select({ id: customers.id, name: customers.name })
+    .from(customers)
+    .where(sql`lower(split_part(${customers.pppoeUsername}, '@', 1)) = ${clean}`)
+    .limit(2);
+  // Dua pelanggan dengan ID sama (beda @domain) = ambigu: jangan tebak.
+  return rows.length === 1 ? rows[0] : null;
+}
+
+export { addPhone as addBotPhoneAny };
 
 async function addPhone(customerId: string, phone: string): Promise<PhoneChange> {
   return db.transaction(async (tx) => {
@@ -83,17 +100,7 @@ function deps(userId: string): BotDeps {
         .orderBy(asc(runsnetInvoices.dueDate));
       return { ...c, code, unpaid: unpaid.filter((i) => i.remaining > 0) };
     },
-    async findCustomer(code) {
-      const clean = code.trim().toLowerCase();
-      if (!/^[\w.\-]{2,64}$/.test(clean)) return null;
-      const rows = await db
-        .select({ id: customers.id, name: customers.name })
-        .from(customers)
-        .where(sql`lower(split_part(${customers.pppoeUsername}, '@', 1)) = ${clean}`)
-        .limit(2);
-      // Dua pelanggan dengan ID sama (beda @domain) = ambigu: jangan tebak.
-      return rows.length === 1 ? rows[0] : null;
-    },
+    findCustomer: findCustomerByCodeAny,
     async pendingRequest(phone) {
       const [row] = await db
         .select({ data: botSessions.data })
@@ -182,7 +189,7 @@ function deps(userId: string): BotDeps {
     },
     hash: (v) => createHash("sha256").update(v).digest("hex"),
     config: {
-      brand: env("BOT_BRAND") || "kami",
+      brand: env("BOT_BRAND"),
       paymentInfo: env("BOT_PAYMENT_INFO"),
       packageInfo: env("BOT_PACKAGE_INFO"),
     },
@@ -221,6 +228,55 @@ export async function listBotPhonesAny(customerId: string) {
     .orderBy(asc(botPhones.createdAt));
 }
 
+
+/** Catat jawaban model ke riwayat percakapan nomor itu (model dipanggil di Hermes, bukan di sini). */
+export async function appendBotReplyAny(phone: string, text: string) {
+  const now = new Date();
+  await db.transaction(async (tx) => {
+    const [row] = await tx
+      .select({ history: botSessions.history })
+      .from(botSessions)
+      .where(eq(botSessions.phone, phone))
+      .for("update");
+    if (!row) return; // sesi selalu ada setelah pesan masuk; tanpa sesi tidak ada konteks untuk dilengkapi
+    await tx
+      .update(botSessions)
+      .set({ history: appendHistory(row.history, [{ r: "b", t: text }], now) })
+      .where(eq(botSessions.phone, phone));
+  });
+}
+
+/** Chat yang sedang ditangani petugas (bot diam), terbaru dulu. Nama = pelanggan bila nomornya terhubung. */
+export async function listPausedSessionsAny() {
+  return db
+    .select({ phone: botSessions.phone, pausedUntil: botSessions.pausedUntil, name: customers.name })
+    .from(botSessions)
+    .leftJoin(botPhones, eq(botPhones.phone, botSessions.phone))
+    .leftJoin(customers, eq(customers.id, botPhones.customerId))
+    .where(gt(botSessions.pausedUntil, new Date()))
+    .orderBy(asc(botSessions.pausedUntil));
+}
+
+/** pause: bot diam `PAUSE_MS` di chat itu (petugas mengambil alih). resume: bot aktif lagi seketika. */
+export async function setSessionPauseAny(phone: string, action: "pause" | "resume", userId: string) {
+  const pausedUntil = action === "pause" ? new Date(Date.now() + PAUSE_MS) : null;
+  const values = { phone, state: "idle", data: {}, pausedUntil, updatedAt: new Date() };
+  await db
+    .insert(botSessions)
+    .values(values)
+    .onConflictDoUpdate({ target: botSessions.phone, set: { pausedUntil, state: "idle", data: {}, updatedAt: values.updatedAt } });
+  await db.insert(auditLog).values({ userId, action: `bot_session_${action}`, target: phone, detail: {} });
+  return { phone, pausedUntil };
+}
+
+/** Hapus nomor dari akun mana pun ia terhubung. False bila nomor tidak terdaftar. */
+export async function removeBotPhoneByPhoneAny(phone: string, userId: string) {
+  const [row] = await db
+    .select({ customerId: botPhones.customerId })
+    .from(botPhones)
+    .where(eq(botPhones.phone, phone));
+  return row ? removeBotPhoneAny(row.customerId, phone, userId) : false;
+}
 
 export async function removeBotPhoneAny(customerId: string, phone: string, userId: string) {
   const deleted = await db

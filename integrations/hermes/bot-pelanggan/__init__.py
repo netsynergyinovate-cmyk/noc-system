@@ -21,6 +21,7 @@ import os
 import re
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any, Optional
@@ -30,13 +31,10 @@ logger = logging.getLogger(__name__)
 OWNER_PREFIX = "[owner reply] "
 NOC_TIMEOUT_S = 120  # ganti WiFi menunggu modem membaca ulang nilai (2 band)
 LLM_TIMEOUT_S = 60
-HISTORY_TURNS = 6
-HISTORY_TTL_S = 30 * 60
 SOUL = (Path(__file__).with_name("soul.md")).read_text(encoding="utf-8")
 FAIL_TEXT = "Maaf Kak, sistem kami sedang ada kendala. Coba lagi sebentar, atau ketik *ADMIN* untuk dibantu petugas. 🙏"
 
 _locks: dict[str, asyncio.Lock] = {}
-_history: dict[str, tuple[float, list[dict[str, str]]]] = {}
 _tasks: set[asyncio.Task] = set()
 
 
@@ -90,12 +88,12 @@ def _jid(target: str) -> str:
         return target if "@" in target else f"{target}@s.whatsapp.net"
 
 
-def _post_noc(payload: dict[str, Any]) -> dict[str, Any]:
+def _noc_request(method: str, path: str, body: Optional[dict[str, Any]] = None) -> dict[str, Any]:
     base = _env("NOC_BOT_URL") or _env("NOC_API_URL")
     req = urllib.request.Request(
-        f"{base.rstrip('/')}/api/bot/inbound",
-        data=json.dumps(payload).encode("utf-8"),
-        method="POST",
+        f"{base.rstrip('/')}{path}",
+        data=None if body is None else json.dumps(body).encode("utf-8"),
+        method=method,
         headers={
             "Content-Type": "application/json",
             # Bawaan: key plugin `noc` (harus read-write, pemilik ber-izin cpe:manage).
@@ -104,6 +102,268 @@ def _post_noc(payload: dict[str, Any]) -> dict[str, Any]:
     )
     with urllib.request.urlopen(req, timeout=NOC_TIMEOUT_S) as res:
         return json.loads(res.read().decode("utf-8"))
+
+
+def _post_noc(payload: dict[str, Any]) -> dict[str, Any]:
+    return _noc_request("POST", "/api/bot/inbound", payload)
+
+
+# ---------- Menu Telegram pemilik: kelola nomor operator & nomor pelanggan bot ----------
+
+TG_HELP = (
+    "Perintah bot pelanggan (khusus pemilik):\n"
+    "/operator — daftar nomor operator WhatsApp\n"
+    "/operator tambah 08xxx — nomor dilayani sebagai operator (agent + plugin noc)\n"
+    "/operator hapus 08xxx — nomor diperlakukan sebagai pelanggan/tamu\n"
+    "/nomorbot <ID pelanggan> — nomor WA yang terhubung ke pelanggan\n"
+    "/nomorbot tambah <ID pelanggan> 08xxx — hubungkan langsung (tanpa izin nomor utama)\n"
+    "/nomorbot hapus 08xxx — lepaskan nomor dari akun pelanggan"
+)
+
+
+def _tg_owners() -> set[str]:
+    # Sama dengan plugin noc: pemilik menu Telegram.
+    return {x.strip() for x in (_env("NOC_TG_USERS") or _env("NOC_ALERT_TELEGRAM_CHAT")).split(",") if x.strip()}
+
+
+def _norm_phone(raw: str) -> str:
+    d = re.sub(r"\D", "", raw)
+    if d.startswith("0"):
+        d = "62" + d[1:]
+    return d if 8 <= len(d) <= 15 else ""
+
+
+def _operators() -> list[str]:
+    return [x.strip() for x in _env("WHATSAPP_ALLOWED_USERS").split(",") if x.strip()]
+
+
+def _save_operators(items: list[str]) -> None:
+    value = ",".join(items)
+    from hermes_cli.config import save_env_value
+    save_env_value("WHATSAPP_ALLOWED_USERS", value)  # bertahan setelah restart
+    os.environ["WHATSAPP_ALLOWED_USERS"] = value  # berlaku seketika untuk plugin ini & plugin noc
+
+
+def _cmd_operator(args: list[str]) -> str:
+    ops = _operators()
+    if not args:
+        return "Nomor operator WhatsApp (%d):\n%s" % (len(ops), "\n".join(f"• {o}" for o in ops) or "• (kosong)")
+    if len(args) != 2 or args[0] not in ("tambah", "hapus") or not _norm_phone(args[1]):
+        return TG_HELP
+    target = _norm_phone(args[1])
+    same = lambda o: bool(_aliases(o) & _aliases(target)) or _digits(o) == target  # noqa: E731
+    if args[0] == "tambah":
+        if any(same(o) for o in ops):
+            return f"{target} sudah operator."
+        _save_operators([*ops, target])
+        return f"✅ {target} sekarang operator ({len(ops) + 1} nomor)."
+    rest = [o for o in ops if not same(o)]
+    if len(rest) == len(ops):
+        return f"{target} bukan operator."
+    if not rest:
+        return "Tidak bisa menghapus operator terakhir."
+    _save_operators(rest)
+    return (f"✅ {target} dihapus dari operator; sekarang dilayani sebagai pelanggan/tamu "
+            f"(juga tidak lagi menerima notifikasi gangguan bila NOC_NOTIFY_USERS kosong).")
+
+
+def _cmd_nomorbot(args: list[str]) -> str:
+    q = urllib.parse.quote
+    try:
+        if len(args) == 1 and args[0] not in ("tambah", "hapus"):
+            data = _noc_request("GET", f"/api/bot/phones?code={q(args[0])}")["data"]
+            lines = [f"• {p['phone']}{' (utama)' if p['role'] == 'primary' else ''}" for p in data["phones"]]
+            return f"{data['name']} ({args[0]}) — {len(lines)}/3 nomor:\n" + ("\n".join(lines) or "• belum ada")
+        if len(args) == 3 and args[0] == "tambah" and _norm_phone(args[2]):
+            data = _noc_request("POST", "/api/bot/phones", {"code": args[1], "phone": _norm_phone(args[2])})["data"]
+            role = "nomor utama" if data["role"] == "primary" else "anggota keluarga"
+            return f"✅ {_norm_phone(args[2])} terhubung ke {data['name']} sebagai {role}."
+        if len(args) == 2 and args[0] == "hapus" and _norm_phone(args[1]):
+            _noc_request("DELETE", f"/api/bot/phones?phone={q(_norm_phone(args[1]))}")
+            return f"✅ {_norm_phone(args[1])} dilepas dari akun pelanggan."
+    except urllib.error.HTTPError as exc:
+        try:
+            return "❌ " + json.loads(exc.read().decode("utf-8"))["error"]["message"]
+        except Exception:  # noqa: BLE001
+            return f"❌ NOC membalas HTTP {exc.code}."
+    except (urllib.error.URLError, OSError, ValueError) as exc:
+        return f"❌ NOC tidak terjangkau: {exc}"
+    return TG_HELP
+
+
+# Tombol menu di area keyboard Telegram (reply keyboard): menekan tombol = mengirim labelnya sebagai pesan.
+LBL_OP, LBL_NB = "\U0001f4f1 Operator WA", "\U0001f465 Nomor bot pelanggan"  # juga dipasang di menu utama plugin noc
+LBL_OP_ADD, LBL_CANCEL, LBL_HOME = "➕ Tambah operator", "✖️ Batal", "\U0001f3e0 Menu"
+LBL_SET = "⚙️ Pengaturan"  # tombol di menu utama plugin noc (aksi ext:set)
+# Label tombol milik plugin noc (dipetakan di sana): notifikasi WA & kelola grup.
+LBL_SES, LBL_SES_TAKE, PFX_SES_CLOSE = "\U0001f4ac Sesi admin", "⏸ Ambil alih nomor", "✅ Tutup sesi "
+SET_ROWS = [[LBL_OP, LBL_NB], [LBL_SES], ["\U0001f514 Notifikasi WA", "\U0001f465 Kelola grup"], [LBL_HOME]]
+PFX_OP_DEL, PFX_NB_DEL, PFX_NB_ADD = "➖ Hapus operator ", "➖ Lepas nomor ", "➕ Tambah nomor ke "
+RESUMED_TEXT = ("🤖 Sesi dengan petugas sudah selesai, terima kasih sudah menunggu, Kak! 🙏\n"
+                "Asisten otomatis aktif kembali. Ketik *MENU* kalau butuh bantuan lagi ya. 😊")
+_wa_adapter: dict[str, Any] = {}  # adapter WhatsApp, untuk memberi tahu pelanggan saat sesi admin ditutup
+_tg_await: dict[str, tuple[str, str, float]] = {}  # chat -> (jenis input yang ditunggu, argumen, waktu)
+TG_AWAIT_TTL_S = 600
+
+
+def _tg_keyboard(rows: list[list[str]]) -> dict[str, Any]:
+    return {"keyboard": [[{"text": t} for t in r] for r in rows], "resize_keyboard": True,
+            "one_time_keyboard": True, "is_persistent": False, "input_field_placeholder": "Pilih menu atau ketik…"}
+
+
+def _tg_send_kb(chat: str, text: str, rows: list[list[str]]) -> None:
+    token = _env("TELEGRAM_BOT_TOKEN")
+    body = {"chat_id": chat, "text": text, "reply_markup": _tg_keyboard(rows)}
+    req = urllib.request.Request(f"https://api.telegram.org/bot{token}/sendMessage", data=json.dumps(body).encode("utf-8"),
+                                 headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=15):
+        pass
+
+
+def _op_rows() -> list[list[str]]:
+    return [*([PFX_OP_DEL + o] for o in _operators()), [LBL_OP_ADD], [LBL_HOME]]
+
+
+def _nb_rows(code: str) -> list[list[str]]:
+    try:
+        phones = [p["phone"] for p in _noc_request("GET", f"/api/bot/phones?code={urllib.parse.quote(code)}")["data"]["phones"]]
+    except Exception:  # noqa: BLE001 - daftar tombol hanya pelengkap; teks sudah memuat kesalahannya
+        phones = []
+    return [*([PFX_NB_DEL + p] for p in phones), [PFX_NB_ADD + code], [LBL_NB, LBL_HOME]]
+
+
+def _wib(iso: str) -> str:
+    from datetime import datetime, timedelta, timezone
+    t = datetime.fromisoformat(iso.replace("Z", "+00:00")).astimezone(timezone(timedelta(hours=7)))
+    return t.strftime("%H:%M")
+
+
+def _ses_view(note: str = "") -> tuple[str, list[list[str]]]:
+    try:
+        rows = _noc_request("GET", "/api/bot/sessions")["data"]
+    except (urllib.error.URLError, OSError, ValueError) as exc:
+        return f"❌ NOC tidak terjangkau: {exc}", [[LBL_SES_TAKE], [LBL_SET, LBL_HOME]]
+    lines = [f"• {r['phone']}{' — ' + r['name'] if r.get('name') else ''} (bot diam s.d. {_wib(r['pausedUntil'])} WIB)" for r in rows]
+    body = ("💬 Sesi admin — chat yang sedang ditangani petugas:\n" + "\n".join(lines)) if lines \
+        else "💬 Tidak ada chat yang sedang ditangani petugas."
+    return ((note + "\n\n") if note else "") + body, [*([PFX_SES_CLOSE + r["phone"]] for r in rows), [LBL_SES_TAKE], [LBL_SET, LBL_HOME]]
+
+
+def _ses_action(phone: str, action: str) -> Optional[str]:
+    """None bila berhasil, selain itu pesan kesalahan."""
+    try:
+        _noc_request("POST", "/api/bot/sessions", {"phone": phone, "action": action})
+        return None
+    except urllib.error.HTTPError as exc:
+        return f"❌ NOC membalas HTTP {exc.code}."
+    except (urllib.error.URLError, OSError, ValueError) as exc:
+        return f"❌ NOC tidak terjangkau: {exc}"
+
+
+def _tg_menu_step(chat: str, text: str):
+    """Langkah menu terpandu -> (teks, tombol[, [(nomor WA, pesan)]]). None = bukan untuk menu bot pelanggan."""
+    if text == LBL_SES:
+        _tg_await.pop(chat, None)
+        return _ses_view()
+    if text.startswith(PFX_SES_CLOSE):
+        phone = _norm_phone(text[len(PFX_SES_CLOSE):])
+        err = _ses_action(phone, "resume") if phone else "❌ Nomor tidak valid."
+        if err:
+            return _ses_view(err)
+        return (*_ses_view(f"✅ Sesi {phone} ditutup: asisten otomatis aktif lagi dan pelanggan diberi tahu."), [(phone, RESUMED_TEXT)])
+    if text == LBL_SES_TAKE:
+        _tg_await[chat] = ("ses_take", "", time.time())
+        return "Ketik nomor WhatsApp pelanggan yang mau diambil alih (mis. 0812xxxx):", [[LBL_CANCEL]]
+    words = text.split()
+    cmd = words[0].lower().split("@", 1)[0] if words else ""
+    if cmd in ("/operator", "/nomorbot"):  # perintah ketik tetap didukung
+        args = [w.lower() if i == 0 else w for i, w in enumerate(words[1:])]
+        if cmd == "/operator":
+            return _cmd_operator(args), _op_rows()
+        code = args[1] if len(args) == 3 and args[0] == "tambah" else args[0] if len(args) == 1 else ""
+        return _cmd_nomorbot(args), (_nb_rows(code) if code else [[LBL_NB, LBL_HOME]])
+    if text == LBL_SET:
+        _tg_await.pop(chat, None)
+        return ("⚙️ Pengaturan\n• Operator WA: nomor yang dilayani asisten operator\n"
+                "• Nomor bot pelanggan: nomor WA yang terhubung ke akun pelanggan\n"
+                "• Notifikasi WA & Kelola grup: penerima notifikasi gangguan"), SET_ROWS
+    if text == LBL_OP:
+        _tg_await.pop(chat, None)
+        return _cmd_operator([]), _op_rows()
+    if text.startswith(PFX_OP_DEL):
+        return _cmd_operator(["hapus", text[len(PFX_OP_DEL):]]), _op_rows()
+    if text == LBL_OP_ADD:
+        _tg_await[chat] = ("op_add", "", time.time())
+        return "Ketik nomor WhatsApp operator baru (mis. 0812xxxx):", [[LBL_CANCEL]]
+    if text == LBL_NB:
+        _tg_await[chat] = ("nb_id", "", time.time())
+        return "Ketik ID pelanggan (username PPPoE tanpa @domain):", [[LBL_CANCEL]]
+    if text.startswith(PFX_NB_DEL):
+        return _cmd_nomorbot(["hapus", text[len(PFX_NB_DEL):]]), [[LBL_NB, LBL_HOME]]
+    if text.startswith(PFX_NB_ADD):
+        code = text[len(PFX_NB_ADD):]
+        _tg_await[chat] = ("nb_add", code, time.time())
+        return f"Ketik nomor WhatsApp yang dihubungkan ke {code}:", [[LBL_CANCEL]]
+    pending = _tg_await.get(chat)
+    if pending and time.time() - pending[2] > TG_AWAIT_TTL_S:
+        _tg_await.pop(chat, None)
+        pending = None
+    if text == LBL_CANCEL:
+        if not pending:
+            return None
+        _tg_await.pop(chat, None)
+        return "Dibatalkan.", SET_ROWS
+    if not pending or text.startswith("/"):
+        return None
+    _tg_await.pop(chat, None)
+    kind, arg, _ = pending
+    if kind == "ses_take":
+        phone = _norm_phone(text)
+        err = _ses_action(phone, "pause") if phone else "❌ Nomor tidak valid."
+        return _ses_view(err or f"⏸ Chat {phone} diambil alih: bot diam 60 menit. Balas pelanggan dari HP/WA bot, "
+                                "lalu tekan ✅ Tutup sesi bila selesai.")
+    if kind == "op_add":
+        return _cmd_operator(["tambah", text]), _op_rows()
+    if kind == "nb_id":
+        return _cmd_nomorbot([text]), _nb_rows(text)
+    return _cmd_nomorbot(["tambah", arg, text]), _nb_rows(arg)
+
+
+async def _tg_reply(chat: str, text: str) -> None:
+    async with _locks.setdefault(f"tg:{chat}", asyncio.Lock()):  # perintah beruntun dijalankan berurutan
+        try:
+            step = await asyncio.to_thread(_tg_menu_step, chat, text)
+            if step:
+                await asyncio.to_thread(_tg_send_kb, chat, step[0], step[1])
+                wa = _wa_adapter.get("a")
+                for phone, msg in (step[2] if len(step) > 2 else []):
+                    if wa is not None:
+                        await _send(wa, _jid(phone), msg)
+        except Exception as exc:  # noqa: BLE001 - pemilik harus tahu perintahnya gagal
+            logger.exception("bot-pelanggan: menu Telegram gagal")
+            await asyncio.to_thread(_tg_send_kb, chat, f"❌ Gagal: {exc}", [[LBL_HOME]])
+
+
+def _is_menu_text(chat: str, text: str) -> bool:
+    cmd = text.split()[0].lower().split("@", 1)[0] if text.split() else ""
+    return (cmd in ("/operator", "/nomorbot") or text in (LBL_SET, LBL_OP, LBL_NB, LBL_OP_ADD, LBL_SES, LBL_SES_TAKE)
+            or text.startswith((PFX_OP_DEL, PFX_NB_DEL, PFX_NB_ADD, PFX_SES_CLOSE))
+            or (chat in _tg_await and time.time() - _tg_await[chat][2] <= TG_AWAIT_TTL_S and not text.startswith("/")))
+
+
+def _on_telegram(event: Any, gateway: Any) -> Optional[dict[str, Any]]:
+    src = event.source
+    uid, chat = str(src.user_id or ""), str(src.chat_id or "")
+    text = (event.text or "").strip()
+    if uid not in _tg_owners() or chat != uid or not _is_menu_text(chat, text):
+        return None  # bukan menu ini / bukan pemilik di chat pribadi: biarkan plugin noc
+    for platform, adapter in (getattr(gateway, "adapters", None) or {}).items():
+        if getattr(platform, "value", "") == "whatsapp":
+            _wa_adapter["a"] = adapter
+    task = asyncio.get_running_loop().create_task(_tg_reply(chat, text))
+    _tasks.add(task)
+    task.add_done_callback(_tasks.discard)
+    return {"action": "skip", "reason": "bot-pelanggan: menu Telegram"}
 
 
 def _model_settings() -> tuple[str, str, str]:
@@ -145,19 +405,17 @@ def _call_model(messages: list[dict[str, str]]) -> str:
     return re.sub(r"\*\*(.+?)\*\*", r"*\1*", text)  # markdown tebal -> tebal WhatsApp
 
 
-def _ask_model(chat: str, prompt: str) -> str:
-    now = time.time()
-    seen, past = _history.get(chat, (now, []))
-    if now - seen > HISTORY_TTL_S:
-        past = []
-    answer = _call_model([{"role": "system", "content": SOUL}, *past, {"role": "user", "content": prompt}])
-    # Riwayat menyimpan tulisan pelanggan saja; konteks NOC selalu dikirim baru tiap giliran.
-    asked = prompt.split("[PESAN PELANGGAN]\n", 1)[-1]
-    past = [*past, {"role": "user", "content": asked}, {"role": "assistant", "content": answer}][-2 * HISTORY_TURNS:]
-    if len(_history) > 2000:
-        _history.clear()
-    _history[chat] = (now, past)
-    return answer
+def _ask_model(prompt: str) -> str:
+    # Riwayat percakapan sudah ada di prompt (disimpan NOC, bertahan walau Hermes restart).
+    return _call_model([{"role": "system", "content": SOUL}, {"role": "user", "content": prompt}])
+
+
+def _record_reply(phone: str, text: str) -> None:
+    """Jawaban model ikut dicatat di riwayat NOC supaya pesan berikutnya dipahami dalam konteks."""
+    try:
+        _noc_request("POST", "/api/bot/history", {"phone": phone, "text": text[:4000]})
+    except (urllib.error.URLError, OSError, ValueError) as exc:
+        logger.warning("bot-pelanggan: gagal mencatat jawaban model: %s", exc)
 
 
 async def _send(adapter: Any, target: str, text: str) -> None:
@@ -193,17 +451,31 @@ async def _handle(adapter: Any, chat: str, payload: dict[str, Any]) -> None:
             await _send(adapter, chat, res["text"])
         elif action == "llm" and res.get("text"):
             try:
-                answer = await asyncio.to_thread(_ask_model, chat, res["text"])
+                answer = await asyncio.to_thread(_ask_model, res["text"]) or FAIL_TEXT
             except Exception as exc:  # noqa: BLE001 - model gagal: pelanggan tetap dapat jawaban jujur
                 logger.error("bot-pelanggan: model gagal: %s", exc)
                 answer = FAIL_TEXT
-            await _send(adapter, chat, answer or FAIL_TEXT)
+            await _send(adapter, chat, answer)
+            if answer != FAIL_TEXT:
+                await asyncio.to_thread(_record_reply, payload["phone"], answer)
 
 
 def on_inbound(event: Any = None, gateway: Any = None, **_: Any) -> Optional[dict[str, Any]]:
     src = getattr(event, "source", None)
-    if getattr(getattr(src, "platform", None), "value", "") != "whatsapp" or src.chat_type != "dm":
-        return None
+    platform = getattr(getattr(src, "platform", None), "value", "")
+    try:
+        if platform == "telegram":
+            return _on_telegram(event, gateway)
+        if platform != "whatsapp" or src.chat_type != "dm":
+            return None
+        return _on_whatsapp_dm(event, gateway, src)
+    except Exception:  # noqa: BLE001
+        logger.exception("bot-pelanggan: gagal memproses pesan masuk")
+        # Fail-closed: DM WhatsApp yang gagal diproses TIDAK boleh jatuh ke agent operator (tool terminal).
+        return {"action": "skip", "reason": "bot-pelanggan: error"} if platform == "whatsapp" else None
+
+
+def _on_whatsapp_dm(event: Any, gateway: Any, src: Any) -> Optional[dict[str, Any]]:
     from_owner = bool((getattr(event, "metadata", None) or {}).get("whatsapp_from_owner"))
     if not from_owner and _is_operator(src):
         return None  # operator: plugin noc + agent seperti biasa

@@ -67,6 +67,10 @@ function buildDtParams(start = 0, length = 100, search = "") {
 
 // Jaringan ke RunsNet kadang putus sesaat (mis. UND_ERR_CONNECT_TIMEOUT): beri batas waktu dan ulangi, jangan
 // gagalkan seluruh sinkron karena satu paket yang hilang.
+// Halaman pertama daftar pelanggan RunsNet butuh ±37 dtk dari server (diukur 2026-12-01); 30 dtk membuat
+// seluruh sinkron timeout 3 kali. Beri jeda lega.
+const RUNSNET_REQUEST_TIMEOUT_MS = 120_000;
+
 async function rfetch(url: string, init?: RequestInit): Promise<Response> {
   const attempts = 3;
   let lastError: unknown;
@@ -74,7 +78,7 @@ async function rfetch(url: string, init?: RequestInit): Promise<Response> {
     try {
       const res = await fetch(url, {
         ...init,
-        signal: AbortSignal.timeout(30_000),
+        signal: AbortSignal.timeout(RUNSNET_REQUEST_TIMEOUT_MS),
       });
       if (res.status < 502 || res.status > 504 || attempt === attempts)
         return res;
@@ -83,8 +87,9 @@ async function rfetch(url: string, init?: RequestInit): Promise<Response> {
     }
     await new Promise((r) => setTimeout(r, attempt * 1000));
   }
-  const cause = (lastError as { cause?: { code?: string } } | undefined)?.cause
-    ?.code;
+  const cause =
+    (lastError as { cause?: { code?: string } } | undefined)?.cause?.code ??
+    (lastError as { name?: string } | undefined)?.name;
   throw new Error(
     `Tidak dapat menghubungi RunsNet setelah ${attempts} percobaan${cause ? ` (${cause})` : ""}. Periksa koneksi internet server.`,
   );

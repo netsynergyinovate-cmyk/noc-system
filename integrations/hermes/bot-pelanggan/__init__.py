@@ -179,7 +179,7 @@ async def _handle(adapter: Any, chat: str, payload: dict[str, Any]) -> None:
                 "Jangan menyebut data akun/tagihan; jawab umum dan sarankan ketik ADMIN bila perlu.\n\n"
                 "[PESAN PELANGGAN]\n" + payload["text"],
             }
-        admin = _env("NOC_BOT_ADMIN_CHAT")
+        admin = _env("NOC_BOT_ADMIN_CHAT") or _env("WHATSAPP_HOME_CHANNEL")
         if res.get("adminNotice") and admin:
             await _send(adapter, _jid(admin), f"🔔 {res['adminNotice']}")
         for n in res.get("notify") or []:

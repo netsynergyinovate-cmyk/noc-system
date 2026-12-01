@@ -1,0 +1,25 @@
+name: bot-pelanggan
+version: 1.0.0
+description: "Bot WhatsApp pelanggan: rule engine NOC + model tanpa tools; operator tetap ke agent."
+author: "NOC SYSTEM"
+kind: standalone
+provides_hooks:
+  - pre_gateway_dispatch
+requires_env:
+  - name: NOC_BOT_API_KEY
+    description: "API key NOC (noc_..., scope tulis) milik akun layanan ber-izin cpe:manage"
+    prompt: "API key NOC"
+    password: true
+optional_env:
+  - name: NOC_BOT_URL
+    description: "URL aplikasi NOC (bawaan: NOC_API_URL)"
+    prompt: "URL NOC"
+    password: false
+  - name: NOC_BOT_ADMIN_CHAT
+    description: "Nomor (628xxx) atau ID grup (xxx@g.us) penerima notifikasi eskalasi/gangguan"
+    prompt: "Chat admin"
+    password: false
+  - name: NOC_BOT_IGNORE
+    description: "Nomor yang TIDAK dibalas bot (pribadi/keluarga/vendor), dipisah koma"
+    prompt: "Nomor dikecualikan"
+    password: false

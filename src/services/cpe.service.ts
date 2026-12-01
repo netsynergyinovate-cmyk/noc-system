@@ -13,7 +13,7 @@ import {
 import { ApiError } from "@/lib/api";
 
 /** Cari deviceId GenieACS pelanggan lewat pppoe_username. Null bila tidak ada. */
-async function resolveDeviceId(
+export async function resolveDeviceId(
   client: GenieAcsClient,
   simulator: boolean,
   customerId: string,

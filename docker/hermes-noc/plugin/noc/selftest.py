@@ -213,6 +213,27 @@ for _ in range(3):
 check("notifikasi: setelah dimatikan tidak mengirim", len(sent) == n_before)
 os.remove(m._NOTIFY_FILE)
 
+# ---- 9b. pemantau bridge WhatsApp (simulasi, tidak merestart apa pun) ----
+kills = []
+m.os.kill = lambda pid, sig: kills.append(sig)
+m._env_orig = m._env
+st_ = {"v": "mati"}
+m._bridge_state = lambda: st_["v"]
+m._watch.update(bad=None, restarts=[])
+m._watchdog()
+check("pemantau: baru terdeteksi putus, belum restart", not kills)
+m._watch["bad"] = time.time() - 130
+m._watchdog()
+check("pemantau: putus >= 2 menit -> restart sekali", len(kills) == 1, str(len(kills)))
+m._watch["bad"] = time.time() - 130
+m._watchdog()
+check("pemantau: tidak restart berulang dalam 10 menit", len(kills) == 1, str(len(kills)))
+st_["v"] = "connected"
+m._watch["bad"] = time.time() - 30
+m._watchdog()
+check("pemantau: pulih mengosongkan penanda", m._watch["bad"] is None)
+check("koneksi memuat status WhatsApp", "WhatsApp bot" in m._koneksi(""))
+
 # ---- 10. verifikasi LANGSUNG nyata: harus cepat dan memberi bukti dari tiga sumber ----
 spec2 = importlib.util.spec_from_file_location("noc2", p)
 real = importlib.util.module_from_spec(spec2)

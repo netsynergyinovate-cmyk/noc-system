@@ -79,6 +79,19 @@ dengan `/notifikasi hidup | mati | cek | uji` (`cek` = pratinjau tanpa kirim, `u
 - Hemat token: `agent.max_turns: 15`, model flash, `platform_toolsets.whatsapp` dibatasi
   (memory, session_search, skills, web, clarify, todo, terminal), progres alat tidak dikirim ke chat.
 
+## Ketahanan koneksi WhatsApp
+
+Insiden 1 Des 2026: WhatsApp mulai menolak klien lama (kode **405**) sekitar 00:18 UTC. Bridge terputus tetapi
+status gateway tetap "connected", jadi tidak ada balasan dan notifikasi tidak terkirim selama ±1 jam.
+Penyebabnya, Baileys mengambil nomor versi dari daftar di GitHub yang tertinggal dari versi WhatsApp Web yang berlaku.
+
+- `docker/hermes-noc/patch_bridge.py` membuat bridge membaca revisi yang berlaku dari `web.whatsapp.com/sw.js`
+  setiap menyambung (gagal baca = cara bawaan). Cadangan: `bridge.js.bak-405`. **Terapkan ulang bila Hermes
+  diperbarui dan menimpa `bridge.js`.**
+- Plugin memeriksa `/health` bridge tiap 15 detik. Tidak `connected` selama 2 menit: gateway direstart otomatis
+  (maks 3 kali per jam, jarak 10 menit, tidak saat model sedang menjawab). `/koneksi` menampilkan status WhatsApp bot.
+- Gejala lain: kirim notifikasi gagal berulang di `errors.log` (`notifikasi gagal terkirim ke semua penerima`).
+
 ## Batas yang diketahui
 
 - "Online" adalah status di database NOC dan umur datanya, kecuali `/ping` dan verifikasi notifikasi

@@ -1267,6 +1267,8 @@ def _koneksi(_):
         row(not _stale_note(s, "Router"), "Router (data trafik): %s" % _age(s))
     except NocError:
         row(False, "Router (data trafik): tidak tersedia")
+    wa = _bridge_state()
+    row(wa == "connected", "WhatsApp bot: %s" % ("tersambung" if wa == "connected" else "TERPUTUS (%s)" % wa))
     cs = _dataset("customers")
     last = max((str(_f(c, "lastUpdatedAt", "last_updated_at") or "") for c in cs), default="")
     row(bool(last) and (_age_s(last) or 0) < 900, "Data pelanggan: %s" % _age(last or None))
@@ -1880,6 +1882,49 @@ def _notify_cycle():
     _nsave(st)
 
 
+def _bridge_state():
+    """Status bridge WhatsApp ('connected' = tersambung ke WhatsApp). Gateway sendiri tidak menyadari bila bridge putus diam-diam."""
+    try:
+        with urllib.request.urlopen("http://127.0.0.1:%s/health" % _env("WHATSAPP_BRIDGE_PORT", "3000"), timeout=3) as r:
+            return str(json.load(r).get("status") or "tidak diketahui")
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError):
+        return "mati"
+
+
+_watch = {"bad": None, "restarts": []}
+_BRIDGE_DOWN_S, _BRIDGE_RESTART_GAP, _BRIDGE_RESTART_MAX = 120, 600, 3
+
+
+def _watchdog():
+    """Bridge tidak 'connected' selama >= 2 menit: restart gateway (bridge baru ikut membaca versi WhatsApp terbaru).
+    Maksimal 3 kali per jam dan berjarak >= 10 menit, dan tidak saat model sedang menjawab."""
+    if _env("WHATSAPP_ENABLED", "true").lower() in ("0", "false", "no", ""):
+        return
+    st, now = _bridge_state(), time.time()
+    if st == "connected":
+        if _watch["bad"] and now - _watch["bad"] > 60:
+            _nlog.warning("bridge WhatsApp pulih setelah %d dtk", now - _watch["bad"])
+        _watch["bad"] = None
+        return
+    _watch["bad"] = _watch["bad"] or now
+    down = now - _watch["bad"]
+    if down < _BRIDGE_DOWN_S:
+        return
+    rs = [t for t in _watch["restarts"] if t > now - 3600]
+    if len(rs) >= _BRIDGE_RESTART_MAX or (rs and now - rs[-1] < _BRIDGE_RESTART_GAP):
+        return
+    try:
+        if int(json.load(open("/opt/data/gateway_state.json")).get("active_agents") or 0) > 0:
+            return
+    except (OSError, ValueError, TypeError):
+        pass
+    _nlog.error("bridge WhatsApp tidak tersambung %d dtk (status: %s); gateway direstart agar tersambung ulang", down, st)
+    _watch["restarts"] = rs + [now]
+    _watch["bad"] = None
+    import signal
+    os.kill(os.getpid(), signal.SIGTERM)  # s6 menyalakan gateway lagi otomatis
+
+
 def _warm():
     """Isi cache data yang dipakai hampir semua jawaban, supaya pesan pertama langsung cepat."""
     for name in ("customers", "runsnet-customers", "runsnet-invoices", "olt-pon-ports"):
@@ -1890,6 +1935,10 @@ def _warm():
 def _notify_loop():
     time.sleep(90)  # beri waktu bridge WhatsApp tersambung setelah startup
     while True:
+        try:
+            _watchdog()
+        except Exception:
+            _nlog.warning("pemantau bridge gagal", exc_info=True)
         try:
             _warm()
         except Exception:

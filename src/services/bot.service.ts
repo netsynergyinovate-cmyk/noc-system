@@ -1,17 +1,10 @@
 import "server-only";
-import {
-  createHash,
-  randomInt,
-  randomBytes,
-  scryptSync,
-  timingSafeEqual,
-} from "node:crypto";
+import { createHash } from "node:crypto";
 import { and, asc, count, eq, gt, ne, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
   auditLog,
   botPhones,
-  botPins,
   botSessions,
   cpeTasks,
   customers,
@@ -20,6 +13,7 @@ import {
 import {
   idleSession,
   MAX_PHONES,
+  REQUEST_TIMEOUT_MS,
   runBot,
   type BotDeps,
   type BotResult,
@@ -36,18 +30,6 @@ import { isolirSql } from "./customer-isolir";
 
 const REBOOT_GAP_MS = 5 * 60_000;
 const env = (k: string) => (process.env[k] ?? "").replace(/\\n/g, "\n").trim();
-
-function hashPin(pin: string): string {
-  const salt = randomBytes(16);
-  return `${salt.toString("hex")}:${scryptSync(pin, salt, 32).toString("hex")}`;
-}
-
-function pinMatches(pin: string, stored: string): boolean {
-  const [salt, hash] = stored.split(":");
-  if (!salt || !hash) return false;
-  const got = scryptSync(pin, Buffer.from(salt, "hex"), 32);
-  return timingSafeEqual(got, Buffer.from(hash, "hex"));
-}
 
 async function addPhone(customerId: string, phone: string): Promise<PhoneChange> {
   return db.transaction(async (tx) => {
@@ -105,19 +87,31 @@ function deps(userId: string): BotDeps {
       const clean = code.trim().toLowerCase();
       if (!/^[\w.\-]{2,64}$/.test(clean)) return null;
       const rows = await db
-        .select({ id: customers.id })
+        .select({ id: customers.id, name: customers.name })
         .from(customers)
         .where(sql`lower(split_part(${customers.pppoeUsername}, '@', 1)) = ${clean}`)
         .limit(2);
       // Dua pelanggan dengan ID sama (beda @domain) = ambigu: jangan tebak.
       return rows.length === 1 ? rows[0] : null;
     },
-    async checkPin(customerId, pin) {
+    async pendingRequest(phone) {
       const [row] = await db
-        .select({ pinHash: botPins.pinHash })
-        .from(botPins)
-        .where(eq(botPins.customerId, customerId));
-      return !!row && pinMatches(pin, row.pinHash);
+        .select({ data: botSessions.data })
+        .from(botSessions)
+        .where(
+          and(
+            eq(botSessions.phone, phone),
+            eq(botSessions.state, "bind_wait"),
+            gt(botSessions.updatedAt, new Date(Date.now() - REQUEST_TIMEOUT_MS)),
+          ),
+        );
+      return row?.data.customerId ?? null;
+    },
+    async clearRequest(phone) {
+      await db
+        .update(botSessions)
+        .set({ state: "idle", data: {}, updatedAt: new Date() })
+        .where(and(eq(botSessions.phone, phone), eq(botSessions.state, "bind_wait")));
     },
     addPhone,
     listPhones: listBotPhonesAny,
@@ -227,24 +221,6 @@ export async function listBotPhonesAny(customerId: string) {
     .orderBy(asc(botPhones.createdAt));
 }
 
-export async function botAccessAny(customerId: string) {
-  const [pin] = await db
-    .select({ createdAt: botPins.createdAt })
-    .from(botPins)
-    .where(eq(botPins.customerId, customerId));
-  return { pinCreatedAt: pin?.createdAt ?? null, phones: await listBotPhonesAny(customerId) };
-}
-
-/** PIN baru 6 digit; nilai asli hanya dikembalikan sekali, yang disimpan hash. Null = pelanggan tidak ada. */
-export async function resetBotPinAny(customerId: string, userId: string): Promise<string | null> {
-  const [c] = await db.select({ id: customers.id }).from(customers).where(eq(customers.id, customerId));
-  if (!c) return null;
-  const pin = String(randomInt(0, 1_000_000)).padStart(6, "0");
-  const values = { customerId, pinHash: hashPin(pin), createdAt: new Date() };
-  await db.insert(botPins).values(values).onConflictDoUpdate({ target: botPins.customerId, set: values });
-  await db.insert(auditLog).values({ userId, action: "bot_pin_reset", target: customerId, detail: {} });
-  return pin;
-}
 
 export async function removeBotPhoneAny(customerId: string, phone: string, userId: string) {
   const deleted = await db

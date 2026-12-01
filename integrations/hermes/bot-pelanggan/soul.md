@@ -29,7 +29,7 @@ Anda TIDAK bisa menjalankan aksi apa pun sendiri. Arahkan pelanggan ke kata kunc
 - *GANGGUAN* cek koneksi & lapor gangguan
 - *WIFI* ganti nama/sandi WiFi
 - *RESTART* nyalakan ulang modem
-- *DAFTAR NOMOR* hubungkan nomor ke akun (butuh ID pelanggan & PIN)
+- *DAFTAR NOMOR* hubungkan nomor ke akun (butuh ID pelanggan di nota/tagihan; nomor keluarga perlu izin nomor utama)
 - *PASANG BARU* daftar pemasangan
 - *ADMIN* bicara dengan petugas
 

@@ -16,6 +16,7 @@ const guest = { kind: "guest" };
 function makeDeps(over = {}) {
   const phones = [{ phone: "6281111111111", role: "primary" }];
   const calls = { wifi: [], reboot: 0 };
+  const pending = new Map(); // phone -> customerId (meniru baris bot_sessions state bind_wait)
   const deps = {
     facts: async () => ({
       name: "Budi",
@@ -26,13 +27,15 @@ function makeDeps(over = {}) {
       updatedAt: T0,
       unpaid: [{ periode: "Nov 2026", dueDate: "2026-12-10", remaining: 150000 }],
     }),
-    findCustomer: async (code) => (code === "budi01" ? { id: "c1" } : null),
-    checkPin: async (_id, pin) => pin === "123456",
+    findCustomer: async (code) => (code === "budi01" ? { id: "c1", name: "Budi" } : null),
+    pendingRequest: async (phone) => pending.get(phone) ?? null,
+    clearRequest: async (phone) => void pending.delete(phone),
     listPhones: async () => phones,
     addPhone: async (_id, phone) => {
       if (phones.length >= 3) return { ok: false, reason: "full" };
-      phones.push({ phone, role: "member" });
-      return { ok: true, role: "member", primaryPhone: "6281111111111" };
+      const role = phones.some((p) => p.role === "primary") ? "member" : "primary";
+      phones.push({ phone, role });
+      return { ok: true, role, primaryPhone: "6281111111111" };
     },
     removePhone: async () => "ok",
     changeWifi: async (_id, ssid, pass) => {
@@ -47,7 +50,7 @@ function makeDeps(over = {}) {
     config: { brand: "NETSI", paymentInfo: "Transfer BCA 123", packageInfo: "10 Mbps Rp150rb" },
     ...over,
   };
-  return { deps, phones, calls };
+  return { deps, phones, calls, pending };
 }
 
 // Kirim beberapa pesan berurutan dengan sesi yang terbawa.
@@ -70,20 +73,53 @@ test("kamus sinonim memilih intent berbobot tertinggi", () => {
   assert.equal(detectIntent("asdfgh qwerty"), null);
 });
 
-test("tamu: DAFTAR NOMOR + ID + PIN benar → jadi member dan nomor utama diberi peringatan", async () => {
+test("rumah tanpa nomor: DAFTAR NOMOR + ID → langsung nomor utama, admin diberi tahu", async () => {
   const { deps, phones } = makeDeps();
-  const { out } = await chat(deps, guest, ["daftar nomor", "budi01", "123456"]);
-  assert.match(out[1].text, /PIN/);
-  assert.match(out[2].text, /anggota keluarga/);
-  assert.equal(phones.length, 2);
-  assert.equal(out[2].notify[0].phone, "6281111111111");
-  assert.match(out[2].notify[0].text, /HAPUS 6282222222222/);
+  phones.length = 0;
+  const { out } = await chat(deps, guest, ["daftar nomor", "budi01"]);
+  assert.match(out[1].text, /nomor utama/);
+  assert.deepEqual(phones, [{ phone: "6282222222222", role: "primary" }]);
+  assert.match(out[1].adminNotice, /UTAMA/);
+  assert.equal(out[1].session.state, "idle");
 });
 
-test("PIN salah 3 kali mengunci nomor 30 menit", async () => {
+test("nomor ke-2: minta izin ke nomor utama, aktif setelah IZINKAN", async () => {
+  const { deps, phones, pending } = makeDeps();
+  const req = await chat(deps, guest, ["daftar nomor", "budi01"]);
+  assert.equal(phones.length, 1, "belum aktif sebelum diizinkan");
+  assert.equal(req.session.state, "bind_wait");
+  assert.equal(req.out[1].notify[0].phone, "6281111111111");
+  assert.match(req.out[1].notify[0].text, /IZINKAN 6282222222222/);
+  // Pesan lain selama menunggu tidak membuka fitur akun.
+  const wait = await chat(deps, guest, ["tagihan"], { session: req.session });
+  assert.match(wait.out[0].text, /menunggu persetujuan/);
+
+  pending.set("6282222222222", "c1"); // baris bind_wait milik peminta
+  const ok = await chat(deps, customer, ["IZINKAN 082222222222"], { phone: "6281111111111" });
+  assert.match(ok.out[0].text, /anggota keluarga/);
+  assert.deepEqual(phones.at(-1), { phone: "6282222222222", role: "member" });
+  assert.equal(ok.out[0].notify[0].phone, "6282222222222");
+  assert.equal(pending.has("6282222222222"), false);
+});
+
+test("TOLAK membatalkan permintaan; IZINKAN tanpa permintaan / akun lain ditolak", async () => {
+  const { deps, phones, pending } = makeDeps();
+  pending.set("6283333333333", "c1");
+  const no = await chat(deps, customer, ["tolak 6283333333333"], { phone: "6281111111111" });
+  assert.match(no.out[0].text, /ditolak/);
+  assert.equal(phones.length, 1);
+  pending.set("6284444444444", "c-lain");
+  const other = await chat(deps, customer, ["izinkan 6284444444444"], { phone: "6281111111111" });
+  assert.match(other.out[0].text, /Tidak ada permintaan/);
+  assert.equal(phones.length, 1);
+  const m = await chat(deps, member, ["izinkan 6284444444444"]);
+  assert.match(m.out[0].text, /nomor utama/);
+});
+
+test("ID salah 3 kali mengunci pendaftaran 30 menit", async () => {
   const { deps, phones } = makeDeps();
-  const { out, session } = await chat(deps, guest, ["daftar nomor", "budi01", "000000", "111111", "222222"]);
-  assert.match(out[4].text, /dikunci 30 menit/);
+  const { out, session } = await chat(deps, guest, ["daftar nomor", "salah1", "salah2", "salah3"]);
+  assert.match(out.at(-1).text, /dikunci 30 menit/);
   assert.equal(session.pinLockedUntil.getTime(), T0.getTime() + 30 * 60_000);
   assert.equal(phones.length, 1);
   const again = await chat(deps, guest, ["daftar nomor"], { session });
@@ -96,6 +132,7 @@ test("nomor ke-4 ditolak karena kuota penuh", async () => {
   const { out } = await chat(deps, guest, ["daftar nomor", "budi01"]);
   assert.match(out[1].text, /batas maksimal/);
   assert.equal(out[1].session.state, "idle");
+  assert.equal(out[1].notify, undefined, "nomor utama tidak diganggu bila kuota penuh");
 });
 
 test("kelola nomor hanya untuk nomor utama", async () => {

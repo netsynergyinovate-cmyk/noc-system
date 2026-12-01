@@ -11,20 +11,9 @@ import {
 } from "drizzle-orm/pg-core";
 import { customers } from "./customers";
 
-// Bot WhatsApp pelanggan (PRD "bot pelanggan.md"). PIN aktivasi rumah, disimpan hash scrypt;
-// PIN asli hanya ditampilkan sekali ke admin saat dibuat.
-export const botPins = pgTable("bot_pins", {
-  customerId: uuid("customer_id")
-    .primaryKey()
-    .references(() => customers.id, { onDelete: "cascade" }),
-  pinHash: text("pin_hash").notNull(),
-  createdAt: timestamp("created_at", { withTimezone: true })
-    .defaultNow()
-    .notNull(),
-});
-
-// Nomor WA yang boleh memakai bot atas nama satu pelanggan: 1 primary + maks 2 member
-// (batas 3 dijaga aplikasi di dalam advisory lock). Satu nomor hanya untuk satu rumah.
+// Bot WhatsApp pelanggan (PRD "bot pelanggan.md"). Nomor WA yang boleh memakai bot atas nama satu
+// pelanggan: 1 primary (pendaftar pertama) + maks 2 member (disetujui primary lewat IZINKAN).
+// Batas 3 dijaga aplikasi di dalam advisory lock. Satu nomor hanya untuk satu rumah.
 export const botPhones = pgTable(
   "bot_phones",
   {
@@ -43,7 +32,8 @@ export const botPhones = pgTable(
   ],
 );
 
-// Status percakapan per nomor (state machine, kunci PIN, jeda saat admin mengambil alih).
+// Status percakapan per nomor (state machine, permintaan akses bind_wait, kunci salah ID,
+// jeda saat admin mengambil alih). pin_* = nama kolom lama, kini untuk salah ID pelanggan.
 export const botSessions = pgTable("bot_sessions", {
   phone: text("phone").primaryKey(),
   state: text("state").default("idle").notNull(),

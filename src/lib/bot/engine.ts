@@ -10,9 +10,12 @@ import {
 } from "../dashboard/onu-trouble-classifier.ts";
 
 export const SESSION_TIMEOUT_MS = 10 * 60_000;
+// Permintaan akses nomor ke-2/3 menunggu IZINKAN dari nomor utama selama ini.
+export const REQUEST_TIMEOUT_MS = 24 * 60 * 60_000;
 export const PAUSE_MS = 60 * 60_000;
-export const PIN_LOCK_MS = 30 * 60_000;
-export const MAX_PIN_FAILS = 3;
+// Salah ID pelanggan berulang = kemungkinan menebak-nebak ID: kunci pendaftaran sementara.
+export const ID_LOCK_MS = 30 * 60_000;
+export const MAX_ID_FAILS = 3;
 export const MAX_PHONES = 3;
 // Lebih dari ini dianggap pertanyaan "rumit": biar model yang menjawab dengan konteks lengkap.
 export const LONG_MESSAGE_WORDS = 15;
@@ -24,7 +27,7 @@ export type Sender =
 export interface BotSession {
   state: string;
   data: Record<string, string>;
-  pinFailed: number;
+  pinFailed: number; // jumlah salah ID pelanggan (nama kolom lama)
   pinLockedUntil: Date | null;
   pausedUntil: Date | null;
   updatedAt: Date;
@@ -61,8 +64,10 @@ export type PhoneChange =
 
 export interface BotDeps {
   facts(customerId: string): Promise<CustomerFacts | null>;
-  findCustomer(code: string): Promise<{ id: string } | null>;
-  checkPin(customerId: string, pin: string): Promise<boolean>;
+  findCustomer(code: string): Promise<{ id: string; name: string } | null>;
+  // Pelanggan yang sedang diminta aksesnya oleh `phone` (state bind_wait), atau null.
+  pendingRequest(phone: string): Promise<string | null>;
+  clearRequest(phone: string): Promise<void>;
   addPhone(customerId: string, phone: string): Promise<PhoneChange>;
   listPhones(
     customerId: string,
@@ -300,7 +305,8 @@ export async function runBot(input: BotInput, deps: BotDeps): Promise<BotResult>
   }
   if (cmd === "bot on") return reply("Bot sudah aktif. Ketik MENU untuk melihat pilihan.");
 
-  if (session.state !== "idle" && now.getTime() - session.updatedAt.getTime() > SESSION_TIMEOUT_MS)
+  const limit = session.state === "bind_wait" ? REQUEST_TIMEOUT_MS : SESSION_TIMEOUT_MS;
+  if (session.state !== "idle" && now.getTime() - session.updatedAt.getTime() > limit)
     session = toIdle();
   if (cmd === "batal" || cmd === "cancel") return reply(CANCEL_TEXT, toIdle());
 
@@ -317,50 +323,57 @@ export async function runBot(input: BotInput, deps: BotDeps): Promise<BotResult>
   // Layer 3: alur bertahap yang sedang berjalan.
   switch (session.state) {
     case "bind_id": {
-      const customer = await deps.findCustomer(text.trim());
-      if (!customer)
-        return reply("ID pelanggan tidak ditemukan. Cek lagi ID di nota/tagihan Anda, atau ketik BATAL.");
-      const phones = await deps.listPhones(customer.id);
-      if (phones.length >= MAX_PHONES)
-        return reply(`Akun ini sudah terhubung ke ${MAX_PHONES} nomor (batas maksimal). Minta nomor utama menghapus salah satu dengan HAPUS <nomor>.`, toIdle());
-      return reply("Masukkan *6 digit PIN aktivasi* akun Anda:", { ...session, state: "bind_pin", data: { customerId: customer.id } });
-    }
-    case "bind_pin": {
       if (session.pinLockedUntil && session.pinLockedUntil > now)
-        return reply("Terlalu banyak PIN salah. Coba lagi 30 menit lagi.", toIdle());
-      const pin = text.replace(/\s/g, "");
-      const customerId = session.data.customerId;
-      if (!/^\d{6}$/.test(pin) || !(await deps.checkPin(customerId, pin))) {
+        return reply("Terlalu banyak ID salah. Coba lagi 30 menit lagi.", toIdle());
+      const customer = await deps.findCustomer(text.trim());
+      if (!customer) {
         const failed = session.pinFailed + 1;
-        if (failed >= MAX_PIN_FAILS)
-          return reply("PIN salah 3 kali. Pendaftaran nomor dikunci 30 menit.", {
+        if (failed >= MAX_ID_FAILS)
+          return reply("ID pelanggan salah 3 kali. Pendaftaran nomor dikunci 30 menit. Ketik ADMIN bila perlu bantuan.", {
             ...toIdle(),
             pinFailed: 0,
-            pinLockedUntil: new Date(now.getTime() + PIN_LOCK_MS),
+            pinLockedUntil: new Date(now.getTime() + ID_LOCK_MS),
           });
-        return reply(`PIN salah. Sisa percobaan: ${MAX_PIN_FAILS - failed}. Ketik BATAL untuk berhenti.`, { ...session, pinFailed: failed });
+        return reply(`ID pelanggan tidak ditemukan. Cek lagi ID di nota/tagihan Anda (sisa ${MAX_ID_FAILS - failed} percobaan), atau ketik BATAL.`, {
+          ...session,
+          pinFailed: failed,
+        });
       }
-      const added = await deps.addPhone(customerId, phone);
       const cleared = { ...toIdle(), pinFailed: 0, pinLockedUntil: null };
-      if (!added.ok)
-        return reply(
-          added.reason === "full"
-            ? `Akun ini sudah terhubung ke ${MAX_PHONES} nomor (batas maksimal).`
-            : "Nomor ini sudah terhubung ke akun lain.",
+      const phones = await deps.listPhones(customer.id);
+      if (phones.length >= MAX_PHONES)
+        return reply(`Akun ini sudah terhubung ke ${MAX_PHONES} nomor (batas maksimal). Minta nomor utama menghapus salah satu dengan HAPUS <nomor>.`, cleared);
+      const primary = phones.find((p) => p.role === "primary");
+      if (!primary) {
+        // Rumah belum punya nomor: nomor pertama jadi nomor utama; admin diberi tahu agar bisa menghapus bila salah orang.
+        const added = await deps.addPhone(customer.id, phone);
+        if (!added.ok)
+          return reply(added.reason === "full" ? `Akun ini sudah terhubung ke ${MAX_PHONES} nomor.` : "Nomor ini sudah terhubung ke akun lain.", cleared);
+        return done(
+          {
+            action: "reply",
+            text: `Berhasil! Nomor ini jadi *nomor utama* akun ${customer.name}. Nomor keluarga (maks ${MAX_PHONES - 1} lagi) bisa daftar sendiri dan akan meminta izin Anda. Ketik MENU untuk mulai.`,
+            adminNotice: `Nomor ${phone}${input.name ? ` (${input.name})` : ""} mendaftar sebagai nomor UTAMA akun ${customer.name} (ID ${text.trim()}). Bila bukan pemilik, hapus di detail pelanggan > Bot WhatsApp.`,
+          },
           cleared,
         );
+      }
       return done(
         {
           action: "reply",
-          text: `Berhasil! Nomor ini terhubung sebagai ${added.role === "primary" ? "nomor utama" : "anggota keluarga"}. Ketik MENU untuk mulai.`,
-          notify:
-            added.role === "member" && added.primaryPhone
-              ? [{ phone: added.primaryPhone, text: `⚠️ Info keamanan: nomor ${phone} baru saja terhubung ke akun WiFi Anda. Kalau Anda tidak mengenalnya, ketik HAPUS ${phone}.` }]
-              : undefined,
+          text: "Permintaan sudah dikirim ke nomor utama akun ini. Nomor Anda aktif setelah disetujui (berlaku 24 jam). Ketik BATAL untuk membatalkan.",
+          notify: [
+            {
+              phone: primary.phone,
+              text: `📲 Nomor ${phone}${input.name ? ` (${input.name})` : ""} minta akses ke akun WiFi Anda.\nBalas *IZINKAN ${phone}* untuk menyetujui, atau *TOLAK ${phone}*.`,
+            },
+          ],
         },
-        cleared,
+        { ...cleared, state: "bind_wait", data: { customerId: customer.id } },
       );
     }
+    case "bind_wait":
+      return reply("Permintaan Anda masih menunggu persetujuan nomor utama. Ketik BATAL untuk membatalkan.");
     case "wifi_ssid": {
       if (sender.kind !== "customer") return reply(CANCEL_TEXT, toIdle());
       const keep = cmd === "tetap";
@@ -420,13 +433,33 @@ export async function runBot(input: BotInput, deps: BotDeps): Promise<BotResult>
   if (cmd === "daftar nomor" || cmd === "hubungkan akun" || cmd === "hubungkan nomor") {
     if (sender.kind === "customer") return reply("Nomor ini sudah terhubung ke akun Anda. Ketik MENU.");
     if (session.pinLockedUntil && session.pinLockedUntil > now)
-      return reply("Terlalu banyak PIN salah. Coba lagi 30 menit lagi.");
+      return reply("Terlalu banyak ID salah. Coba lagi 30 menit lagi.");
     return reply("Ketik *ID pelanggan* Anda (lihat di nota/tagihan):", { ...session, state: "bind_id", data: {} });
   }
-  const manage = /^(list nomor|daftar hp|kelola nomor|tambah nomor|hapus)\b/.test(cmd);
+  const manage = /^(list nomor|daftar hp|kelola nomor|tambah nomor|hapus|izinkan|tolak)\b/.test(cmd);
   if (manage) {
     if (sender.kind !== "customer" || sender.role !== "primary")
       return reply("Kelola nomor hanya bisa dari *nomor utama* akun.");
+    if (/^(izinkan|tolak) /.test(cmd)) {
+      const target = normalizePhone(text.replace(/^\s*(izinkan|tolak)\s*/i, ""));
+      if (!target || (await deps.pendingRequest(target)) !== sender.customerId)
+        return reply("Tidak ada permintaan akses dari nomor itu (mungkin sudah lewat 24 jam atau dibatalkan).");
+      await deps.clearRequest(target);
+      if (cmd.startsWith("tolak"))
+        return done({
+          action: "reply",
+          text: `Permintaan dari ${target} ditolak.`,
+          notify: [{ phone: target, text: "Permintaan akses Anda ditolak oleh nomor utama akun." }],
+        });
+      const r = await deps.addPhone(sender.customerId, target);
+      if (!r.ok)
+        return reply(r.reason === "full" ? `Kuota penuh (${MAX_PHONES}/${MAX_PHONES}). Hapus dulu salah satu nomor.` : "Nomor itu sudah terhubung ke akun lain.");
+      return done({
+        action: "reply",
+        text: `Nomor ${target} sekarang terhubung sebagai anggota keluarga.`,
+        notify: [{ phone: target, text: "✅ Akses disetujui! Nomor Anda sudah terhubung ke akun WiFi. Ketik MENU untuk mulai." }],
+      });
+    }
     if (cmd.startsWith("tambah nomor ") || cmd.startsWith("hapus ")) {
       const target = normalizePhone(text.replace(/^\s*(tambah nomor|hapus)\s*/i, ""));
       if (!target) return reply("Nomor tidak valid. Contoh: TAMBAH NOMOR 081234567890");
@@ -445,7 +478,7 @@ export async function runBot(input: BotInput, deps: BotDeps): Promise<BotResult>
 
   // Pesan panjang = kemungkinan pertanyaan rumit: model menjawab dengan konteks lengkap.
   const intent = wordCount(text) > LONG_MESSAGE_WORDS ? null : detectIntent(text);
-  const needAccount = "Fitur ini butuh nomor yang terhubung ke akun. Ketik *DAFTAR NOMOR* untuk menghubungkan (siapkan ID pelanggan & PIN), atau ketik ADMIN.";
+  const needAccount = "Fitur ini butuh nomor yang terhubung ke akun. Ketik *DAFTAR NOMOR* untuk menghubungkan (siapkan ID pelanggan di nota/tagihan), atau ketik ADMIN.";
 
   switch (intent) {
     case "human":

@@ -31,7 +31,7 @@ dan hook pertama yang mengembalikan aksi menang.
 | FR-04 cek gangguan | status online + redaman dari NOC; offline/kritis → notifikasi admin |
 | FR-05 restart modem | GenieACS, maks 1x / 5 menit / pelanggan |
 | FR-06 pasang baru | nama, alamat, paket → notifikasi admin (belum ada tabel registrasi) |
-| FR-10 multi-nomor (maks 3, PIN, kunci 30 menit) | ya; PIN dibuat admin di detail pelanggan |
+| FR-10 multi-nomor (maks 3) | tanpa PIN: pendaftar pertama = nomor utama (admin diberi tahu); nomor ke-2/3 aktif setelah nomor utama balas `IZINKAN <nomor>` (24 jam); 3x salah ID = kunci 30 menit |
 | FR-03, FR-07, FR-08 tempo/relokasi/upgrade, tiket | **belum** |
 
 ## 1. Sisi NOC (Coolify)
@@ -41,8 +41,8 @@ dan hook pertama yang mengembalikan aksi menang.
 2. Env app di Coolify (opsional tapi disarankan, teks resmi yang dipakai bot dan model, `\n` = baris baru):
    `BOT_BRAND`, `BOT_PAYMENT_INFO`, `BOT_PACKAGE_INFO`.
 3. API key **scope tulis** milik akun ber-izin `cpe:manage` (bot mengganti WiFi & restart modem).
-4. Per pelanggan: `/app/pelanggan/<id>` → kartu **Bot WhatsApp** → **Buat PIN**. Berikan ID
-   (username PPPoE tanpa `@domain`) + PIN ke pelanggan.
+4. Pelanggan mendaftar sendiri dengan ID (username PPPoE tanpa `@domain`). Admin meninjau dan
+   menghapus nomor yang salah di `/app/pelanggan/<id>` → kartu **Bot WhatsApp**.
 
 ## 2. Sisi Hermes (kontainer `hermes-agent`, HERMES_HOME `/opt/data`)
 
@@ -63,7 +63,7 @@ Persona model pelanggan ada di `bot-pelanggan/soul.md` (bukan `/opt/data/SOUL.md
 ## 3. Uji cepat (dari nomor yang BUKAN operator)
 
 - `halo` → menu tamu; `tagihan` → diminta DAFTAR NOMOR.
-- `DAFTAR NOMOR` → ID → PIN → terhubung; nomor utama dapat peringatan bila yang baru jadi anggota.
+- `DAFTAR NOMOR` → ID → nomor pertama jadi utama; nomor berikutnya menunggu `IZINKAN` dari nomor utama.
 - `tagihan`, `gangguan`, `wifi`, `restart` → dijawab rule (tanpa biaya model).
 - Kalimat bebas/panjang → dijawab model, memakai data akun pengirim.
 

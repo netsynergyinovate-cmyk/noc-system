@@ -342,6 +342,35 @@ test("percakapan dari screenshot: salam, WiFi samar, 'Hah?' di tengah alur, nama
   assert.equal(m.out[1].session.state, "idle");
 });
 
+test("sesi percakapan disimpan: riwayat masuk prompt model, sandi tidak pernah tersimpan", async () => {
+  const { deps } = makeDeps();
+  const { out, session } = await chat(deps, customer, ["gangguan", "ganti password wifi", "TETAP", "rahasia123", "rahasia123", "terus gimana kalau masih lemot?"]);
+  const h = session.history;
+  assert.deepEqual(h.slice(0, 2).map((x) => x.r), ["u", "b"]);
+  assert.equal(h[0].t, "gangguan");
+  assert.match(h[1].t, /Cek Koneksi/);
+  assert.ok(!JSON.stringify(h).includes("rahasia123"), "sandi tidak boleh tersimpan");
+  assert.equal(h.filter((x) => x.t === "[sandi disembunyikan]").length, 2);
+  // Pertanyaan lanjutan -> model, dengan riwayat sebelumnya (tanpa sandi) di prompt.
+  const last = out.at(-1);
+  assert.equal(last.action, "llm");
+  assert.match(last.text, /\[RIWAYAT PERCAKAPAN[\s\S]*Pelanggan: gangguan[\s\S]*Asisten: .*Cek Koneksi/);
+  assert.ok(!last.text.includes("rahasia123"));
+  assert.equal(h.at(-1).t, "terus gimana kalau masih lemot?", "pesan ke model ikut tercatat");
+});
+
+test("riwayat dibatasi 12 pesan & 24 jam; balasan petugas dicatat sebagai Petugas", async () => {
+  const { deps } = makeDeps();
+  let session = idleSession(T0);
+  for (let i = 0; i < 10; i++) session = (await runBot({ phone: "62822", text: "makasih", sender: customer, session, now: T0 }, deps)).session;
+  assert.equal(session.history.length, 12);
+  const later = new Date(T0.getTime() + 25 * 60 * 60_000);
+  const r = await runBot({ phone: "62822", text: "halo pak", fromOwner: true, sender: customer, session, now: later }, deps);
+  assert.deepEqual(r.session.history.map((x) => x.r), ["a"], "riwayat lama (>24 jam) dibuang");
+  const q = await runBot({ phone: "62822", text: "maksudnya bagaimana ya kak?", sender: customer, session: { ...r.session, pausedUntil: null }, now: later }, deps);
+  assert.match(q.text, /Petugas: halo pak/);
+});
+
 test("gangguan: modem offline + redaman kritis → lapor teknisi", () => {
   const o = formatOutage({ name: "A", code: "a", isOnline: false, opticalDbm: -29, isolir: false, updatedAt: null, unpaid: [] });
   assert.match(o.text, /teknisi/);

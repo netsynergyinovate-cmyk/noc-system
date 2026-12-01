@@ -31,13 +31,10 @@ logger = logging.getLogger(__name__)
 OWNER_PREFIX = "[owner reply] "
 NOC_TIMEOUT_S = 120  # ganti WiFi menunggu modem membaca ulang nilai (2 band)
 LLM_TIMEOUT_S = 60
-HISTORY_TURNS = 6
-HISTORY_TTL_S = 30 * 60
 SOUL = (Path(__file__).with_name("soul.md")).read_text(encoding="utf-8")
 FAIL_TEXT = "Maaf Kak, sistem kami sedang ada kendala. Coba lagi sebentar, atau ketik *ADMIN* untuk dibantu petugas. 🙏"
 
 _locks: dict[str, asyncio.Lock] = {}
-_history: dict[str, tuple[float, list[dict[str, str]]]] = {}
 _tasks: set[asyncio.Task] = set()
 
 
@@ -408,19 +405,17 @@ def _call_model(messages: list[dict[str, str]]) -> str:
     return re.sub(r"\*\*(.+?)\*\*", r"*\1*", text)  # markdown tebal -> tebal WhatsApp
 
 
-def _ask_model(chat: str, prompt: str) -> str:
-    now = time.time()
-    seen, past = _history.get(chat, (now, []))
-    if now - seen > HISTORY_TTL_S:
-        past = []
-    answer = _call_model([{"role": "system", "content": SOUL}, *past, {"role": "user", "content": prompt}])
-    # Riwayat menyimpan tulisan pelanggan saja; konteks NOC selalu dikirim baru tiap giliran.
-    asked = prompt.split("[PESAN PELANGGAN]\n", 1)[-1]
-    past = [*past, {"role": "user", "content": asked}, {"role": "assistant", "content": answer}][-2 * HISTORY_TURNS:]
-    if len(_history) > 2000:
-        _history.clear()
-    _history[chat] = (now, past)
-    return answer
+def _ask_model(prompt: str) -> str:
+    # Riwayat percakapan sudah ada di prompt (disimpan NOC, bertahan walau Hermes restart).
+    return _call_model([{"role": "system", "content": SOUL}, {"role": "user", "content": prompt}])
+
+
+def _record_reply(phone: str, text: str) -> None:
+    """Jawaban model ikut dicatat di riwayat NOC supaya pesan berikutnya dipahami dalam konteks."""
+    try:
+        _noc_request("POST", "/api/bot/history", {"phone": phone, "text": text[:4000]})
+    except (urllib.error.URLError, OSError, ValueError) as exc:
+        logger.warning("bot-pelanggan: gagal mencatat jawaban model: %s", exc)
 
 
 async def _send(adapter: Any, target: str, text: str) -> None:
@@ -456,11 +451,13 @@ async def _handle(adapter: Any, chat: str, payload: dict[str, Any]) -> None:
             await _send(adapter, chat, res["text"])
         elif action == "llm" and res.get("text"):
             try:
-                answer = await asyncio.to_thread(_ask_model, chat, res["text"])
+                answer = await asyncio.to_thread(_ask_model, res["text"]) or FAIL_TEXT
             except Exception as exc:  # noqa: BLE001 - model gagal: pelanggan tetap dapat jawaban jujur
                 logger.error("bot-pelanggan: model gagal: %s", exc)
                 answer = FAIL_TEXT
-            await _send(adapter, chat, answer or FAIL_TEXT)
+            await _send(adapter, chat, answer)
+            if answer != FAIL_TEXT:
+                await asyncio.to_thread(_record_reply, payload["phone"], answer)
 
 
 def on_inbound(event: Any = None, gateway: Any = None, **_: Any) -> Optional[dict[str, Any]]:

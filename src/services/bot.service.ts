@@ -11,6 +11,7 @@ import {
   runsnetInvoices,
 } from "@/db/schema";
 import {
+  appendHistory,
   idleSession,
   MAX_PHONES,
   PAUSE_MS,
@@ -227,6 +228,23 @@ export async function listBotPhonesAny(customerId: string) {
     .orderBy(asc(botPhones.createdAt));
 }
 
+
+/** Catat jawaban model ke riwayat percakapan nomor itu (model dipanggil di Hermes, bukan di sini). */
+export async function appendBotReplyAny(phone: string, text: string) {
+  const now = new Date();
+  await db.transaction(async (tx) => {
+    const [row] = await tx
+      .select({ history: botSessions.history })
+      .from(botSessions)
+      .where(eq(botSessions.phone, phone))
+      .for("update");
+    if (!row) return; // sesi selalu ada setelah pesan masuk; tanpa sesi tidak ada konteks untuk dilengkapi
+    await tx
+      .update(botSessions)
+      .set({ history: appendHistory(row.history, [{ r: "b", t: text }], now) })
+      .where(eq(botSessions.phone, phone));
+  });
+}
 
 /** Chat yang sedang ditangani petugas (bot diam), terbaru dulu. Nama = pelanggan bila nomornya terhubung. */
 export async function listPausedSessionsAny() {

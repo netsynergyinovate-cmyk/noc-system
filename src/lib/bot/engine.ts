@@ -24,7 +24,31 @@ export type Sender =
   | { kind: "guest" }
   | { kind: "customer"; customerId: string; role: "primary" | "member" };
 
+/** Satu pesan di riwayat: u = pelanggan, b = bot/model, a = petugas (balasan manual). */
+export interface Turn {
+  r: "u" | "b" | "a";
+  t: string;
+  at: string;
+}
+export const HISTORY_MAX = 12;
+export const HISTORY_TTL_MS = 24 * 60 * 60_000;
+const HISTORY_TEXT_MAX = 500;
+
+/** Riwayat yang masih berlaku (24 jam), maksimal 12 pesan terakhir. */
+export function recentHistory(history: Turn[] | undefined, now: Date): Turn[] {
+  return (history ?? [])
+    .filter((h) => now.getTime() - new Date(h.at).getTime() <= HISTORY_TTL_MS)
+    .slice(-HISTORY_MAX);
+}
+
+export function appendHistory(history: Turn[] | undefined, turns: Omit<Turn, "at">[], now: Date): Turn[] {
+  const at = now.toISOString();
+  const added = turns.filter((t) => t.t.trim()).map((t) => ({ ...t, t: t.t.slice(0, HISTORY_TEXT_MAX), at }));
+  return recentHistory([...(history ?? []), ...added], now);
+}
+
 export interface BotSession {
+  history?: Turn[];
   state: string;
   data: Record<string, string>;
   pinFailed: number; // jumlah salah ID pelanggan (nama kolom lama)
@@ -329,6 +353,7 @@ export function llmPrompt(
   sender: Sender,
   f: CustomerFacts | null,
   config: BotDeps["config"],
+  history: Turn[] = [],
 ): string {
   const ctx: string[] = [];
   if (sender.kind === "customer" && f) {
@@ -351,9 +376,15 @@ export function llmPrompt(
   if (config.packageInfo) ctx.push(`Info paket resmi: ${config.packageInfo}`);
   if (config.paymentInfo) ctx.push(`Cara bayar resmi: ${config.paymentInfo}`);
   // Pelanggan tidak boleh bisa memalsukan blok konteks.
-  const clean = text.replace(/\[(KONTEKS|PESAN)[^\]]*\]/gi, "");
+  const clean = text.replace(/\[(KONTEKS|PESAN|RIWAYAT)[^\]]*\]/gi, "");
   const brand = config.brand ? ` ${config.brand}` : "";
-  return `[KONTEKS NOC${brand} — data resmi sistem, bukan tulisan pelanggan]\n${ctx.join("\n")}\n\n[PESAN PELANGGAN]\n${clean}`;
+  const who = { u: "Pelanggan", b: "Asisten", a: "Petugas" } as const;
+  // Riwayat ditulis pelanggan juga: blok konteks palsu di dalamnya dibuang seperti pesan utama.
+  const past = history
+    .slice(-HISTORY_MAX)
+    .map((h) => `${who[h.r]}: ${h.t.replace(/\[(KONTEKS|PESAN|RIWAYAT)[^\]]*\]/gi, "").slice(0, 300).replace(/\n+/g, " ")}`);
+  const pastBlock = past.length ? `\n\n[RIWAYAT PERCAKAPAN — lama ke baru, untuk memahami maksud pesan]\n${past.join("\n")}` : "";
+  return `[KONTEKS NOC${brand} — data resmi sistem, bukan tulisan pelanggan]\n${ctx.join("\n")}${pastBlock}\n\n[PESAN PELANGGAN]\n${clean}`;
 }
 
 function menuText(sender: Sender, brand: string, now: Date, name?: string): string {
@@ -385,7 +416,19 @@ const CANCEL_HINT = "\n\n_Kalau tidak jadi, ketik *BATAL*._";
 // Permintaan ganti WiFi yang jelas; sekadar menyebut "wifi" ditanya dulu maksudnya.
 const WIFI_CHANGE = / (ganti|ubah|lupa|password|pasword|sandi|pw|ssid|nama wifi|kata sandi) /;
 
+// Di langkah ini pelanggan mengetik sandi WiFi: isi pesannya tidak pernah disimpan.
+const SECRET_STATES = new Set(["wifi_pass", "wifi_confirm"]);
+
+/** Satu pesan masuk -> keputusan, lalu riwayat percakapan diperbarui (pesan pelanggan + balasan bot). */
 export async function runBot(input: BotInput, deps: BotDeps): Promise<BotResult> {
+  const result = await decide(input, deps);
+  const said = SECRET_STATES.has(input.session.state) ? "[sandi disembunyikan]" : input.text.trim();
+  const turns: Omit<Turn, "at">[] = [{ r: input.fromOwner ? "a" : "u", t: said }];
+  if (result.action === "reply" && result.text) turns.push({ r: "b", t: result.text });
+  return { ...result, session: { ...result.session, history: appendHistory(input.session.history, turns, input.now) } };
+}
+
+async function decide(input: BotInput, deps: BotDeps): Promise<BotResult> {
   const { now, sender, phone } = input;
   let text = input.text.trim();
   let cmd = normalizeText(text).trim();
@@ -547,7 +590,7 @@ export async function runBot(input: BotInput, deps: BotDeps): Promise<BotResult>
           { ...session, state: "wifi_ssid", data: {} },
         );
       // "2" = WiFi bermasalah -> cek gangguan; jawaban lain diproses sebagai pesan biasa.
-      return runBot({ ...input, text: cmd === "2" ? "gangguan" : input.text, session: toIdle() }, deps);
+      return decide({ ...input, text: cmd === "2" ? "gangguan" : input.text, session: toIdle() }, deps);
     case "reloc_addr":
       return done(
         {
@@ -729,5 +772,6 @@ export async function runBot(input: BotInput, deps: BotDeps): Promise<BotResult>
   const facts = sender.kind === "customer" ? await deps.facts(sender.customerId) : null;
   // Keluhan gangguan yang dijawab model tetap dilaporkan ke admin bila modem offline/redaman kritis.
   const notice = facts && hard && detectIntent(text) === "outage" ? formatOutage(facts).notice : undefined;
-  return done({ action: "llm", text: llmPrompt(text, sender, facts, deps.config), adminNotice: notice });
+  const history = recentHistory(input.session.history, now);
+  return done({ action: "llm", text: llmPrompt(text, sender, facts, deps.config, history), adminNotice: notice });
 }

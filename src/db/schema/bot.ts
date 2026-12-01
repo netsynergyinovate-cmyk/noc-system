@@ -38,6 +38,9 @@ export const botSessions = pgTable("bot_sessions", {
   phone: text("phone").primaryKey(),
   state: text("state").default("idle").notNull(),
   data: jsonb("data").$type<Record<string, string>>().default({}).notNull(),
+  // Riwayat percakapan terakhir (pelanggan/bot/petugas) agar maksud pesan singkat dipahami dari konteks.
+  // Dibatasi di aplikasi (12 pesan, 24 jam); sandi WiFi tidak pernah dicatat.
+  history: jsonb("history").$type<{ r: "u" | "b" | "a"; t: string; at: string }[]>().default([]).notNull(),
   pinFailed: integer("pin_failed").default(0).notNull(),
   pinLockedUntil: timestamp("pin_locked_until", { withTimezone: true }),
   pausedUntil: timestamp("paused_until", { withTimezone: true }),

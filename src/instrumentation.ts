@@ -58,11 +58,11 @@ export async function register() {
     }
 
     try {
-      const { startBillingNameSync } =
+      const { startRunsnetSync } =
         await import("@/services/runsnet-billing.service");
-      startBillingNameSync();
+      startRunsnetSync();
     } catch (err) {
-      console.error("Gagal memulai sinkron nama pelanggan dari billing:", err);
+      console.error("Gagal memulai sinkron RunsNet terjadwal:", err);
     }
 
     // Di luar gerbang canBoot: pencocokan ONU hanya butuh database, sedangkan canBoot menuntut variabel MikroTik REST

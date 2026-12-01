@@ -425,10 +425,27 @@ export async function scrapeRunsnetPayments(
   return result;
 }
 
+// Akun RunsNet kemungkinan satu sesi: dua sinkron bersamaan (tombol + jadwal) saling memutus dan salah satunya
+// mendapat 403. Di globalThis supaya hot reload dev tidak membuat kunci kedua.
+const runsnetSyncLock = globalThis as typeof globalThis & {
+  nocRunsnetSyncing?: boolean;
+};
+
 /**
- * Eksekusi Sinkronisasi Penuh RunsNet ke Database PostgreSQL.
+ * Eksekusi Sinkronisasi Penuh RunsNet ke Database PostgreSQL. Satu sinkron pada satu waktu.
  */
 export async function runRunsnetSync() {
+  if (runsnetSyncLock.nocRunsnetSyncing)
+    throw new Error("Sinkron RunsNet sedang berjalan; coba lagi sebentar.");
+  runsnetSyncLock.nocRunsnetSyncing = true;
+  try {
+    return await runRunsnetSyncOnce();
+  } finally {
+    runsnetSyncLock.nocRunsnetSyncing = false;
+  }
+}
+
+async function runRunsnetSyncOnce() {
   const [log] = await db
     .insert(runsnetSyncLogs)
     .values({
@@ -1152,35 +1169,33 @@ export async function syncCustomerNamesFromBilling(options?: {
   };
 }
 
-const BILLING_NAME_SYNC_INTERVAL_MS = 30 * 60_000;
+const RUNSNET_SYNC_INTERVAL_MS = 30 * 60_000;
 // Di globalThis: hot reload dev memuat ulang modul dan akan memulai timer kedua.
-const billingNameSyncState = globalThis as typeof globalThis & {
-  nocBillingNameSync?: { timer: NodeJS.Timeout; busy: boolean };
+const runsnetSyncState = globalThis as typeof globalThis & {
+  nocRunsnetSyncTimer?: NodeJS.Timeout;
 };
 
 /**
- * Menarik pelanggan dari RunsNet berkala lalu mengisi nama dan status di tabel
- * customers, supaya pelanggan baru (yang diimpor dari router dengan nama = username)
- * tidak menunggu operator menekan tombol sinkron. Hanya mode live: demo tidak
- * boleh login ke situs billing.
+ * Menjalankan sinkron penuh RunsNet berkala (pelanggan, invoice, pembayaran, IP/MAC). Sinkron penuh juga mengisi
+ * nama dan status di tabel customers, jadi pelanggan baru (diimpor dari router dengan nama = username) dan
+ * halaman Billing tidak menunggu operator menekan tombol. Hanya mode live: demo tidak boleh login ke situs billing.
+ * Dua sinkron tidak berjalan bersamaan (kunci di runRunsnetSync).
  */
-export function startBillingNameSync() {
-  if (billingNameSyncState.nocBillingNameSync) return;
+export function startRunsnetSync() {
+  if (runsnetSyncState.nocRunsnetSyncTimer) return;
   const tick = async () => {
-    const s = billingNameSyncState.nocBillingNameSync;
-    if (!s || s.busy || env.DASHBOARD_DATA !== "live") return;
-    s.busy = true;
+    if (env.DASHBOARD_DATA !== "live") return;
     try {
-      const r = await syncCustomerNamesFromBilling({ pullFresh: true });
-      if (r.updatedCount > 0) console.log(`[billing-names] ${r.message}`);
+      const r = await runRunsnetSync();
+      console.log(
+        `[runsnet-sync] ${r.customersCount} pelanggan, ${r.invoicesCount} invoice, ${r.paymentsCount} pembayaran.`,
+      );
     } catch (err) {
-      console.error("Sinkron nama pelanggan dari billing gagal:", err);
-    } finally {
-      s.busy = false;
+      console.error("Sinkron RunsNet terjadwal gagal:", err);
     }
   };
-  const timer = setInterval(() => void tick(), BILLING_NAME_SYNC_INTERVAL_MS);
+  const timer = setInterval(() => void tick(), RUNSNET_SYNC_INTERVAL_MS);
   timer.unref();
-  billingNameSyncState.nocBillingNameSync = { timer, busy: false };
+  runsnetSyncState.nocRunsnetSyncTimer = timer;
   setTimeout(() => void tick(), 60_000).unref();
 }

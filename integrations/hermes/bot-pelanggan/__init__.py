@@ -132,7 +132,10 @@ def _call_model(messages: list[dict[str, str]]) -> str:
         headers["Authorization"] = f"Bearer {key}"
     req = urllib.request.Request(
         f"{base}/chat/completions",
-        data=json.dumps({"model": model, "messages": messages, "temperature": 0.4, "max_tokens": 600}).encode("utf-8"),
+        # stream eksplisit false: 9router (proxy model di server) mengirim SSE bila tidak diminta lain.
+        data=json.dumps(
+            {"model": model, "messages": messages, "temperature": 0.4, "max_tokens": 600, "stream": False}
+        ).encode("utf-8"),
         method="POST",
         headers=headers,
     )

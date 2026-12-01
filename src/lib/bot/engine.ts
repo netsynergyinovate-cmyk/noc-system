@@ -257,7 +257,8 @@ export function llmPrompt(
     );
   } else {
     ctx.push(
-      "Pengirim: calon pelanggan / nomor belum terhubung ke akun. Jangan bahas data akun apa pun.",
+      "Pengirim: nomor belum terhubung ke akun (calon pelanggan, atau pelanggan lama yang belum DAFTAR NOMOR). " +
+        "Jangan menyebut data akun apa pun. Keluhan teknis: beri saran umum dulu, lalu sarankan DAFTAR NOMOR agar status modemnya bisa dicek.",
     );
   }
   if (config.packageInfo) ctx.push(`Info paket resmi: ${config.packageInfo}`);

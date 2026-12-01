@@ -44,6 +44,22 @@ untuk sisa), Fase 1 = read-only + eskalasi + ganti WiFi & restart ONT, binding I
   `origin/noc-system-main` (sudah gagal sebelum perubahan ini).
 - `npm run typecheck`: 0 error. `npx eslint` berkas yang diubah: 0 error, 0 warning baru.
 
+## Deploy produksi (2026-12-01)
+
+- PR #19 di-merge; job `deploy` GitHub ternyata dilewati (secret Coolify kosong) dan runner GitHub
+  tidak bisa menjangkau Coolify di IP privat. Dipasang `scripts/coolify-autodeploy.sh` di server
+  (crontab `netsi`, tiap 3 menit): image `latest` GHCR berbeda dari yang jalan → `POST
+  /api/v1/deploy` Coolify lokal. API Coolify diaktifkan; token `noc-autodeploy` (izin `deploy` saja)
+  di `~/.config/noc-autodeploy/token` (600). Deploy pertama dipicu skrip ini: migrasi 0049 masuk,
+  `/api/health` 200, `/api/bot/inbound` 401 tanpa key.
+- Hermes: plugin `bot-pelanggan` di `/opt/data/plugins`, diaktifkan di `plugins.enabled` (backup
+  `config.yaml.bak.20261201_botpelanggan`). Memakai `NOC_API_KEY` (key "NOC HERMES", read-write,
+  peran developer). Uji nyata: rule 0,02-0,15 dtk; model `gemini-4-hydrogen` lewat 9router 5-6 dtk
+  (9router butuh `stream: false`).
+- Plugin `noc` (hanya di server, tidak di repo; backup `__init__.py.bak-deploy-quiet`): notifikasi
+  "Server NOC tidak terjangkau" baru dikirim bila mati >= 5 menit (`_NOC_DOWN_AFTER_S`), baik
+  WhatsApp+salinan Telegram maupun peringatan Telegram `_netwatch`; restart deploy tidak memicu.
+
 ## Belum
 
 FR-03 perangkat terhubung, FR-07 `/aktivasi` teknisi, FR-08 tempo/relokasi/upgrade, tabel tiket &

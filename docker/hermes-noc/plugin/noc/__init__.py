@@ -204,7 +204,7 @@ _BARE = {"alert": "alert", "alert aktif": "alert", "router": "router", "offline"
          "keuangan": "laporan", "trafik": "trafik", "bandwidth": "trafik",
          "onu bermasalah": "bermasalah", "onu mati": "bermasalah",
          "ringkas": "ringkas", "ringkasan": "ringkas", "menu": "noc", "bantuan": "noc", "noc": "noc"}
-_INTENT = {"cek": "cek", "status": "status", "detail": "detail", "info": "detail",
+_INTENT = {"ip": "ip", "mac": "ip", "cek": "cek", "status": "status", "detail": "detail", "info": "detail",
            "optik": "optik", "redaman": "optik", "alamat": "alamat", "lokasi": "alamat", "perangkat": "perangkat", "ssid": "ssid",
            "cpe": "cpe", "modem": "cpe", "ont": "cpe", "onu": "onu",
            "diagnosa": "diagnosa", "diagnosis": "diagnosa", "analisa": "diagnosa", "lag": "diagnosa",
@@ -225,6 +225,7 @@ _ASPECT = [
     ("riwayat", {"riwayat", "history"}),
     ("trafik", {"pemakaian", "kuota", "usage", "bandwidth", "trafik"}),
     ("cpe", {"modem", "cpe", "ont", "uptime", "firmware"}),
+    ("ip", {"ip", "mac", "macaddress"}),
     ("status", {"online", "konek", "terkonek", "tersambung", "offline", "mati", "aktif", "hidup", "down"}),
     ("ssid", {"wifi", "ssid"}),
 ]
@@ -253,7 +254,7 @@ _FILLER |= set().union(*(ws for _, ws in _ASPECT)) | {"lemah", "kuat", "bagus", 
 _STATUS_Q = {"down", "mati", "offline", "online", "normal", "aman", "gangguan", "bermasalah", "putus", "lancar", "hidup", "aktif"}
 
 
-def _natural(text):
+def _natural_cust(text):
     """Ubah chat bebas jadi perintah NOC bila jelas maksudnya, selain itu None (biar model yang jawab)."""
     t = _norm(text).strip("?!. ")
     if t in _BARE:
@@ -297,6 +298,41 @@ def _natural(text):
             cmd = _aspect(words) or cmd  # pertanyaan umum -> jawaban khusus sesuai yang ditanya
         return "/%s %s" % (cmd, q)
     return None
+
+
+# Pertanyaan umum tanpa nama pelanggan -> perintah NOC (urutan = prioritas). Cocok bila frasa ada di kalimat.
+_GENERAL = [
+    ("bermasalah", ("onu bermasalah", "onu mati", "modem mati", "modem bermasalah", "ont bermasalah", "ont mati", "onu trouble")),
+    ("lemah", ("sinyal lemah", "redaman tinggi", "redaman jelek", "redaman buruk", "yang lemah", "optik lemah", "sinyalnya lemah", "sinyal jelek", "sinyal buruk", "redamannya tinggi", "optiknya lemah", "sinyal rendah")),
+    ("router", ("router mana", "daftar router", "status router", "router mati", "router down", "semua router", "mikrotik mana", "mikrotik mati", "mikrotik down")),
+    ("olt", ("pon mana", "olt mana", "status olt", "daftar olt", "port pon", "semua pon", "olt aman", "olt normal", "olt mati", "olt down")),
+    ("offline", ("siapa yang offline", "siapa offline", "daftar offline", "pelanggan offline", "pelanggan mati", "yang offline",
+                 "yang mati", "berapa offline", "offline berapa", "yang putus", "pelanggan putus", "pelanggan down", "yang down")),
+    ("tunggakan", ("belum bayar", "nunggak", "tunggakan", "menunggak", "jatuh tempo", "telat bayar", "terlambat bayar", "belum lunas")),
+    ("isolir", ("isolir", "diisolir", "terisolir")),
+    ("laporan", ("pendapatan", "pemasukan", "omzet", "income", "laporan keuangan", "keuangan", "rekap bulan")),
+    ("trafik", ("trafik jaringan", "pemakaian jaringan", "bandwidth jaringan", "traffic", "trafik hari ini", "trafik sekarang")),
+    ("alert", ("alert", "peringatan", "alarm", "ada alert", "notif aktif")),
+    ("ringkas", ("ringkas", "rangkuman", "rekap", "kondisi jaringan", "status jaringan", "jaringan aman", "jaringan normal", "jaringan lancar",
+                 "ada gangguan", "ada masalah", "gangguan apa", "lagi gangguan", "lagi ada masalah", "berapa pelanggan", "jumlah pelanggan",
+                 "total pelanggan", "pelanggan online", "pelanggan aktif", "kondisi sekarang", "situasi jaringan", "network aman")),
+]
+
+
+def _general(text):
+    t = " ".join(re.sub(r"[?!.,]", " ", _norm(text)).split())
+    words = t.split()
+    if not words or len(words) > 10 or set(words) & _MT_DEEP:
+        return None
+    for cmd, phrases in _GENERAL:
+        if any(ph in t for ph in phrases):
+            return "/" + cmd
+    return None
+
+
+def _natural(text):
+    """Chat bebas -> perintah NOC: pertanyaan tentang pelanggan dulu, lalu pertanyaan umum jaringan. None = bukan urusan NOC."""
+    return _natural_cust(text) or _general(text)
 
 
 # Pesan yang BUKAN perintah NOC dikirim ke model hanya bila rumit/mendalam; selain itu dijawab /bantu (tanpa token).
@@ -1472,6 +1508,25 @@ def _perangkat(arg):
     return "\n".join(out if hosts else out + ["Tidak ada perangkat aktif"])
 
 
+def _ip(arg):
+    c, msg = _one(arg)
+    if not c:
+        return msg
+    rc = next((x for x in _dataset("runsnet-customers") if _f(x, "custId") == _custid(c)), None)
+    out = ["\U0001f310 *IP %s*" % _f(c, "name"), _LINE]
+    live = None
+    if _f(c, "isOnline", "is_online"):
+        try:
+            live = _session_of(c)
+        except NocError:
+            pass
+    out.append("\U0001f7e2 Sesi PPPoE aktif · IP *%s* · %s" % (_f(live, "address"), _f(live, "uptimeHuman") or _f(live, "uptime") or "-") if live
+               else "\U0001f534 Tidak ada sesi PPPoE aktif saat ini")
+    if rc:
+        out.append("\U0001f4cb RunsNet: IP %s · MAC %s" % (_f(rc, "ipAddress") or "-", _f(rc, "macAddress") or "-"))
+    return "\n".join(out)
+
+
 def _paket(arg):
     c, msg = _one(arg)
     if not c:
@@ -1825,9 +1880,20 @@ def _notify_cycle():
     _nsave(st)
 
 
+def _warm():
+    """Isi cache data yang dipakai hampir semua jawaban, supaya pesan pertama langsung cepat."""
+    for name in ("customers", "runsnet-customers", "runsnet-invoices", "olt-pon-ports"):
+        _dataset(name)
+    _onus()
+
+
 def _notify_loop():
     time.sleep(90)  # beri waktu bridge WhatsApp tersambung setelah startup
     while True:
+        try:
+            _warm()
+        except Exception:
+            _nlog.warning("pemanasan cache gagal", exc_info=True)
         try:
             _notify_cycle()
         except Exception:
@@ -1906,6 +1972,7 @@ COMMANDS = {
     "bermasalah": (_bermasalah, "ONU bermasalah"),
     "bantu": (_bantu, "Bantuan singkat"),
     "ping": (_ping, "Tes ping dari router"),
+    "ip": (_ip, "IP dan MAC pelanggan"),
     "notifikasi": (_notifikasi, "Notifikasi otomatis gangguan"),
     "konfirmasi": (_konfirmasi, "Konfirmasi tanya Hermes"),
     "koneksi": (_koneksi, "Status koneksi sistem"),

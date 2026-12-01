@@ -27,7 +27,7 @@ CASES = [("noc", ""), ("ringkas", ""), ("alert", ""), ("router", ""), ("offline"
          ("koneksi", ""), ("bantu", ""), ("obrolan", "sapa"), ("obrolan", "tes"), ("obrolan", "waktu"), ("cek", "zzzzqq"),
          ("status", "marsam"), ("status", "gunawan"), ("optik", "marsam"), ("alamat", "marsam"), ("perangkat", "marsam"),
          ("paket", "marsam"), ("ssid", "marsam"), ("ping", "8.8.8.8"), ("ping", "internet"), ("ping", "olt"), ("ping", "marsam"),
-         ("notifikasi", ""), ("notifikasi", "cek"), ("pon", "4"), ("pon", "99")]
+         ("notifikasi", ""), ("notifikasi", "cek"), ("pon", "4"), ("pon", "99"), ("ip", "marsam"), ("ip", "gunawan")]
 for cmd, arg in CASES:
     t0 = time.time()
     out = m._safe(m.COMMANDS[cmd][0], True)(arg)
@@ -76,6 +76,11 @@ ROUTES = [("cek marsam", "/cek marsam"), ("halo", "/obrolan sapa"), ("cek mikrot
           ("cek marsam\ntagihan marsam", "/multi\n/cek marsam\n/tagihan marsam"),
           ("apakah pon 4 down", "/pon 4"), ("pon 4 mati?", "/pon 4"), ("cek pon 4", "/pon 4"), ("olt down?", "/olt"),
           ("router aman?", "/router"), ("kenapa pon 4 down", None),
+          ("siapa yang offline sekarang?", "/offline"), ("ada gangguan nggak?", "/ringkas"), ("berapa pelanggan online", "/ringkas"),
+          ("yang belum bayar siapa", "/tunggakan"), ("berapa pendapatan bulan ini", "/laporan"), ("router mana yang mati", "/router"),
+          ("pon mana yang bermasalah", "/olt"), ("siapa yang sinyalnya lemah", "/lemah"), ("ip marsam", "/ip marsam"),
+          ("cek ip marsam", "/ip marsam"), ("kenapa jaringan lambat", None),
+          ("bagaimana cara setting vlan di mikrotik", None),
           ("dingin sekali hari ini", "/konfirmasi")]
 for msg, want in ROUTES:
     got = route(msg)

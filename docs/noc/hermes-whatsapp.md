@@ -16,6 +16,10 @@ Setiap pesan lewat hook `pre_gateway_dispatch` milik plugin. Urutannya:
    `cek (nama pelanggan)`, `tagihan (nama pelanggan)`, `redaman (nama pelanggan)`,
    `(nama pelanggan) sudah online belum?`, `apakah pon 4 down`, `olt down?`, `ping (nama pelanggan)`.
    Tiap jenis pertanyaan punya jawaban sendiri (status, optik, alamat, paket, perangkat, ssid, tagihan, ...).
+   Pertanyaan umum tanpa nama pelanggan juga dijawab NOC: `siapa yang offline`, `ada gangguan?`,
+   `berapa pelanggan online`, `yang belum bayar siapa`, `berapa pendapatan bulan ini`, `router mana yang mati`,
+   `pon mana yang bermasalah`, `siapa yang sinyalnya lemah`. Daftar frasa ada di `_GENERAL` pada plugin;
+   tambah frasa di sana bila ada pertanyaan yang masih lari ke model.
 3. **Tidak ada jawaban di NOC**: Hermes ditanya dulu lewat poll *Ya / Tidak*. Hanya "Ya" yang memakai
    model. `tanya (pertanyaan)` langsung ke Hermes.
 4. **Pertanyaan rumit** (konfigurasi, log, sebab, cara, pesan panjang) langsung ke model.
@@ -34,6 +38,7 @@ Kegagalan sumber data (NOC, GenieACS, MikroTik, OLT) dijawab template, bukan err
 | `/cpe`, `/onu`, `/olt`, `/pon 4`, `/bermasalah` | Modem GenieACS, ONU, OLT, kondisi satu port PON |
 | `/diagnosa` atau `/lag` (+ nama) | Kenapa lag atau putus |
 | `/tagihan`, `/tunggakan`, `/isolir`, `/laporan` | Tagihan dan keuangan (data RunsNet) |
+| `/ip (nama)` | IP sesi PPPoE saat ini, IP dan MAC dari RunsNet |
 | `/trafik` [nama] | Trafik jaringan atau pelanggan |
 | `/mikrotik`, `/device` | Detail router dan perangkat |
 | `/ping (nama atau IP atau internet atau olt)` | Tes ping dari router (SSH, input divalidasi) |

@@ -31,6 +31,21 @@ import { isolirSql } from "./customer-isolir";
 const REBOOT_GAP_MS = 5 * 60_000;
 const env = (k: string) => (process.env[k] ?? "").replace(/\\n/g, "\n").trim();
 
+/** Pelanggan dari ID pelanggan (username PPPoE tanpa @domain). Null bila tidak ada atau ambigu. */
+export async function findCustomerByCodeAny(code: string) {
+  const clean = code.trim().toLowerCase();
+  if (!/^[\w.\-]{2,64}$/.test(clean)) return null;
+  const rows = await db
+    .select({ id: customers.id, name: customers.name })
+    .from(customers)
+    .where(sql`lower(split_part(${customers.pppoeUsername}, '@', 1)) = ${clean}`)
+    .limit(2);
+  // Dua pelanggan dengan ID sama (beda @domain) = ambigu: jangan tebak.
+  return rows.length === 1 ? rows[0] : null;
+}
+
+export { addPhone as addBotPhoneAny };
+
 async function addPhone(customerId: string, phone: string): Promise<PhoneChange> {
   return db.transaction(async (tx) => {
     // Kunci per pelanggan: dua pendaftaran bersamaan tidak boleh melewati batas 3 nomor.
@@ -83,17 +98,7 @@ function deps(userId: string): BotDeps {
         .orderBy(asc(runsnetInvoices.dueDate));
       return { ...c, code, unpaid: unpaid.filter((i) => i.remaining > 0) };
     },
-    async findCustomer(code) {
-      const clean = code.trim().toLowerCase();
-      if (!/^[\w.\-]{2,64}$/.test(clean)) return null;
-      const rows = await db
-        .select({ id: customers.id, name: customers.name })
-        .from(customers)
-        .where(sql`lower(split_part(${customers.pppoeUsername}, '@', 1)) = ${clean}`)
-        .limit(2);
-      // Dua pelanggan dengan ID sama (beda @domain) = ambigu: jangan tebak.
-      return rows.length === 1 ? rows[0] : null;
-    },
+    findCustomer: findCustomerByCodeAny,
     async pendingRequest(phone) {
       const [row] = await db
         .select({ data: botSessions.data })
@@ -221,6 +226,15 @@ export async function listBotPhonesAny(customerId: string) {
     .orderBy(asc(botPhones.createdAt));
 }
 
+
+/** Hapus nomor dari akun mana pun ia terhubung. False bila nomor tidak terdaftar. */
+export async function removeBotPhoneByPhoneAny(phone: string, userId: string) {
+  const [row] = await db
+    .select({ customerId: botPhones.customerId })
+    .from(botPhones)
+    .where(eq(botPhones.phone, phone));
+  return row ? removeBotPhoneAny(row.customerId, phone, userId) : false;
+}
 
 export async function removeBotPhoneAny(customerId: string, phone: string, userId: string) {
   const deleted = await db

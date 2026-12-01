@@ -73,3 +73,17 @@ Persona model pelanggan ada di `bot-pelanggan/soul.md` (bukan `/opt/data/SOUL.md
 - Riwayat obrolan model disimpan di memori proses (6 giliran, 30 menit), hilang saat Hermes restart.
 - TAMBAH/HAPUS nomor memakai format 62; nomor luar negeri hanya lewat DAFTAR NOMOR.
 - Notifikasi admin hanya teks ke `NOC_BOT_ADMIN_CHAT`; belum ada tabel tiket.
+
+## Menu Telegram pemilik (NOC_TG_USERS / NOC_ALERT_TELEGRAM_CHAT, chat pribadi)
+
+- `/operator` — daftar nomor operator WhatsApp; `/operator tambah 08xxx`, `/operator hapus 08xxx`
+  (menyimpan `WHATSAPP_ALLOWED_USERS` di `.env` Hermes dan berlaku seketika; operator terakhir tidak bisa dihapus).
+  Nomor yang dihapus dilayani sebagai pelanggan/tamu, cara mudah menguji alur pelanggan.
+- `/nomorbot <ID>` — nomor terhubung ke pelanggan; `/nomorbot tambah <ID> 08xxx` (langsung, tanpa izin nomor utama);
+  `/nomorbot hapus 08xxx` (lewat `GET/POST/DELETE /api/bot/phones`).
+
+## Syarat di bridge WhatsApp
+
+`WHATSAPP_DM_POLICY=pairing` wajib: bawaan bridge (`open`) membuang DM dari nomor di luar
+`WHATSAPP_ALLOWED_USERS` sebelum sampai ke Hermes. Plugin fail-closed: bila error, DM WhatsApp di-skip,
+tidak pernah jatuh ke agent operator.

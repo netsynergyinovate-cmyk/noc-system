@@ -13,6 +13,8 @@ export const SESSION_TIMEOUT_MS = 10 * 60_000;
 // Permintaan akses nomor ke-2/3 menunggu IZINKAN dari nomor utama selama ini.
 export const REQUEST_TIMEOUT_MS = 24 * 60 * 60_000;
 export const PAUSE_MS = 60 * 60_000;
+// Petugas membalas langsung dari HP bot: bot diam, lalu aktif lagi bila petugas tidak membalas 5 menit (bergeser tiap balasan).
+export const OWNER_PAUSE_MS = 5 * 60_000;
 // Salah ID pelanggan berulang = kemungkinan menebak-nebak ID: kunci pendaftaran sementara.
 export const ID_LOCK_MS = 30 * 60_000;
 export const MAX_ID_FAILS = 3;
@@ -459,9 +461,9 @@ async function decide(input: BotInput, deps: BotDeps): Promise<BotResult> {
   const reply = (t: string, s?: BotSession) => done({ action: "reply", text: t }, s);
   const toIdle = (): BotSession => ({ ...session, state: "idle", data: {} });
 
-  // Layer 1: admin membalas manual → bot diam 60 menit.
+  // Layer 1: petugas membalas manual → bot diam 5 menit sejak balasan petugas terakhir.
   if (input.fromOwner)
-    return done({ action: "mute" }, { ...toIdle(), pausedUntil: new Date(now.getTime() + PAUSE_MS) });
+    return done({ action: "mute" }, { ...toIdle(), pausedUntil: new Date(now.getTime() + OWNER_PAUSE_MS) });
 
   if (session.pausedUntil && session.pausedUntil > now) {
     if (cmd === "bot on")

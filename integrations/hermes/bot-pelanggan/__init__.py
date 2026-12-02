@@ -320,8 +320,9 @@ def _tg_menu_step(chat: str, text: str):
     if kind == "ses_take":
         phone = _norm_phone(text)
         err = _ses_action(phone, "pause") if phone else "❌ Nomor tidak valid."
-        return _ses_view(err or f"⏸ Chat {phone} diambil alih: bot diam 60 menit. Balas pelanggan dari HP/WA bot, "
-                                "lalu tekan ✅ Tutup sesi bila selesai.")
+        return _ses_view(err or f"⏸ Chat {phone} diambil alih: bot diam 60 menit. Balas pelanggan dari HP/WA bot "
+                                "(setelah balasan Anda, bot aktif lagi bila 5 menit tidak ada balasan petugas), "
+                                "atau tekan ✅ Tutup sesi bila selesai.")
     if kind == "op_add":
         return _cmd_operator(["tambah", text]), _op_rows()
     if kind == "nb_id":

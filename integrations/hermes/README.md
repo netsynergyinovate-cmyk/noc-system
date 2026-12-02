@@ -22,7 +22,7 @@ dan hook pertama yang mengembalikan aksi menang.
 
 | Fitur (PRD) | Status |
 | --- | --- |
-| Layer 1 whitelist & human takeover (FR-09) | `NOC_BOT_IGNORE`; dengan `WHATSAPP_FORWARD_OWNER_MESSAGES=true`, admin yang membalas dari HP bot → bot diam 60 menit; `BOT ON` |
+| Layer 1 whitelist & human takeover (FR-09) | `NOC_BOT_IGNORE`; dengan `WHATSAPP_FORWARD_OWNER_MESSAGES=true`, petugas yang membalas dari HP bot → bot diam, aktif lagi bila petugas tidak membalas 5 menit (bergeser tiap balasan; butuh `patches/patch_whatsapp_owner_forward.py`); `BOT ON` |
 | Layer 2 kamus sinonim berbobot | `src/lib/bot/engine.ts` (`DICTIONARY`) |
 | Layer 3 state machine, timeout 10 menit, `BATAL` | ya |
 | Layer 4 fallback | model (bukan menu strike); `0`/`ADMIN` = eskalasi + bot diam 60 menit |
@@ -100,6 +100,7 @@ terpandu (tombol hapus per nomor, tombol tambah lalu ketik nomor, ✖️ Batal).
 ## Patch di server (bukan kode repo ini; pasang ulang bila image Hermes / plugin noc diganti)
 
 - `patches/patch_whatsapp_bridge_wait.py` — adapter menunggu bridge 60 dtk (bawaan 15 dtk). Root, di kontainer.
+- `patches/patch_whatsapp_owner_forward.py` — balasan petugas dari HP bot diteruskan untuk semua chat pelanggan (bawaan: hanya chat operator). Plus `WHATSAPP_FORWARD_OWNER_MESSAGES=true` di `.env`.
 - `patches/patch_noc_keyboard.py <path __init__.py plugin noc> write` — keyboard Telegram + tombol Pengaturan.
 - Plugin `noc`: notifikasi "Server NOC tidak terjangkau" baru dikirim bila mati >= 5 menit (`_NOC_DOWN_AFTER_S`).
 - `.env` Hermes: `WHATSAPP_DM_POLICY=pairing`, `GATEWAY_ALLOW_ALL_USERS=false`.

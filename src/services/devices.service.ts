@@ -702,6 +702,7 @@ const onuColumns = {
   attenuation: oltOnus.attenuation,
   status: oltOnus.status,
   capturedAt: oltOnus.capturedAt,
+  offlineSince: oltOnus.offlineSince,
   isWeak: sql<boolean>`coalesce(${oltOnus.rxPower} < ${WEAK_RX_DBM}, false)`,
 };
 export type OnuItem = NonNullable<Awaited<ReturnType<typeof getOnu>>>;

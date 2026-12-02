@@ -48,6 +48,7 @@ import { AlertPlace } from "./alert-place";
 const offlineCauseLabels: Record<string, string> = {
   fiber: "Kabel putus / LOS",
   power: "Mati lampu / ONT mati",
+  onu: "ONU putus (kabel/listrik belum pasti)",
   pppoe: "PPPoE tidak terhubung",
   unknown: "Penyebab belum pasti",
 };

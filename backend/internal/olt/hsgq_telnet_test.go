@@ -233,9 +233,9 @@ func TestHsgqTelnetOnlyRunsReadCommandsAndReusesOneSession(t *testing.T) {
 			t.Errorf("perintah selain show/enable/configure/end tidak boleh dikirim: %q", cmd)
 		}
 	}
-	// onu-info, onu-version, pon-info, optical-diag 1, optical-diag 2 = 5, sekali saja.
-	if seenShow != 5 {
-		t.Errorf("harus 5 perintah show dalam satu sesi (FetchPonPorts memakai snapshot), got %d: %v", seenShow, f.commands())
+	// onu-info, onu-version, pon-info, 2x alarm-history keyword, optical-diag 1 dan 2 = 7, sekali saja.
+	if seenShow != 7 {
+		t.Errorf("harus 7 perintah show dalam satu sesi (FetchPonPorts memakai snapshot), got %d: %v", seenShow, f.commands())
 	}
 	waitSessions(t, f, 0)
 }

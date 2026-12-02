@@ -94,3 +94,24 @@ func TestWriterErrorsAreWrappedAndTouchUsesUTC(t *testing.T) {
 		t.Errorf("waktu harus UTC: %v", got)
 	}
 }
+
+func TestUpsertOnuWritesOLTDownCauseOnlyWhileOffline(t *testing.T) {
+	for _, tc := range []struct {
+		s    OnuStats
+		want any
+	}{
+		{OnuStats{PonIndex: 1, OnuIndex: 2, DownCause: "dying_gasp"}, "dying_gasp"},
+		{OnuStats{PonIndex: 1, OnuIndex: 2, State: "offline", DownCause: "laser_out"}, "laser_out"},
+		{OnuStats{PonIndex: 1, OnuIndex: 2}, nil},
+		// Alasan putus lama tidak berlaku lagi saat ONU sudah online.
+		{OnuStats{PonIndex: 1, OnuIndex: 2, IsOnline: true, DownCause: "laser_out"}, nil},
+	} {
+		db := &recExec{}
+		if err := NewPGWriter(db).UpsertOnu(context.Background(), "olt-1", tc.s); err != nil {
+			t.Fatal(err)
+		}
+		if got := db.calls[0].args[10]; got != tc.want {
+			t.Errorf("%+v: last_down_cause=%v, mau %v", tc.s, got, tc.want)
+		}
+	}
+}

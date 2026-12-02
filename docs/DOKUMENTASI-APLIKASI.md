@@ -760,7 +760,7 @@ Urutan disusun supaya **tidak merusak sesi PPPoE pelanggan** dan setiap fase bis
 
 **Optik & akses**
 - [ ] Histori redaman per ONU + prediksi degradasi (Rx turun bertahap)
-- [ ] Deteksi ONU "dying gasp" / LOS dari OLT
+- [x] Deteksi ONU "dying gasp" / Laser out dari OLT (HSGQ: `show alarm-history keyword ...`, kolom `olt_onus.last_down_cause`)
 - [ ] Driver OLT tambahan (GPON, ZTE/Huawei/VSOL) bila jaringan berkembang
 - [ ] Provisioning ONU baru dari UI (daftar ONU belum terdaftar → ikat ke pelanggan → profil TR-069)
 

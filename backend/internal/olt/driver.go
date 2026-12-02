@@ -44,6 +44,10 @@ type OnuStats struct {
 	// State: "online", "offline", atau "los" (kabel putus / tidak ada sinyal).
 	// Kosong dibaca dari IsOnline (driver lama).
 	State string
+	// DownCause: alasan putus yang dilaporkan OLT untuk putus yang sedang
+	// berlangsung, "dying_gasp" atau "laser_out"; kosong bila tidak diketahui.
+	// Diabaikan saat online.
+	DownCause string
 }
 
 // Config adalah parameter koneksi ke satu OLT.

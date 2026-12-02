@@ -24,8 +24,8 @@ ON CONFLICT (olt_id, pon_index) DO UPDATE SET
 // description dan model adalah data OLT (nama dan jenis ONU) dan ikut diperbarui;
 // yang tidak pernah ditimpa polling hanya customer_id (pemetaan oleh petugas).
 // Nama kosong tidak menghapus nama yang sudah ada.
-const upsertOnuSQL = `INSERT INTO olt_onus (olt_id, pon_index, onu_index, serial_number, description, model, rx_power, tx_power, attenuation, status, captured_at, offline_since)
-VALUES ($1::uuid, $2, $3, $4, $5, $6, $7::numeric, $8::numeric, $9::numeric, $10, now(), CASE WHEN $10 = 'online' THEN NULL ELSE now() END)
+const upsertOnuSQL = `INSERT INTO olt_onus (olt_id, pon_index, onu_index, serial_number, description, model, rx_power, tx_power, attenuation, status, captured_at, offline_since, last_down_cause)
+VALUES ($1::uuid, $2, $3, $4, $5, $6, $7::numeric, $8::numeric, $9::numeric, $10, now(), CASE WHEN $10 = 'online' THEN NULL ELSE now() END, $11)
 ON CONFLICT (olt_id, pon_index, onu_index) DO UPDATE SET
   -- Slot yang sama dipakai ONU lain (nomor seri berubah): dihitung ONU baru, belum terikat.
   first_seen_at = CASE WHEN olt_onus.serial_number IS DISTINCT FROM EXCLUDED.serial_number THEN now() ELSE olt_onus.first_seen_at END,
@@ -39,7 +39,9 @@ ON CONFLICT (olt_id, pon_index, onu_index) DO UPDATE SET
   description = COALESCE(EXCLUDED.description, olt_onus.description),
   model = COALESCE(EXCLUDED.model, olt_onus.model),
   rx_power = EXCLUDED.rx_power, tx_power = EXCLUDED.tx_power,
-  attenuation = EXCLUDED.attenuation, status = EXCLUDED.status, captured_at = now()`
+  attenuation = EXCLUDED.attenuation, status = EXCLUDED.status, captured_at = now(),
+  -- Alasan dari bacaan OLT saat ini saja; bacaan tanpa alasan menghapus alasan lama.
+  last_down_cause = EXCLUDED.last_down_cause`
 
 // Daya optik ONU yang sudah dipetakan ke pelanggan disalin ke customers.optical_power,
 // yang dibaca rule engine (aturan sinyal optik) dan dasbor. ONU offline tidak punya
@@ -80,6 +82,11 @@ func (w *PGWriter) UpsertOnu(ctx context.Context, oltID string, s OnuStats) erro
 			status = "online"
 		}
 	}
+	// Alasan putus hanya berlaku untuk putus yang sedang berlangsung.
+	cause := s.DownCause
+	if status == "online" {
+		cause = ""
+	}
 	// Penanda ONU di UI: nomor seri bila ada, kalau tidak MAC.
 	var serial any
 	switch {
@@ -89,7 +96,7 @@ func (w *PGWriter) UpsertOnu(ctx context.Context, oltID string, s OnuStats) erro
 		serial = s.MacAddress
 	}
 	if _, err := w.db.Exec(ctx, upsertOnuSQL, oltID, s.PonIndex, s.OnuIndex, serial,
-		nullable(s.Name), nullable(s.Model), s.RxPowerDbm, s.TxPowerDbm, s.AttenuationDb, status); err != nil {
+		nullable(s.Name), nullable(s.Model), s.RxPowerDbm, s.TxPowerDbm, s.AttenuationDb, status, nullable(cause)); err != nil {
 		return fmt.Errorf("simpan ONU: %w", err)
 	}
 	if s.RxPowerDbm != nil {

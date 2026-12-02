@@ -83,27 +83,32 @@ WHERE status = 'active'
   AND detail->>'pon' = $2
   AND detail->>'onu' = $3`
 
-// Penyebab offline dari bukti OLT terakhir untuk ONU pelanggan: LOS = kabel
-// putus/tanpa cahaya; ONU offline tanpa alasan dari OLT = 'onu' (kabel putus dan
-// mati listrik belum bisa dibedakan: parser CLI HSGQ hanya memberi online/offline,
-// jadi "tanpa LOS" bukan bukti dying gasp); ONU masih online di OLT tapi PPPoE
-// putus = masalah PPPoE/modem.
+// Penyebab offline dari bukti OLT terakhir untuk ONU pelanggan. Alasan putus dari
+// riwayat alarm OLT (last_down_cause): 'dying_gasp' = ONU melapor kehilangan daya
+// = mati listrik; 'laser_out' (tanpa dying gasp) atau status LOS = cahaya hilang =
+// kabel/konektor. ONU offline tanpa alasan dari OLT = 'onu' (tidak dibedakan);
+// ONU masih online di OLT tapi PPPoE putus = masalah PPPoE/modem.
 // Data OLT lebih tua dari 10 menit atau ONU belum dipetakan = tidak dipastikan.
 const offlineCauseSQL = `UPDATE alerts a SET detail = a.detail || jsonb_build_object(
   'offlineCause', x.cause, 'offlineEvidence', x.evidence)
 FROM (
   SELECT
     CASE WHEN u.id IS NULL OR now() - u.captured_at > interval '10 minutes' THEN 'unknown'
-         WHEN u.status = 'los' THEN 'fiber'
          WHEN u.status = 'online' THEN 'pppoe'
+         WHEN u.last_down_cause = 'dying_gasp' THEN 'power'
+         WHEN u.status = 'los' OR u.last_down_cause = 'laser_out' THEN 'fiber'
          ELSE 'onu' END AS cause,
     CASE WHEN u.id IS NULL THEN 'ONU belum dipetakan ke pelanggan ini; penyebab tidak dapat dipastikan.'
          WHEN now() - u.captured_at > interval '10 minutes' THEN 'Data OLT lebih dari 10 menit; penyebab tidak dapat dipastikan.'
-         WHEN u.status = 'los' THEN 'OLT melaporkan LOS (tanpa cahaya): kabel putus atau konektor lepas.'
-           || COALESCE(' Rx terakhir ' || to_char(round(u.rx_power::numeric, 1), 'FM990.0') || ' dBm.', '')
          WHEN u.status = 'online' THEN 'ONU masih online di OLT'
            || COALESCE(' (Rx ' || to_char(round(u.rx_power::numeric, 1), 'FM990.0') || ' dBm)', '')
            || ' tetapi sesi PPPoE putus: cek modem atau akun PPPoE.'
+         WHEN u.last_down_cause = 'dying_gasp' THEN 'OLT mencatat dying gasp dari ONU sesaat sebelum putus: ONU kehilangan daya (listrik pelanggan mati atau ONT dicabut).'
+           || COALESCE(' Rx terakhir ' || to_char(round(u.rx_power::numeric, 1), 'FM990.0') || ' dBm.', '')
+         WHEN u.status = 'los' THEN 'OLT melaporkan LOS (tanpa cahaya): kabel putus atau konektor lepas.'
+           || COALESCE(' Rx terakhir ' || to_char(round(u.rx_power::numeric, 1), 'FM990.0') || ' dBm.', '')
+         WHEN u.last_down_cause = 'laser_out' THEN 'OLT mencatat ONU berhenti memancar (Laser out) tanpa dying gasp: cahaya hilang tanpa ONU melapor kehilangan daya, ciri kabel putus atau konektor lepas.'
+           || COALESCE(' Rx terakhir ' || to_char(round(u.rx_power::numeric, 1), 'FM990.0') || ' dBm.', '')
          ELSE 'ONU putus dari OLT; OLT tidak melaporkan alasannya (LOS atau mati listrik), jadi kabel putus dan listrik mati belum bisa dibedakan.'
            || COALESCE(' Rx terakhir ' || to_char(round(u.rx_power::numeric, 1), 'FM990.0') || ' dBm.', '')
          END AS evidence

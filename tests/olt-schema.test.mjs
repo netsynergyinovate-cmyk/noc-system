@@ -118,6 +118,6 @@ test("olt_onus: cascade OLT, set null pelanggan, unik, status check", () => {
   );
   assert.deepEqual(
     cfg.checks.map((k) => k.name),
-    ["olt_onus_status_check"],
+    ["olt_onus_status_check", "olt_onus_last_down_cause_check"],
   );
 });

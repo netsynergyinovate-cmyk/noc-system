@@ -378,3 +378,39 @@ test("gangguan: modem offline + redaman kritis → lapor teknisi", () => {
   const iso = formatOutage({ name: "A", code: "a", isOnline: true, opticalDbm: -20, isolir: true, updatedAt: null, unpaid: [] });
   assert.match(iso.text, /terisolir/);
 });
+
+test("keluhan langsung tanpa template: kabel kena eksavator dijawab sesuai topik, petugas diberi tahu", async () => {
+  const { deps } = makeDeps();
+  const msg = "Pak kabelnya wifi nya kenak eksavator. .";
+  assert.equal(detectIntent(msg), "outage");
+  const g = await chat(deps, guest, [msg]);
+  assert.equal(g.out[0].action, "llm", "tamu tidak langsung disuruh daftar");
+  assert.match(g.out[0].adminNotice, /KERUSAKAN FISIK.*belum terdaftar.*eksavator/);
+  assert.match(g.out[0].text, /SUDAH diteruskan/);
+  const c = await chat(deps, customer, [msg]);
+  assert.equal(c.out[0].action, "llm");
+  assert.match(c.out[0].adminNotice, /Budi \(ID budi01\), modem online/);
+  // Cerita tamu lain (>= 4 kata) juga ke model; perintah singkat tetap diarahkan daftar dengan ramah.
+  const story = await chat(deps, guest, ["internet di rumah saya mati dari pagi"]);
+  assert.equal(story.out[0].action, "llm");
+  assert.match(story.out[0].adminNotice, /Keluhan dari/);
+  const short = await chat(deps, guest, ["restart modem"]);
+  assert.match(short.out[0].text, /DAFTAR NOMOR/);
+});
+
+test("'Ok 🙏' tanpa pertanyaan terbuka tidak dibalas; 'ya' atas pertanyaan bot tetap dijawab", async () => {
+  const { deps } = makeDeps();
+  const ack = await chat(deps, guest, ["restart modem", "Ok 🙏"]);
+  assert.equal(ack.out[1].action, "mute");
+  const ans = await chat(deps, guest, ["Ok"], {
+    session: { ...idleSession(T0), history: [{ r: "b", t: "Apakah lampu LOS merah, Kak?", at: T0.toISOString() }] },
+  });
+  assert.equal(ans.out[0].action, "llm");
+});
+
+test("paket: info belum diisi -> jawaban ramah, model tidak menebak harga", async () => {
+  const { deps } = makeDeps({ config: { brand: "", paymentInfo: "", packageInfo: "" } });
+  const { out } = await chat(deps, guest, ["1"]);
+  assert.equal(out[0].action, "reply");
+  assert.match(out[0].text, /Paket Internet[\s\S]*ADMIN/);
+});

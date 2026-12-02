@@ -32,7 +32,7 @@ OWNER_PREFIX = "[owner reply] "
 NOC_TIMEOUT_S = 120  # ganti WiFi menunggu modem membaca ulang nilai (2 band)
 LLM_TIMEOUT_S = 60
 SOUL = (Path(__file__).with_name("soul.md")).read_text(encoding="utf-8")
-FAIL_TEXT = "Maaf Kak, sistem kami sedang ada kendala. Coba lagi sebentar, atau ketik *ADMIN* untuk dibantu petugas. 🙏"
+FAIL_TEXT = "🙏 Pesan Kakak sudah kami terima dan kami teruskan ke petugas. Mohon ditunggu sebentar ya, Kak, kami balas secepatnya. 😊"
 
 _locks: dict[str, asyncio.Lock] = {}
 _tasks: set[asyncio.Task] = set()
@@ -450,10 +450,19 @@ async def _handle(adapter: Any, chat: str, payload: dict[str, Any]) -> None:
         if action == "reply" and res.get("text"):
             await _send(adapter, chat, res["text"])
         elif action == "llm" and res.get("text"):
-            try:
-                answer = await asyncio.to_thread(_ask_model, res["text"]) or FAIL_TEXT
-            except Exception as exc:  # noqa: BLE001 - model gagal: pelanggan tetap dapat jawaban jujur
-                logger.error("bot-pelanggan: model gagal: %s", exc)
+            answer = ""
+            for attempt in range(2):  # proxy model kadang 503 sesaat: coba ulang sekali
+                try:
+                    answer = await asyncio.to_thread(_ask_model, res["text"])
+                    break
+                except Exception as exc:  # noqa: BLE001 - model gagal: pelanggan tetap dapat jawaban jujur
+                    logger.error("bot-pelanggan: model gagal (percobaan %d): %s", attempt + 1, exc)
+                    if attempt == 0:
+                        await asyncio.sleep(3)
+            if not answer:
+                # Pesan pelanggan tidak boleh hilang: teruskan ke petugas agar dibalas manual.
+                if admin and not res.get("adminNotice"):
+                    await _send(adapter, _jid(admin), f"🔔 Asisten belum bisa menjawab {payload['phone']}, mohon dibalas manual: {payload['text'][:300]}")
                 answer = FAIL_TEXT
             await _send(adapter, chat, answer)
             if answer != FAIL_TEXT:

@@ -381,7 +381,11 @@ export function llmPrompt(
         "DAFTAR NOMOR cukup ditawarkan halus di akhir agar status modem bisa dicek otomatis, bukan syarat untuk dibantu.",
     );
   }
-  if (reported) ctx.push("Laporan ini SUDAH diteruskan otomatis ke petugas/teknisi; sampaikan itu ke pelanggan.");
+  ctx.push(
+    reported
+      ? "Laporan ini SUDAH diteruskan otomatis ke petugas/teknisi (data membuktikan gangguan); sampaikan itu ke pelanggan."
+      : "Bila pesan ini keluhan gangguan: laporannya BELUM diteruskan ke petugas, jangan bilang sudah. Ajak cek dulu (lampu LOS, adaptor), dan bila memang rusak sarankan ketik ADMIN agar teknisi dijadwalkan.",
+  );
   if (config.packageInfo) ctx.push(`Info paket resmi: ${config.packageInfo}`);
   if (config.paymentInfo) ctx.push(`Cara bayar resmi: ${config.paymentInfo}`);
   // Pelanggan tidak boleh bisa memalsukan blok konteks.
@@ -703,16 +707,18 @@ async function decide(input: BotInput, deps: BotDeps): Promise<BotResult> {
   const detected = detectIntent(text);
   const intent = hard && !(detected && ACTION_INTENTS.includes(detected)) ? null : detected;
 
+  // Cerita kerusakan fisik dijawab model dengan basa-basi & cek dulu (mis. lampu LOS). Petugas hanya dikabari
+  // otomatis bila data membuktikannya (modem offline / redaman kritis); tanpa data, pelanggan diarahkan ke ADMIN.
   if (detected === "outage" && PHYSICAL.test(normalizeText(text))) {
     const f = sender.kind === "customer" ? await deps.facts(sender.customerId) : null;
-    const acct = f ? ` — ${f.name} (ID ${f.code}), modem ${f.isOnline ? "online" : "OFFLINE"}` : sender.kind === "guest" ? " (nomor belum terdaftar)" : "";
-    return toModel(f, `🔧 LAPORAN KERUSAKAN FISIK dari ${who}${acct}: ${text.slice(0, 300)}`);
+    const proven = f && (!f.isOnline || opticalLevel(f.opticalDbm) === "kritis");
+    return toModel(f, proven ? `🔧 LAPORAN KERUSAKAN FISIK dari ${who} — ${f.name} (ID ${f.code}), modem ${f.isOnline ? "online, redaman KRITIS" : "OFFLINE"}: ${text.slice(0, 300)}` : undefined);
   }
 
   // Tamu tanpa akun: cerita/keluhan dijawab sesuai topik dulu (model); perintah singkat diarahkan daftar dengan ramah.
   const needAccount = (): BotResult => {
     if (!picked && wordCount(text) >= 4)
-      return toModel(null, intent === "outage" ? `📡 Keluhan dari ${who} (nomor belum terdaftar): ${text.slice(0, 300)}` : undefined);
+      return toModel(null);
     return reply(
       "🙏 Siap, Kak! Supaya bisa kami cek langsung dari sini, nomor ini perlu dihubungkan ke akun internet Kakak dulu.\n" +
         "Ketik *DAFTAR NOMOR* lalu masukkan ID pelanggan (ada di nota/tagihan), cuma 1 menit kok. 😊\n\n" +

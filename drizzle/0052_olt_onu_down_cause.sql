@@ -1,0 +1,2 @@
+ALTER TABLE "olt_onus" ADD COLUMN "last_down_cause" text;--> statement-breakpoint
+ALTER TABLE "olt_onus" ADD CONSTRAINT "olt_onus_last_down_cause_check" CHECK ("olt_onus"."last_down_cause" in ('los', 'dying_gasp'));

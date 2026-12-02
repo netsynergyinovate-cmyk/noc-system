@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -278,5 +279,75 @@ func TestSaveOLTAlarmPostgres(t *testing.T) {
 		oltIP, pon, onu).Scan(&resolvedStatus, &endedAt)
 	if err != nil || resolvedStatus != "resolved" || endedAt == nil {
 		t.Fatalf("status setelah resolve salah: status=%s endedAt=%v err=%v", resolvedStatus, endedAt, err)
+	}
+}
+
+// Penyebab offline diambil dari alasan putus yang dilaporkan OLT, bukan ditebak.
+func TestOfflineCauseFromOLTDownCausePostgres(t *testing.T) {
+	url := os.Getenv("TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("TEST_DATABASE_URL tidak diatur; jalankan lewat npm test")
+	}
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+
+	host := fmt.Sprintf("10.253.%d.%d", time.Now().UnixNano()%250, time.Now().UnixNano()%249+1)
+	var routerID, customerID, oltID string
+	if err := pool.QueryRow(ctx, `INSERT INTO routers (name, host, username, password_enc) VALUES ('Uji sebab', $1, 'api', 'enc') RETURNING id::text`, host).Scan(&routerID); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, `INSERT INTO customers (name, pppoe_username, router_id) VALUES ('Uji sebab', $1, $2::uuid) RETURNING id::text`, "uji-sebab-"+host, routerID).Scan(&customerID); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, `INSERT INTO olts (name, host, brand, driver, username, password_enc) VALUES ('Uji sebab', $1, 'hsgq', 'hsgq-telnet', 'u', 'enc') RETURNING id::text`, host).Scan(&oltID); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		_, _ = pool.Exec(ctx, `DELETE FROM alerts WHERE customer_id = $1::uuid`, customerID)
+		_, _ = pool.Exec(ctx, `DELETE FROM olts WHERE id = $1::uuid`, oltID)
+		_, _ = pool.Exec(ctx, `DELETE FROM customers WHERE id = $1::uuid`, customerID)
+		_, _ = pool.Exec(ctx, `DELETE FROM routers WHERE id = $1::uuid`, routerID)
+	}()
+	if _, err := pool.Exec(ctx, `INSERT INTO olt_onus (olt_id, pon_index, onu_index, customer_id, status, rx_power) VALUES ($1::uuid, 1, 1, $2::uuid, 'offline', -21.3)`, oltID, customerID); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	if _, err := pool.Exec(ctx, insertActiveSQL, "offline", routerID, customerID, "critical", "Pelanggan offline", now, now, 30, `{"source":"engine"}`); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		status string
+		cause  any
+		want   string
+	}{
+		{"offline", "los", "fiber"},
+		{"offline", "dying_gasp", "power"},
+		{"offline", nil, "onu"},
+		{"los", nil, "fiber"},
+		{"online", nil, "pppoe"},
+	} {
+		if _, err := pool.Exec(ctx, `UPDATE olt_onus SET status = $2, last_down_cause = $3, captured_at = now() WHERE olt_id = $1::uuid`, oltID, tc.status, tc.cause); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, offlineCauseSQL, customerID); err != nil {
+			t.Fatal(err)
+		}
+		var got, evidence string
+		if err := pool.QueryRow(ctx, `SELECT detail->>'offlineCause', detail->>'offlineEvidence' FROM alerts WHERE customer_id = $1::uuid AND status = 'active'`, customerID).Scan(&got, &evidence); err != nil {
+			t.Fatal(err)
+		}
+		if got != tc.want {
+			t.Errorf("status=%s alasan=%v: sebab=%q, mau %q (%s)", tc.status, tc.cause, got, tc.want, evidence)
+		}
+	}
+
+	// Alasan di luar daftar ditolak database, bukan disimpan sebagai tebakan.
+	if _, err := pool.Exec(ctx, `UPDATE olt_onus SET last_down_cause = 'power' WHERE olt_id = $1::uuid`, oltID); err == nil {
+		t.Error("last_down_cause 'power' harus ditolak check constraint")
 	}
 }

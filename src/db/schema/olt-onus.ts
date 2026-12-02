@@ -17,6 +17,11 @@ import { olts } from "./olts";
 export const onuStatuses = ["online", "offline", "los"] as const;
 export type OnuStatus = (typeof onuStatuses)[number];
 
+// Alasan putus terakhir yang DILAPORKAN OLT (bukan tebakan): los = tanpa cahaya
+// (kabel putus/konektor lepas), dying_gasp = ONU kehilangan daya (listrik mati).
+export const onuDownCauses = ["los", "dying_gasp"] as const;
+export type OnuDownCause = (typeof onuDownCauses)[number];
+
 // Kondisi optik terakhir tiap ONU. Satu baris per ONU (di-upsert). Satu
 // pelanggan paling banyak punya satu ONU; ONU yang belum dipetakan ke pelanggan
 // tetap disimpan dengan customer_id kosong.
@@ -59,6 +64,9 @@ export const oltOnus = pgTable(
     offlineSince: timestamp("offline_since", { withTimezone: true }),
     // Kapan backend mengikat profil TR-069 ke ONU ini; kosong = belum.
     tr069BoundAt: timestamp("tr069_bound_at", { withTimezone: true }),
+    // Alasan putus dari OLT untuk putus yang sedang berlangsung; NULL selama
+    // online atau bila OLT tidak melaporkan alasannya (diisi poller Go).
+    lastDownCause: text("last_down_cause").$type<OnuDownCause>(),
   },
   (table) => [
     unique("olt_onus_olt_pon_onu_unique").on(
@@ -71,6 +79,10 @@ export const oltOnus = pgTable(
     check(
       "olt_onus_status_check",
       sql`${table.status} in ('online', 'offline', 'los')`,
+    ),
+    check(
+      "olt_onus_last_down_cause_check",
+      sql`${table.lastDownCause} in ('los', 'dying_gasp')`,
     ),
   ],
 );

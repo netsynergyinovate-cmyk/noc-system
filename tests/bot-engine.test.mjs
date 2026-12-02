@@ -199,19 +199,22 @@ test("pertanyaan tak dikenali atau panjang → LLM dengan konteks pengirim saja"
   assert.match(g.out[0].text, /calon pelanggan/);
 });
 
-test("admin membalas manual → bot diam 60 menit; BOT ON mengaktifkan lagi", async () => {
+test("petugas membalas dari HP → bot diam 5 menit sejak balasan terakhir petugas; BOT ON mengaktifkan lagi", async () => {
   const { deps } = makeDeps();
+  const at = (m) => new Date(T0.getTime() + m * 60_000);
   const r1 = await runBot({ phone: "62822", text: "halo pak", fromOwner: true, sender: customer, session: idleSession(T0), now: T0 }, deps);
   assert.equal(r1.action, "mute");
-  const later = new Date(T0.getTime() + 10 * 60_000);
-  const r2 = await runBot({ phone: "62822", text: "tagihan", sender: customer, session: r1.session, now: later }, deps);
-  assert.equal(r2.action, "mute");
-  const r3 = await runBot({ phone: "62822", text: "BOT ON", sender: customer, session: r2.session, now: later }, deps);
-  assert.equal(r3.action, "reply");
-  assert.equal(r3.session.pausedUntil, null);
-  const after = new Date(T0.getTime() + 61 * 60_000);
-  const r4 = await runBot({ phone: "62822", text: "tagihan", sender: customer, session: r1.session, now: after }, deps);
-  assert.equal(r4.action, "reply");
+  const r2 = await runBot({ phone: "62822", text: "tagihan", sender: customer, session: r1.session, now: at(3) }, deps);
+  assert.equal(r2.action, "mute", "masih dalam 5 menit");
+  // Petugas membalas lagi di menit 4 → jeda bergeser sampai menit 9.
+  const r3 = await runBot({ phone: "62822", text: "sebentar ya", fromOwner: true, sender: customer, session: r2.session, now: at(4) }, deps);
+  const r4 = await runBot({ phone: "62822", text: "tagihan", sender: customer, session: r3.session, now: at(8) }, deps);
+  assert.equal(r4.action, "mute");
+  const r5 = await runBot({ phone: "62822", text: "tagihan", sender: customer, session: r4.session, now: at(10) }, deps);
+  assert.equal(r5.action, "reply", "petugas diam 5 menit → bot aktif lagi");
+  const r6 = await runBot({ phone: "62822", text: "BOT ON", sender: customer, session: r1.session, now: at(1) }, deps);
+  assert.equal(r6.action, "reply");
+  assert.equal(r6.session.pausedUntil, null);
 });
 
 test("ketik 0 / admin → eskalasi, notifikasi admin, bot dijeda", async () => {
@@ -377,4 +380,40 @@ test("gangguan: modem offline + redaman kritis → lapor teknisi", () => {
   assert.match(o.notice, /KRITIS/);
   const iso = formatOutage({ name: "A", code: "a", isOnline: true, opticalDbm: -20, isolir: true, updatedAt: null, unpaid: [] });
   assert.match(iso.text, /terisolir/);
+});
+
+test("keluhan langsung tanpa template: kabel kena eksavator dijawab sesuai topik, petugas diberi tahu", async () => {
+  const { deps } = makeDeps();
+  const msg = "Pak kabelnya wifi nya kenak eksavator. .";
+  assert.equal(detectIntent(msg), "outage");
+  const g = await chat(deps, guest, [msg]);
+  assert.equal(g.out[0].action, "llm", "tamu tidak langsung disuruh daftar");
+  assert.match(g.out[0].adminNotice, /KERUSAKAN FISIK.*belum terdaftar.*eksavator/);
+  assert.match(g.out[0].text, /SUDAH diteruskan/);
+  const c = await chat(deps, customer, [msg]);
+  assert.equal(c.out[0].action, "llm");
+  assert.match(c.out[0].adminNotice, /Budi \(ID budi01\), modem online/);
+  // Cerita tamu lain (>= 4 kata) juga ke model; perintah singkat tetap diarahkan daftar dengan ramah.
+  const story = await chat(deps, guest, ["internet di rumah saya mati dari pagi"]);
+  assert.equal(story.out[0].action, "llm");
+  assert.match(story.out[0].adminNotice, /Keluhan dari/);
+  const short = await chat(deps, guest, ["restart modem"]);
+  assert.match(short.out[0].text, /DAFTAR NOMOR/);
+});
+
+test("'Ok 🙏' tanpa pertanyaan terbuka tidak dibalas; 'ya' atas pertanyaan bot tetap dijawab", async () => {
+  const { deps } = makeDeps();
+  const ack = await chat(deps, guest, ["restart modem", "Ok 🙏"]);
+  assert.equal(ack.out[1].action, "mute");
+  const ans = await chat(deps, guest, ["Ok"], {
+    session: { ...idleSession(T0), history: [{ r: "b", t: "Apakah lampu LOS merah, Kak?", at: T0.toISOString() }] },
+  });
+  assert.equal(ans.out[0].action, "llm");
+});
+
+test("paket: info belum diisi -> jawaban ramah, model tidak menebak harga", async () => {
+  const { deps } = makeDeps({ config: { brand: "", paymentInfo: "", packageInfo: "" } });
+  const { out } = await chat(deps, guest, ["1"]);
+  assert.equal(out[0].action, "reply");
+  assert.match(out[0].text, /Paket Internet[\s\S]*ADMIN/);
 });

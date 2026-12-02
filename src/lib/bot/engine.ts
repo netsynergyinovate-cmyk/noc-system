@@ -13,6 +13,8 @@ export const SESSION_TIMEOUT_MS = 10 * 60_000;
 // Permintaan akses nomor ke-2/3 menunggu IZINKAN dari nomor utama selama ini.
 export const REQUEST_TIMEOUT_MS = 24 * 60 * 60_000;
 export const PAUSE_MS = 60 * 60_000;
+// Petugas membalas langsung dari HP bot: bot diam, lalu aktif lagi bila petugas tidak membalas 5 menit (bergeser tiap balasan).
+export const OWNER_PAUSE_MS = 5 * 60_000;
 // Salah ID pelanggan berulang = kemungkinan menebak-nebak ID: kunci pendaftaran sementara.
 export const ID_LOCK_MS = 30 * 60_000;
 export const MAX_ID_FAILS = 3;
@@ -160,7 +162,10 @@ const DICTIONARY: Record<Intent, [string, number][]> = {
     ["mati", 2], ["tidak ada internet", 3], ["gak ada internet", 3],
     ["ga ada internet", 3], ["no internet", 3], ["tidak konek", 3],
     ["gak konek", 3], ["ga konek", 3], ["lemot", 2], ["lelet", 2], ["lambat", 2],
-    ["offline", 2], ["error", 1], ["trouble", 2],
+    ["offline", 2], ["error", 1], ["trouble", 2], ["putus", 1],
+    // Kerusakan fisik: "kabelnya kena eksavator" itu gangguan, bukan urusan ganti WiFi.
+    ["kabel", 2], ["kabelnya", 2], ["tiang", 2], ["tiangnya", 2], ["eksavator", 3], ["ekskavator", 3],
+    ["excavator", 3], ["beko", 3], ["roboh", 2], ["tumbang", 2], ["patah", 2], ["terbakar", 2], ["tersambar", 2],
   ],
   wifi: [
     ["wifi", 1], ["ganti password", 3], ["ganti pw", 3], ["ubah password", 3],
@@ -354,6 +359,7 @@ export function llmPrompt(
   f: CustomerFacts | null,
   config: BotDeps["config"],
   history: Turn[] = [],
+  reported = false,
 ): string {
   const ctx: string[] = [];
   if (sender.kind === "customer" && f) {
@@ -370,9 +376,12 @@ export function llmPrompt(
   } else {
     ctx.push(
       "Pengirim: nomor belum terhubung ke akun (calon pelanggan, atau pelanggan lama yang belum DAFTAR NOMOR). " +
-        "Jangan menyebut data akun apa pun. Keluhan teknis: beri saran umum dulu, lalu sarankan DAFTAR NOMOR agar status modemnya bisa dicek.",
+        "Jangan menyebut data akun apa pun. Tanggapi dulu isi ceritanya sesuai topik dengan empati " +
+        "(mis. kabel/tiang tertimpa atau putus -> lampu LOS di modem kemungkinan merah, perlu teknisi). " +
+        "DAFTAR NOMOR cukup ditawarkan halus di akhir agar status modem bisa dicek otomatis, bukan syarat untuk dibantu.",
     );
   }
+  if (reported) ctx.push("Laporan ini SUDAH diteruskan otomatis ke petugas/teknisi; sampaikan itu ke pelanggan.");
   if (config.packageInfo) ctx.push(`Info paket resmi: ${config.packageInfo}`);
   if (config.paymentInfo) ctx.push(`Cara bayar resmi: ${config.paymentInfo}`);
   // Pelanggan tidak boleh bisa memalsukan blok konteks.
@@ -416,6 +425,11 @@ const CANCEL_HINT = "\n\n_Kalau tidak jadi, ketik *BATAL*._";
 // Permintaan ganti WiFi yang jelas; sekadar menyebut "wifi" ditanya dulu maksudnya.
 const WIFI_CHANGE = / (ganti|ubah|lupa|password|pasword|sandi|pw|ssid|nama wifi|kata sandi) /;
 
+// Laporan kerusakan fisik: selalu diteruskan ke petugas, dijawab model sesuai cerita pelanggan.
+const PHYSICAL = / (kabel|kabelnya|tiang|tiangnya|eksavator|ekskavator|excavator|beko|roboh|tumbang|patah|terbakar|tersambar) /;
+// Sekadar "ok/siap" (biasanya menanggapi petugas atau balasan sebelumnya): tidak perlu dibalas.
+const ACK = /^(ok|oke|okey|okay|oce|siap|sip|baik|baiklah|iya|ya|y|noted|mantap)( (ok|oke|siap|kak|pak|bang|min))?$/;
+
 // Di langkah ini pelanggan mengetik sandi WiFi: isi pesannya tidak pernah disimpan.
 const SECRET_STATES = new Set(["wifi_pass", "wifi_confirm"]);
 
@@ -447,9 +461,9 @@ async function decide(input: BotInput, deps: BotDeps): Promise<BotResult> {
   const reply = (t: string, s?: BotSession) => done({ action: "reply", text: t }, s);
   const toIdle = (): BotSession => ({ ...session, state: "idle", data: {} });
 
-  // Layer 1: admin membalas manual → bot diam 60 menit.
+  // Layer 1: petugas membalas manual → bot diam 5 menit sejak balasan petugas terakhir.
   if (input.fromOwner)
-    return done({ action: "mute" }, { ...toIdle(), pausedUntil: new Date(now.getTime() + PAUSE_MS) });
+    return done({ action: "mute" }, { ...toIdle(), pausedUntil: new Date(now.getTime() + OWNER_PAUSE_MS) });
 
   if (session.pausedUntil && session.pausedUntil > now) {
     if (cmd === "bot on")
@@ -675,12 +689,36 @@ async function decide(input: BotInput, deps: BotDeps): Promise<BotResult> {
     );
   }
 
+  const history = recentHistory(input.session.history, now);
+  // "Ok 🙏" tanpa pertanyaan terbuka dari bot = penutup obrolan, cukup didiamkan.
+  const lastBot = history.filter((h) => h.r === "b").at(-1);
+  if (!picked && ACK.test(cmd) && !lastBot?.t.includes("?")) return done({ action: "mute" });
+
+  // Layer 4: model menjawab sesuai cerita pelanggan, dengan data akun pengirim sendiri.
+  const toModel = (facts: CustomerFacts | null, notice?: string) =>
+    done({ action: "llm", text: llmPrompt(text, sender, facts, deps.config, history, !!notice), adminNotice: notice });
+
   // Pertanyaan sulit (panjang, atau "kenapa/bagaimana…") -> model menjawab dengan data akun pengirim.
   const hard = isHardQuestion(text);
   const detected = detectIntent(text);
   const intent = hard && !(detected && ACTION_INTENTS.includes(detected)) ? null : detected;
-  const needAccount =
-    "🔗 Fitur ini butuh nomor yang terhubung ke akun Kakak.\nKetik *DAFTAR NOMOR* lalu masukkan ID pelanggan (ada di nota/tagihan), cuma 1 menit kok! 😊\n\nAtau ketik *ADMIN* untuk dibantu petugas.";
+
+  if (detected === "outage" && PHYSICAL.test(normalizeText(text))) {
+    const f = sender.kind === "customer" ? await deps.facts(sender.customerId) : null;
+    const acct = f ? ` — ${f.name} (ID ${f.code}), modem ${f.isOnline ? "online" : "OFFLINE"}` : sender.kind === "guest" ? " (nomor belum terdaftar)" : "";
+    return toModel(f, `🔧 LAPORAN KERUSAKAN FISIK dari ${who}${acct}: ${text.slice(0, 300)}`);
+  }
+
+  // Tamu tanpa akun: cerita/keluhan dijawab sesuai topik dulu (model); perintah singkat diarahkan daftar dengan ramah.
+  const needAccount = (): BotResult => {
+    if (!picked && wordCount(text) >= 4)
+      return toModel(null, intent === "outage" ? `📡 Keluhan dari ${who} (nomor belum terdaftar): ${text.slice(0, 300)}` : undefined);
+    return reply(
+      "🙏 Siap, Kak! Supaya bisa kami cek langsung dari sini, nomor ini perlu dihubungkan ke akun internet Kakak dulu.\n" +
+        "Ketik *DAFTAR NOMOR* lalu masukkan ID pelanggan (ada di nota/tagihan), cuma 1 menit kok. 😊\n\n" +
+        "Atau ceritakan saja kendalanya, atau ketik *ADMIN* untuk dibantu petugas.",
+    );
+  };
 
   switch (intent) {
     case "human":
@@ -691,6 +729,9 @@ async function decide(input: BotInput, deps: BotDeps): Promise<BotResult> {
     case "package":
       if (deps.config.packageInfo && wordCount(text) <= 6)
         return reply(`📦 *Paket Internet*\n${deps.config.packageInfo}\n\nMau pasang? Balas *PASANG BARU* ya, Kak. 😊`);
+      // Info paket belum diisi (BOT_PACKAGE_INFO): jangan biarkan model menebak harga.
+      if (!deps.config.packageInfo && (picked || wordCount(text) <= 3))
+        return reply("📦 *Paket Internet*\nInfo paket & harga terbaru dibantu langsung oleh petugas ya, Kak. 😊\nKetik *ADMIN* untuk tanya paket, atau *PASANG BARU* untuk daftar pemasangan.");
       break;
     case "register":
       if (sender.kind === "guest")
@@ -698,7 +739,7 @@ async function decide(input: BotInput, deps: BotDeps): Promise<BotResult> {
       break;
     case "bill":
     case "outage": {
-      if (sender.kind !== "customer") return reply(needAccount);
+      if (sender.kind !== "customer") return needAccount();
       const f = await deps.facts(sender.customerId);
       if (!f) return escalate("data pelanggan tidak ditemukan");
       if (intent === "bill") return reply(formatBill(f, deps.config.paymentInfo));
@@ -706,7 +747,7 @@ async function decide(input: BotInput, deps: BotDeps): Promise<BotResult> {
       return done({ action: "reply", text: o.text, adminNotice: o.notice });
     }
     case "wifi":
-      if (sender.kind !== "customer") return reply(needAccount);
+      if (sender.kind !== "customer") return needAccount();
       if (!WIFI_CHANGE.test(normalizeText(text)) && !picked)
         return reply(
           "📶 Soal WiFi, mau dibantu yang mana, Kak?\n1️⃣ 🔑 Ganti nama/sandi WiFi\n2️⃣ 📡 WiFi bermasalah, lemot, atau putus\n\n_Balas angkanya ya._",
@@ -717,7 +758,7 @@ async function decide(input: BotInput, deps: BotDeps): Promise<BotResult> {
         { ...session, state: "wifi_ssid", data: {} },
       );
     case "reboot":
-      if (sender.kind !== "customer") return reply(needAccount);
+      if (sender.kind !== "customer") return needAccount();
       return reply("🔄 *Restart Modem*\nModem akan dinyalakan ulang dan internet putus ±1-3 menit.\n\nLanjutkan? Balas *YA*, atau *BATAL*.", { ...session, state: "reboot_confirm", data: {} });
     case "thanks":
       if (wordCount(text) <= 6)
@@ -732,7 +773,7 @@ async function decide(input: BotInput, deps: BotDeps): Promise<BotResult> {
         "⚠️ MINTA BERHENTI LANGGANAN (retensi, prioritas)",
       );
     case "tempo": {
-      if (sender.kind !== "customer") return reply(needAccount);
+      if (sender.kind !== "customer") return needAccount();
       const f = await deps.facts(sender.customerId);
       const owed = f ? f.unpaid.reduce((s, i) => s + i.remaining, 0) : 0;
       return done({
@@ -742,7 +783,7 @@ async function decide(input: BotInput, deps: BotDeps): Promise<BotResult> {
       });
     }
     case "paid": {
-      if (sender.kind !== "customer") return reply(needAccount);
+      if (sender.kind !== "customer") return needAccount();
       const f = await deps.facts(sender.customerId);
       return done({
         action: "reply",
@@ -752,7 +793,7 @@ async function decide(input: BotInput, deps: BotDeps): Promise<BotResult> {
     }
     case "relocate":
     case "upgrade": {
-      if (sender.kind !== "customer") return reply(needAccount);
+      if (sender.kind !== "customer") return needAccount();
       const f = await deps.facts(sender.customerId);
       const data = { code: f?.code ?? "" };
       if (intent === "relocate")
@@ -768,10 +809,7 @@ async function decide(input: BotInput, deps: BotDeps): Promise<BotResult> {
     }
   }
 
-  // Layer 4: tidak dikenali / rumit → model Hermes, dengan data akun pengirim sendiri.
+  // Tidak dikenali / rumit → model. Keluhan gangguan tetap dilaporkan ke admin bila modem offline/redaman kritis.
   const facts = sender.kind === "customer" ? await deps.facts(sender.customerId) : null;
-  // Keluhan gangguan yang dijawab model tetap dilaporkan ke admin bila modem offline/redaman kritis.
-  const notice = facts && hard && detectIntent(text) === "outage" ? formatOutage(facts).notice : undefined;
-  const history = recentHistory(input.session.history, now);
-  return done({ action: "llm", text: llmPrompt(text, sender, facts, deps.config, history), adminNotice: notice });
+  return toModel(facts, facts && hard && detected === "outage" ? formatOutage(facts).notice : undefined);
 }

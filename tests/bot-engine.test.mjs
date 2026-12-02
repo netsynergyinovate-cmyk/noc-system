@@ -417,3 +417,9 @@ test("paket: info belum diisi -> jawaban ramah, model tidak menebak harga", asyn
   assert.equal(out[0].action, "reply");
   assert.match(out[0].text, /Paket Internet[\s\S]*ADMIN/);
 });
+
+test("kabel kena ranting/pohon = kerusakan fisik, bukan pasang baru", () => {
+  assert.equal(detectIntent("Kabel saya terkena ranting putus"), "outage");
+  assert.equal(detectIntent("pohon tumbang kena kabel"), "outage");
+  assert.equal(detectIntent("mau pasang baru dekat pohon"), "register");
+});

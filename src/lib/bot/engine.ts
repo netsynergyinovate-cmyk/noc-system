@@ -165,7 +165,7 @@ const DICTIONARY: Record<Intent, [string, number][]> = {
     ["offline", 2], ["error", 1], ["trouble", 2], ["putus", 1],
     // Kerusakan fisik: "kabelnya kena eksavator" itu gangguan, bukan urusan ganti WiFi.
     ["kabel", 2], ["kabelnya", 2], ["tiang", 2], ["tiangnya", 2], ["eksavator", 3], ["ekskavator", 3],
-    ["excavator", 3], ["beko", 3], ["roboh", 2], ["tumbang", 2], ["patah", 2], ["terbakar", 2], ["tersambar", 2],
+    ["excavator", 3], ["beko", 3], ["ranting", 2], ["pohon", 2], ["roboh", 2], ["tumbang", 2], ["patah", 2], ["terbakar", 2], ["tersambar", 2],
   ],
   wifi: [
     ["wifi", 1], ["ganti password", 3], ["ganti pw", 3], ["ubah password", 3],
@@ -426,7 +426,7 @@ const CANCEL_HINT = "\n\n_Kalau tidak jadi, ketik *BATAL*._";
 const WIFI_CHANGE = / (ganti|ubah|lupa|password|pasword|sandi|pw|ssid|nama wifi|kata sandi) /;
 
 // Laporan kerusakan fisik: selalu diteruskan ke petugas, dijawab model sesuai cerita pelanggan.
-const PHYSICAL = / (kabel|kabelnya|tiang|tiangnya|eksavator|ekskavator|excavator|beko|roboh|tumbang|patah|terbakar|tersambar) /;
+const PHYSICAL = / (kabel|kabelnya|tiang|tiangnya|eksavator|ekskavator|excavator|beko|ranting|pohon|roboh|tumbang|patah|terbakar|tersambar) /;
 // Sekadar "ok/siap" (biasanya menanggapi petugas atau balasan sebelumnya): tidak perlu dibalas.
 const ACK = /^(ok|oke|okey|okay|oce|siap|sip|baik|baiklah|iya|ya|y|noted|mantap)( (ok|oke|siap|kak|pak|bang|min))?$/;
 

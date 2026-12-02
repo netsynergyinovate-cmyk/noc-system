@@ -44,8 +44,9 @@ type OnuStats struct {
 	// State: "online", "offline", atau "los" (kabel putus / tidak ada sinyal).
 	// Kosong dibaca dari IsOnline (driver lama).
 	State string
-	// DownCause: alasan putus terakhir yang dilaporkan OLT, "los" atau
-	// "dying_gasp"; kosong bila OLT tidak melaporkannya. Diabaikan saat online.
+	// DownCause: alasan putus yang dilaporkan OLT untuk putus yang sedang
+	// berlangsung, "dying_gasp" atau "laser_out"; kosong bila tidak diketahui.
+	// Diabaikan saat online.
 	DownCause string
 }
 

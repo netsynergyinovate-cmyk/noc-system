@@ -1,5 +1,5 @@
 {
-  "id": "d2581c4f-15e9-4b26-af17-eb2ce62862fd",
+  "id": "3894016d-6254-4e7b-b2e8-f95426319044",
   "prevId": "fc337c93-a764-4785-b1e3-2bff9ca9fd34",
   "version": "7",
   "dialect": "postgresql",
@@ -1134,7 +1134,7 @@
         },
         "olt_onus_last_down_cause_check": {
           "name": "olt_onus_last_down_cause_check",
-          "value": "\"olt_onus\".\"last_down_cause\" in ('los', 'dying_gasp')"
+          "value": "\"olt_onus\".\"last_down_cause\" in ('dying_gasp', 'laser_out')"
         }
       },
       "isRLSEnabled": false

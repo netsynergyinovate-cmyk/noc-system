@@ -101,10 +101,10 @@ func TestUpsertOnuWritesOLTDownCauseOnlyWhileOffline(t *testing.T) {
 		want any
 	}{
 		{OnuStats{PonIndex: 1, OnuIndex: 2, DownCause: "dying_gasp"}, "dying_gasp"},
-		{OnuStats{PonIndex: 1, OnuIndex: 2, State: "los", DownCause: "los"}, "los"},
+		{OnuStats{PonIndex: 1, OnuIndex: 2, State: "offline", DownCause: "laser_out"}, "laser_out"},
 		{OnuStats{PonIndex: 1, OnuIndex: 2}, nil},
 		// Alasan putus lama tidak berlaku lagi saat ONU sudah online.
-		{OnuStats{PonIndex: 1, OnuIndex: 2, IsOnline: true, DownCause: "los"}, nil},
+		{OnuStats{PonIndex: 1, OnuIndex: 2, IsOnline: true, DownCause: "laser_out"}, nil},
 	} {
 		db := &recExec{}
 		if err := NewPGWriter(db).UpsertOnu(context.Background(), "olt-1", tc.s); err != nil {

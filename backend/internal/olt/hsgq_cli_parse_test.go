@@ -121,3 +121,85 @@ func TestParsersIgnoreGarbageAndEmpty(t *testing.T) {
 		t.Error("kosong tidak menghasilkan baris")
 	}
 }
+
+// Keluaran nyata HSGQ-XE08 (2 Des 2026) dari "show alarm-history keyword
+// deregister" lalu "keyword dying"; nomor history diberi ulang per keyword,
+// jadi nomor dying gasp (959) bukan urutan relatif terhadap deregister (957).
+const fixtureAlarmDeregister = `
+ vty alarm history :
+ history id      information     
+ 1022            [2026/12/02 16:01:34]  Info: ONU 2/3 90:88:a9:02:f8:40 Onu deregister, Reason:Laser out 
+ 1021            [2026/12/02 15:49:46]  Info: ONU 1/1 28:23:f5:74:40:80 Onu deregister, Reason:Laser out 
+ 1013            [2026/12/02 15:49:46]  Info: ONU 2/13 90:88:a9:05:5f:18 Onu deregister, Reason:Laser out 
+ 959             [2026/12/02 15:41:22]  Info: ONU 5/11 d0:5f:af:d3:c6:a5 Onu deregister, Reason:Laser out 
+ 957             [2026/12/02 14:55:48]  Info: ONU 2/16 98:c7:a4:5b:c3:c0 Onu deregister, Reason:Laser out 
+ 913             [2026/12/02 14:45:04]  Info: ONU 5/11 d0:5f:af:d3:c6:a5 Onu deregister, Reason:Laser out 
+ 891             [2026/12/02 14:45:02]  Info: ONU 2/16 98:c7:a4:5b:c3:c0 Onu deregister, Reason:Laser out 
+ 889             [2026/12/02 14:15:12]  Info: ONU 5/7 90:88:a9:04:0f:38 Onu deregister, Reason:Laser out 
+ 888             [2026/12/02 14:13:28]  Info: ONU 5/15 c4:cd:50:0e:a6:8c Onu deregister, Reason:Laser out 
+ 840             [2026/12/01 17:46:56]  Info: ONU 5/15 c4:cd:50:0e:a6:8c Onu deregister, Reason:Laser out 
+ 801             [2026/12/01 07:42:00]  Info: ONU 3/1 98:c7:a4:5b:8e:38 Onu deregister, Reason:Laser out 
+`
+
+const fixtureAlarmDying = `
+ vty alarm history :
+ history id      information     
+ 1003            [2026/12/02 15:49:45]  Info: ONU 1/1 28:23:f5:74:40:80 ONU dying gasp 
+ 961             [2026/12/02 15:41:21]  Info: ONU 5/11 d0:5f:af:d3:c6:a5 ONU dying gasp 
+ 959             [2026/12/02 14:55:47]  Info: ONU 2/16 98:c7:a4:5b:c3:c0 ONU dying gasp 
+ 838             [2026/12/01 17:46:55]  Info: ONU 5/15 c4:cd:50:0e:a6:8c ONU dying gasp 
+`
+
+func TestParseDownCausesPairsDyingGaspWithDeregisterByMacAndTime(t *testing.T) {
+	downs := parseDownCauses(fixtureAlarmDeregister + fixtureAlarmDying)
+	for _, tc := range []struct {
+		pon, onu int
+		want     string
+		why      string
+	}{
+		{2, 16, "dying_gasp", "dying gasp 1 dtk sebelum deregister terakhir"},
+		{5, 11, "dying_gasp", "deregister terakhir (15:41:22), bukan yang 14:45"},
+		{1, 1, "dying_gasp", "pemadaman massal 15:49"},
+		{5, 7, "laser_out", "Laser out tanpa dying gasp"},
+		{5, 15, "laser_out", "dying gasp 1 Des milik putus lama, bukan putus 2 Des"},
+		{2, 13, "laser_out", "satu-satunya ONU tanpa dying gasp di pemadaman 15:49"},
+	} {
+		if got := downs[key(tc.pon, tc.onu)].Cause; got != tc.want {
+			t.Errorf("ONU %d/%d: %q, mau %q (%s)", tc.pon, tc.onu, got, tc.want, tc.why)
+		}
+	}
+	if d := downs[key(5, 11)]; d.MAC != "D0:5F:AF:D3:C6:A5" || d.At.Format(oltTimeLayout) != "2026/12/02 15:41:22" {
+		t.Errorf("5/11 harus deregister terakhir dengan MAC besar: %+v", d)
+	}
+	if got := parseDownCauses(" 5  [2026/12/02 10:00:00]  Info: ONU 1/9 aa:bb:cc:dd:ee:ff Onu deregister, Reason:Mpcp timeout ")[key(1, 9)].Cause; got != "" {
+		t.Errorf("alasan yang belum pernah terlihat tidak boleh ditebak, got %q", got)
+	}
+}
+
+func TestDownCauseForOnlyNamesTheCurrentOutage(t *testing.T) {
+	downs := parseDownCauses(fixtureAlarmDeregister + fixtureAlarmDying)
+	rows := parseOnuInfo(`
+ 2/16    98:c7:a4:5b:c3:c0 Offline   TRUE  TRUE  2026/12/02 14:50:27      1716-ATIK MA NO-DESCRIPTI
+ 5/7     90:88:a9:04:0f:38 Offline   TRUE  TRUE  2026/12/01 19:11:12      1561-MAS PEN NO-DESCRIPTI
+ 1/1     28:23:f5:74:40:80 Online    TRUE  TRUE  2026/12/02 15:55:37      1396-BUDI SA NO-DESCRIPTI
+ 3/1     98:c7:a4:5b:8e:38 Initial   TRUE  FALSE  -                        1774-PPPoE C NO-DESCRIPTI
+ 2/3     11:22:33:44:55:66 Offline   TRUE  TRUE  2026/12/01 08:00:00      ONU02/03     NO-DESCRIPTI
+ 5/15    c4:cd:50:0e:a6:8c Offline   TRUE  TRUE  2026/12/02 14:20:00      1845-MULYONO NO-DESCRIPTI
+`)
+	want := map[[2]int]string{
+		key(2, 16): "dying_gasp", // deregister 14:55:48 sesudah registrasi 14:50:27
+		key(5, 7):  "laser_out",
+		key(1, 1):  "",           // online: alasan lama tidak berlaku
+		key(3, 1):  "",           // Initial ("-"): belum pernah terdaftar
+		key(2, 3):  "",           // slot dipakai ONU lain (MAC beda)
+		key(5, 15): "",           // deregister 14:13:28 terjadi sebelum registrasi 14:20:00
+	}
+	if len(rows) != len(want) {
+		t.Fatalf("baris onu-info: %+v", rows)
+	}
+	for _, r := range rows {
+		if got := downCauseFor(r, downs); got != want[key(r.Pon, r.Onu)] {
+			t.Errorf("ONU %d/%d: %q, mau %q", r.Pon, r.Onu, got, want[key(r.Pon, r.Onu)])
+		}
+	}
+}

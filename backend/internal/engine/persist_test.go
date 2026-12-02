@@ -325,7 +325,7 @@ func TestOfflineCauseFromOLTDownCausePostgres(t *testing.T) {
 		cause  any
 		want   string
 	}{
-		{"offline", "los", "fiber"},
+		{"offline", "laser_out", "fiber"},
 		{"offline", "dying_gasp", "power"},
 		{"offline", nil, "onu"},
 		{"los", nil, "fiber"},

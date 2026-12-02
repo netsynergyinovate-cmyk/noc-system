@@ -183,6 +183,16 @@ func collectHsgq(ctx context.Context, c cliConn) (*cliSnapshot, error) {
 	}
 	pons := parsePonInfo(ponOut)
 
+	// Alasan putus dari riwayat alarm OLT (dua perintah, < 0,2 dtk masing-masing di
+	// OLT nyata). Gagal dibaca = alasan tidak diketahui, bukan putaran gagal.
+	var alarmOut strings.Builder
+	for _, cmd := range []string{"show alarm-history keyword deregister", "show alarm-history keyword dying"} {
+		if out, err := c.run(ctx, cmd); err == nil {
+			alarmOut.WriteString(out + "\n")
+		}
+	}
+	downs := parseDownCauses(alarmOut.String())
+
 	// Bacaan optik hanya ada untuk ONU online: tanya hanya PON yang punya ONU online.
 	online := map[int]bool{}
 	for _, r := range rows {
@@ -217,6 +227,7 @@ func collectHsgq(ctx context.Context, c cliConn) (*cliSnapshot, error) {
 			MacAddress: r.MAC,
 			State:      r.Status,
 			IsOnline:   r.Status == "online",
+			DownCause:  downCauseFor(r, downs),
 		}
 		if v, ok := versions[k]; ok {
 			o.Name, o.Model = v.Name, v.Model

@@ -17,9 +17,10 @@ import { olts } from "./olts";
 export const onuStatuses = ["online", "offline", "los"] as const;
 export type OnuStatus = (typeof onuStatuses)[number];
 
-// Alasan putus terakhir yang DILAPORKAN OLT (bukan tebakan): los = tanpa cahaya
-// (kabel putus/konektor lepas), dying_gasp = ONU kehilangan daya (listrik mati).
-export const onuDownCauses = ["los", "dying_gasp"] as const;
+// Alasan putus yang DILAPORKAN OLT (riwayat alarm HSGQ, bukan tebakan):
+// dying_gasp = ONU melapor kehilangan daya sebelum putus (listrik mati);
+// laser_out = ONU berhenti memancar tanpa dying gasp (cahaya hilang: kabel/konektor).
+export const onuDownCauses = ["dying_gasp", "laser_out"] as const;
 export type OnuDownCause = (typeof onuDownCauses)[number];
 
 // Kondisi optik terakhir tiap ONU. Satu baris per ONU (di-upsert). Satu
@@ -82,7 +83,7 @@ export const oltOnus = pgTable(
     ),
     check(
       "olt_onus_last_down_cause_check",
-      sql`${table.lastDownCause} in ('los', 'dying_gasp')`,
+      sql`${table.lastDownCause} in ('dying_gasp', 'laser_out')`,
     ),
   ],
 );

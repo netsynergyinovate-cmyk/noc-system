@@ -41,6 +41,7 @@ const datasets: Record<string, { table: PgTable; omit?: readonly string[] }> = {
   "whatsapp-recipients": { table: schema.whatsappRecipients },
   "whatsapp-logs": { table: schema.whatsappLogs },
   "audit-log": { table: schema.auditLog },
+  "kasir-registrations": { table: schema.kasirRegistrations },
 };
 
 export const externalDatasetNames = Object.freeze(Object.keys(datasets));

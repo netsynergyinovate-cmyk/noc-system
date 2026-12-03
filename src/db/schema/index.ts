@@ -61,3 +61,5 @@ export * from "./wa-receipts";
 export * from "./bot-settings";
 // Cara bayar di invoice WhatsApp pelanggan.
 export * from "./payment-methods";
+// Pelanggan dari Aplikasi Kasir.
+export * from "./kasir-registrations";

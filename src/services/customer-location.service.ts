@@ -2,6 +2,7 @@ import "server-only";
 import { and, asc, eq, isNotNull, or } from "drizzle-orm";
 import { db } from "@/db";
 import { effectiveBillingStatusSql } from "./customer-isolir";
+import { customerPhonesSql } from "./customer-phones";
 import { auditLog, customers, oltOnus, olts, routers } from "@/db/schema";
 import type {
   UpdateCustomerLocationInput,
@@ -527,6 +528,7 @@ export interface CustomerMapDetail {
   id: string;
   name: string;
   pppoeUsername: string;
+  phones: string[];
   routerId: string;
   routerName: string | null;
   address: string | null;
@@ -579,6 +581,7 @@ export async function getCustomerMapDetail(
         id: customers.id,
         name: customers.name,
         pppoeUsername: customers.pppoeUsername,
+        phones: customerPhonesSql,
         routerId: customers.routerId,
         routerName: routers.name,
         address: customers.address,
@@ -617,6 +620,7 @@ export async function getCustomerMapDetail(
       id: r.id,
       name: r.name,
       pppoeUsername: r.pppoeUsername,
+      phones: r.phones,
       routerId: r.routerId,
       routerName: r.routerName ?? null,
       address: r.address,

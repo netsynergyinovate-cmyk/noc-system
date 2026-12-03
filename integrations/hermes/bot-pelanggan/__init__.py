@@ -632,7 +632,7 @@ def _read_receipt(data: bytes, mime: str) -> Optional[dict[str, Any]]:
     key = _env("GOOGLE_API_KEY") or _env("GEMINI_API_KEY")
     if not key:
         raise RuntimeError("GOOGLE_API_KEY belum diisi")
-    model = _env("NOC_BOT_VISION_MODEL", "gemini-2.5-flash")
+    model = _env("NOC_BOT_VISION_MODEL", "gemini-flash-lite-latest")  # alias: nama model lama dicabut Google (2.5-flash 404 untuk kunci baru)
     body = {
         "contents": [{"parts": [{"text": VISION_PROMPT}, {"inline_data": {"mime_type": mime, "data": base64.b64encode(data).decode()}}]}],
         "generationConfig": {"responseMimeType": "application/json", "temperature": 0},
@@ -664,13 +664,19 @@ async def _handle_image(adapter: Any, chat: str, payload: dict[str, Any], path: 
     """Gambar dari pelanggan: bukti transfer -> /api/bot/payment-proof; gambar lain -> alur pesan biasa."""
     admin = _env("NOC_BOT_ADMIN_CHAT") or _env("WHATSAPP_HOME_CHANNEL")
     data = Path(path).read_bytes()
-    try:
-        read = await asyncio.to_thread(_read_receipt, data, mime)
-    except Exception as exc:  # noqa: BLE001 - model gagal: petugas diberi tahu, pesan tetap diproses biasa
-        logger.error("bot-pelanggan: gambar dari %s gagal dibaca: %s", payload["phone"], exc)
-        if admin:
-            await _send(adapter, _jid(admin), f"🔔 Gambar dari {payload['phone']} gagal dibaca otomatis ({str(exc)[:120]}). Bila itu bukti bayar, mohon cek manual.")
-        read = None
+    read = None
+    for attempt in range(2):
+        try:
+            read = await asyncio.to_thread(_read_receipt, data, mime)
+            break
+        except Exception as exc:  # noqa: BLE001 - model gagal: petugas diberi tahu, pesan tetap diproses biasa
+            if attempt == 0 and isinstance(exc, urllib.error.HTTPError) and exc.code in (429, 503):
+                await asyncio.sleep(3)  # Gemini "high demand" biasanya sesaat: coba ulang sekali
+                continue
+            logger.error("bot-pelanggan: gambar dari %s gagal dibaca: %s", payload["phone"], exc)
+            if admin:
+                await _send(adapter, _jid(admin), f"🔔 Gambar dari {payload['phone']} gagal dibaca otomatis ({str(exc)[:120]}). Bila itu bukti bayar, mohon cek manual.")
+            break
     if read is None:
         await _handle(adapter, chat, payload)
         return

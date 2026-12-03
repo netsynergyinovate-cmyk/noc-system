@@ -200,6 +200,8 @@ type Intent =
 // Permintaan yang butuh tindak lanjut petugas: tetap ditangani rule (dicatat & diteruskan) walau
 // ditanyakan dengan kalimat tanya ("bagaimana kalau saya mau pindah rumah?").
 const ACTION_INTENTS: Intent[] = ["human", "cancel", "relocate", "upgrade", "tempo", "paid"];
+// Data modem/pemakaian dijawab rule walau ditanyakan dengan kalimat tanya: datanya sudah lengkap, model tidak perlu.
+const DATA_INTENTS: Intent[] = ["ont", "devices", "usage"];
 
 // Kamus sinonim berbobot (Layer 2). Frasa dicocokkan per kata utuh setelah normalisasi.
 const DICTIONARY: Record<Intent, [string, number][]> = {
@@ -667,6 +669,36 @@ const PHYSICAL = / (kabel|kabelnya|tiang|tiangnya|eksavator|ekskavator|excavator
 // Sekadar "ok/siap" (biasanya menanggapi petugas atau balasan sebelumnya): tidak perlu dibalas.
 const ACK = /^(ok|oke|okey|okay|oce|siap|sip|baik|baiklah|iya|ya|y|noted|mantap)( (ok|oke|siap|kak|pak|bang|min))?$/;
 
+const COMPLAINT = / (lemot|lelet|lambat|putus|mati|lag|ngelag|gangguan|error|lemah|hilang) /;
+const LAUGH =/^((wk)+w?k?|w?k(wk)+|(ha){2,}|(he){2,}|(hi){2,}|xixi+|awok(wok)*)$/;
+// Basa-basi tanpa isi lain (seluruh pesan). Kalimat yang memuat keluhan tetap jatuh ke intent biasa.
+const ADDR = "(?: (?:kak|min|mas|mbak|pak|bu|bang|ya|nih|dong))*";
+const SMALLTALK: [RegExp, string[]][] = [
+  [
+    new RegExp(`^(?:(?:halo|hai|hi) )?(?:(?:kak|min|pak|bu) )?(?:apa kabar|gimana kabar(?:nya)?|kabar(?:nya)? gimana|sehat)${ADDR}$`),
+    [
+      "Alhamdulillah kabar baik, Kak 😊 Semoga Kakak sekeluarga juga sehat selalu ya. 🙏",
+      "Baik, Kak, terima kasih sudah menanyakan 😊 Semoga Kakak juga sehat dan lancar aktivitasnya.",
+      "Kabar kami baik, Kak 🙏 Semoga hari Kakak juga menyenangkan ya. 😊",
+    ],
+  ],
+  [
+    new RegExp(`^(?:(?:kak|min|pak|bu) )?(?:maaf )?(?:ganggu|mengganggu|ganggu sebentar|mengganggu sebentar|maaf ganggu|permisi ganggu)${ADDR}$`),
+    [
+      "Tidak mengganggu sama sekali, Kak 😊 Silakan, kami siap bantu.",
+      "Sama sekali tidak, Kak 🙏 Silakan sampaikan saja, kami bantu.",
+      "Santai saja, Kak 😊 Kami memang di sini untuk membantu.",
+    ],
+  ],
+  [
+    new RegExp(`^(?:(?:kak|min|pak|bu) )?(?:lagi sibuk|sibuk)(?: (?:gak|nggak|ga|tidak|ndak))?${ADDR}$`),
+    [
+      "Tidak, Kak 😊 Kami selalu siap bantu, silakan.",
+      "Untuk Kakak selalu ada waktu 😊 Silakan, ada yang bisa kami bantu.",
+    ],
+  ],
+];
+
 // Di langkah ini pelanggan mengetik sandi WiFi: isi pesannya tidak pernah disimpan.
 const SECRET_STATES = new Set(["wifi_pass", "wifi_confirm"]);
 
@@ -937,6 +969,11 @@ async function decide(input: BotInput, deps: BotDeps): Promise<BotResult> {
   // "Ok 🙏" tanpa pertanyaan terbuka dari bot = penutup obrolan, cukup didiamkan.
   const lastBot = history.filter((h) => h.r === "b").at(-1);
   if (!picked && ACK.test(cmd) && !lastBot?.t.includes("?")) return done({ action: "mute" });
+  // Tawa saja ("wkwk", "hehe") tidak perlu dibalas, apalagi lewat model.
+  if (LAUGH.test(cmd)) return done({ action: "mute" });
+  // Basa-basi murni dijawab rule (bervariasi), bukan model.
+  const chit = SMALLTALK.find(([re]) => re.test(cmd));
+  if (chit) return reply(`${chit[1][seed % chit[1].length]}\n\n_Ketik *MENU* untuk melihat layanan, atau langsung tulis kebutuhan Kakak._`);
 
   // Layer 4: model menjawab sesuai cerita pelanggan, dengan data akun pengirim sendiri.
   const toModel = async (facts: CustomerFacts | null, notice?: string) => {
@@ -955,7 +992,9 @@ async function decide(input: BotInput, deps: BotDeps): Promise<BotResult> {
   // Pertanyaan sulit (panjang, atau "kenapa/bagaimana…") -> model menjawab dengan data akun pengirim.
   const hard = isHardQuestion(text);
   const detected = detectIntent(text);
-  const intent = hard && !(detected && ACTION_INTENTS.includes(detected)) ? null : detected;
+  // Pertanyaan data murni -> rule; data + keluhan ("kenapa lemot padahal yang konek sedikit") tetap dijelaskan model.
+  const ruleData = detected && DATA_INTENTS.includes(detected) && !COMPLAINT.test(normalizeText(text));
+  const intent = hard && !(detected && ACTION_INTENTS.includes(detected)) && !ruleData ? null : detected;
 
   // Cerita kerusakan fisik dijawab model dengan basa-basi & cek dulu (mis. lampu LOS). Petugas hanya dikabari
   // otomatis bila data membuktikannya (modem offline / redaman kritis); tanpa data, pelanggan diarahkan ke ADMIN.

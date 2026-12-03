@@ -539,3 +539,21 @@ test("sapaan bervariasi per pelanggan & jam, tetap sesuai waktu, stabil dalam sa
   const withExtra = phones.map((p) => opener(fri, seedOf(p, fri))).filter((t) => /Jumat berkah/.test(t));
   assert.ok(withExtra.length > 0 && withExtra.length < phones.length, "tambahan hari muncul sesekali, tidak selalu");
 });
+
+test("hemat model: basa-basi, tawa, dan pertanyaan data modem dijawab rule", async () => {
+  const { deps } = makeDeps();
+  for (const t of ["Apa kabar kak?", "gimana kabarnya min", "maaf ganggu kak", "lagi sibuk gak min"]) {
+    const r = (await chat(deps, customer, [t])).out[0];
+    assert.equal(r.action, "reply", t);
+    assert.doesNotMatch(r.text, /\?/, `${t}: basa-basi tanpa tanda tanya`);
+  }
+  assert.equal((await chat(deps, guest, ["apa kabar"])).out[0].action, "reply", "tamu juga");
+  for (const t of ["wkwkwk", "hehe", "hahaha"]) assert.equal((await chat(deps, customer, [t])).out[0].action, "mute", t);
+  // Basa-basi yang memuat keluhan tetap ditangani sebagai keluhan.
+  assert.match((await chat(deps, customer, ["apa kabar kak internet saya mati"])).out[0].text, /Cek Koneksi/);
+  // Kalimat tanya soal data modem: rule (data lengkap), bukan model.
+  const q = (await chat(deps, customer, ["kenapa banyak perangkat yang terhubung ke wifi saya"])).out[0];
+  assert.equal(q.action, "reply");
+  assert.match(q.text, /Perangkat Terhubung/);
+  assert.equal((await chat(deps, customer, ["apakah pemakaian saya bulan ini besar"])).out[0].action, "reply");
+});

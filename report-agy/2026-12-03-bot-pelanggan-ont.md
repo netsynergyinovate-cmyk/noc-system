@@ -47,3 +47,13 @@ Sapaan tidak lagi satu template. `opener()` di `engine.ts` memilih dari 4 varian
 Menu ikut memakai sapaan yang sama, dan `soul.md` meminta model memvariasikan sapaan.
 Tes: 40 nomor menghasilkan ≥3 variasi per waktu, semuanya menyebut waktunya dengan benar, dan tanpa tanda tanya.
 Hasil: 48/48 tes bot lulus, build sukses.
+
+## Revisi: hemat model (2026-12-04)
+Yang sekarang dijawab rule, bukan model:
+- basa-basi murni ("apa kabar", "maaf ganggu", "lagi sibuk gak"), dengan beberapa variasi jawaban;
+- tawa ("wkwk", "hehe"): tidak dibalas;
+- pertanyaan data modem/perangkat/pemakaian walau berbentuk kalimat tanya ("apakah pemakaian saya besar").
+
+Yang tetap ke model: keluhan yang perlu penjelasan ("kenapa lemot padahal yang konek sedikit"), cerita panjang, dan
+pertanyaan yang tidak dikenali.
+Tes: 49/49 lulus, build sukses.

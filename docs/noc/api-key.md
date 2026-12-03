@@ -41,6 +41,25 @@ Endpoint lain tetap bisa dipakai dengan key, mis. `GET /api/routers`,
 `GET /api/customers`, `GET /api/alerts`, `POST /api/alerts/{id}/handle` (key
 `read-write`).
 
+## Pelanggan dari Aplikasi Kasir
+
+Aplikasi Kasir mengirim seluruh pelanggannya (key `read-write`, akun `billing:manage`):
+
+```http
+PUT /api/v1/kasir/customers
+{ "customers": [ { "kasirId": "c-1", "name": "Budi", "phone": "0812", "address": "...",
+  "packageName": "10 Mbps", "price": 150000, "pppoeUsername": "budi@net",
+  "latitude": -6.2, "longitude": 106.8, "kasirStatus": "AKTIF" } ] }
+→ { "data": { "received": 1, "filledLocation": 0, "filledAddress": 0 } }
+```
+
+Maksimal 500 per panggilan; kirim ulang aman (upsert per `kasirId`). Disimpan di
+`kasir_registrations` dan tampil di halaman **Pelanggan dari Kasir**. Baris yang
+PPPoE-nya (tanpa `@domain`, tanpa beda huruf) cocok dengan pelanggan router
+dianggap tersambung; titik/alamat Kasir hanya mengisi pelanggan NOC yang masih
+kosong — NOC tetap sumber utama titik. Bisa ditarik lagi lewat dataset
+`kasir-registrations`.
+
 ## Yang TIDAK pernah keluar
 
 Daftar dataset ada di `src/services/external-data.service.ts`. Dibuang: kolom

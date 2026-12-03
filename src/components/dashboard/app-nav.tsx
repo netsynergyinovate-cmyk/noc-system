@@ -23,6 +23,7 @@ import {
   KeyRound,
   Server,
   Crosshair,
+  Store,
   type LucideIcon,
 } from "lucide-react";
 import { cn } from "cn";
@@ -81,6 +82,7 @@ const navCategories: NavCategory[] = [
     items: [
       { label: "Pelanggan", href: "/app/pelanggan", Icon: Users },
       { label: "Billing", href: "/app/billing", Icon: Receipt },
+      { label: "Pelanggan dari Kasir", href: "/app/pendaftaran-kasir", Icon: Store },
     ],
   },
   {

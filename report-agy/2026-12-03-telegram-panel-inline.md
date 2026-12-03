@@ -45,3 +45,10 @@ NOC:
 - Layar & pilihan panel di memori Hermes: setelah restart, tombol lama menampilkan "kedaluwarsa" -> /menu.
 - Tombol laporan jaringan/kartu bergantung pada `COMMANDS` plugin noc di server (cek ulang bila plugin noc diganti).
 - Belum: merge, deploy, salin plugin ke Hermes, agen host.
+
+## Revisi: tombol di area keyboard (permintaan pengguna)
+- Pengguna menginginkan tombol di keyboard bawah, bukan menempel di pesan. Layar kini dikirim sebagai pesan baru bertombol
+  keyboard (`reply_kb`, `is_persistent`), lalu layar lama + pesan tombol/ketikan pengguna dihapus: chat hanya berisi layar
+  terbaru. Pin dihapus (pesan layar berganti terus). Tombol inline lama tetap dilayani (diubah di tempat).
+- Bukti: `test_bot_admin.py` lulus (keyboard balasan, hapus layar lama & pesan pengguna, Batal selalu ditangkap menu).
+- `docker compose build app` lokal (commit 906cb51): sukses.

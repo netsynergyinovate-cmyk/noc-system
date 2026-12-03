@@ -1,8 +1,9 @@
-"""Panel Telegram admin: SATU pesan bertombol inline yang berganti isi, beranda ringkas, dan chat yang membersihkan diri.
+"""Panel Telegram admin: tombol di area keyboard, satu layar terbaru saja di chat, beranda ringkas, chat membersihkan diri.
 
-- Tombol inline membawa labelnya sendiri (callback_data "adm:<label>", label panjang -> hash). Menekan tombol menjalankan
-  langkah menu yang sama dengan mengetik label (`_tg_step`), lalu MENGUBAH pesan itu (editMessageText), bukan kirim baru.
-- Ketikan yang dibaca menu (cari, brand, balasan, ...) dihapus setelah dibaca; hasilnya tampil di panel.
+- Tombol keyboard mengirim labelnya; label dijalankan `_tg_step`, lalu layar baru dikirim dan layar lama + pesan tombol
+  pengguna dihapus, jadi chat hanya berisi layar terbaru (bersama keyboard-nya).
+- Tombol inline lama (callback_data "adm:<label>", label panjang -> hash) tetap dilayani: pesannya diubah di tempat.
+- Ketikan yang dibaca menu (cari, brand, balasan, ...) juga dihapus setelah dibaca.
 - Petugas kebersihan (`janitor_cycle`, tiap 10 menit) menghapus pesan lebih tua dari NOC_TG_KEEP_HOURS (bawaan 12, 1–47:
   bot hanya boleh menghapus pesan < 48 jam). Nomor pesan chat pribadi berurutan, jadi rentang di antara titik yang
   diketahui (pesan masuk, kiriman plugin ini & plugin noc) ikut terhapus. Panel aktif & berkas CSV tidak dihapus.
@@ -112,18 +113,25 @@ def label_of(data: str) -> Optional[str]:
 
 
 def keyboard(rows: list[list[str]]) -> dict[str, Any]:
+    """Tombol inline (hanya untuk pesan lama yang masih bertombol inline)."""
     return {"inline_keyboard": [[{"text": t, "callback_data": cb_data(t)} for t in r] for r in rows if r]}
 
 
+def reply_kb(rows: list[list[str]]) -> dict[str, Any]:
+    """Tombol di area keyboard (bawah kotak ketik); menekan = mengirim labelnya."""
+    return {"keyboard": [[{"text": t} for t in r] for r in rows if r], "resize_keyboard": True, "is_persistent": True,
+            "input_field_placeholder": "Pilih menu di bawah atau ketik…"}
+
+
 def send(chat: str, text: str, rows: list[list[str]]) -> Optional[int]:
-    """Pesan baru bertombol inline (notifikasi, laporan pagi). message_id dicatat untuk petugas kebersihan."""
+    """Pesan baru bertombol keyboard (notifikasi, laporan pagi). message_id dicatat untuk petugas kebersihan."""
     return _new(chat, text, rows)
 
 
 def _new(chat: str, text: str, rows: list[list[str]]) -> Optional[int]:
     body: dict[str, Any] = {"chat_id": chat, "text": _a()._cut(text)}
     if rows:
-        body["reply_markup"] = keyboard(rows)
+        body["reply_markup"] = reply_kb(rows)
     res = tg("sendMessage", **body)
     mid = res.get("message_id") if isinstance(res, dict) else None
     if mid:
@@ -132,29 +140,20 @@ def _new(chat: str, text: str, rows: list[list[str]]) -> Optional[int]:
 
 
 def show(chat: str, step: tuple, mid: Optional[int] = None, typed: Optional[int] = None) -> None:
-    """Tampilkan hasil langkah di panel: ubah pesan `mid`/panel aktif; bila tak bisa, kirim panel baru & hapus yang lama."""
+    """Tampilkan layar: kirim SATU pesan baru bertombol keyboard, lalu hapus layar lama & ketikan/tekanan tombol pengguna,
+    sehingga chat hanya berisi layar terbaru. `mid` = tombol inline di pesan lama: pesan itu diubah di tempat."""
     text, rows = step[0], step[1]
     for phone, msg in (step[2] if len(step) > 2 else []):  # pesan WA ikutan (mis. pelanggan diberi tahu sesi ditutup)
         wa_send(phone, msg)
-    c = ctx(chat)
-    fresh = c.pop("fresh", False)
+    if mid and tg("editMessageText", chat_id=chat, message_id=mid, text=_a()._cut(text), reply_markup=keyboard(rows)) is not None:
+        return
     old = _panel.get(chat)
-    target = None if fresh else (mid or old)
-    ok = bool(target) and tg("editMessageText", chat_id=chat, message_id=target, text=_a()._cut(text),
-                             reply_markup=keyboard(rows)) is not None
-    if not ok:
-        if fresh:  # buang keyboard balasan lama (menu plugin noc) dari area ketik
-            tmp = tg("sendMessage", chat_id=chat, text="⌛", reply_markup={"remove_keyboard": True})
-            if isinstance(tmp, dict):
-                tg("deleteMessage", chat_id=chat, message_id=tmp["message_id"])
-        target = _new(chat, text, rows)
-        if target:
-            tg("pinChatMessage", chat_id=chat, message_id=target, disable_notification=True)
-            if old and old != target:
-                tg("deleteMessage", chat_id=chat, message_id=old)
+    target = _new(chat, text, rows)
     if target:
         _panel[chat] = target
         _remember_panel(chat, target)
+        if old and old != target:
+            tg("deleteMessage", chat_id=chat, message_id=old)
     if typed:
         tg("deleteMessage", chat_id=chat, message_id=typed)
 
@@ -240,7 +239,7 @@ def install() -> None:
 def is_panel_text(chat: str, text: str) -> bool:
     P = _p()
     pending = _a()._await.get(chat)
-    return (text in LABELS or text in (P.LBL_HOME, P.LBL_SET, "/start", "/menu") or text.lower() == "menu"
+    return (text in LABELS or text in (P.LBL_HOME, P.LBL_SET, P.LBL_CANCEL, "/start", "/menu") or text.lower() == "menu"
             or bool(_ITEM.match(text)) or bool(pending and pending[0] in KINDS))
 
 
@@ -647,7 +646,6 @@ def step(chat: str, uid: str, role: str, text: str) -> Optional[tuple]:
     c = ctx(chat)
     if text in (P.LBL_HOME, "/start", "/menu") or text.lower() == "menu":
         A._await.pop(chat, None)
-        c["fresh"] = text != P.LBL_HOME  # perintah ketik = panel baru di bawah; tombol Menu = ganti isi panel
         return home(role)
     if text == L_REFRESH:
         return home(role)

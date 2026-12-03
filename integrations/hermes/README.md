@@ -30,6 +30,10 @@ dan hook pertama yang mengembalikan aksi menang.
 | FR-02 ganti SSID/sandi | GenieACS, WLAN 1 + WLAN 5 (best-effort) |
 | FR-04 cek gangguan | status online + redaman dari NOC; offline/kritis → notifikasi admin |
 | FR-05 restart modem | GenieACS, maks 1x / 5 menit / pelanggan |
+| Info modem (menu 5) | GenieACS (`getCpeDetail`, dibaca ulang dulu lewat `refreshCpeRealtime` ±15 dtk): model, firmware, SN, uptime, WAN/IP, RX/TX, suhu, CPU, SSID + jumlah klien, port LAN. Tanpa sandi/ACS (`src/lib/bot/ont.ts`) |
+| Perangkat terhubung (menu 6) | host aktif modem (nama, IP, WiFi/LAN). **Blokir per perangkat belum ada**: model di lapangan (FD511GW `MACFilterManagement`, GM220-S `X_CT-COM_Security.MacFilter`, ZL-2113X/F609/HG8245H tanpa daftar MAC) beda-beda dan belum diuji di unit nyata; bot mengarahkan ke ganti sandi WiFi |
+| Pemakaian (menu 7) | laju sekarang dari queue `<pppoe-USER>` router + total hari ini/7 hari/bulan ini dari `customer_traffic_samples` (perkiraan) |
+| Jawaban model | konteks memuat detail modem (cache GenieACS, tanpa baca ulang) + pemakaian, jadi model tidak lagi bilang "data tidak tampil" |
 | FR-06 pasang baru | nama, alamat, paket → notifikasi admin (belum ada tabel registrasi) |
 | FR-10 multi-nomor (maks 3) | tanpa PIN: pendaftar pertama = nomor utama (admin diberi tahu); nomor ke-2/3 aktif setelah nomor utama balas `IZINKAN <nomor>` (24 jam); 3x salah ID = kunci 30 menit |
 | FR-03, FR-07, FR-08 tempo/relokasi/upgrade, tiket | **belum** |
@@ -217,3 +221,8 @@ terpandu (tombol hapus per nomor, tombol tambah lalu ketik nomor, ✖️ Batal).
 - `patches/patch_noc_keyboard.py <path __init__.py plugin noc> write` — keyboard Telegram + tombol Pengaturan.
 - Plugin `noc`: notifikasi "Server NOC tidak terjangkau" baru dikirim bila mati >= 5 menit (`_NOC_DOWN_AFTER_S`).
 - `.env` Hermes: `WHATSAPP_DM_POLICY=pairing`, `GATEWAY_ALLOW_ALL_USERS=false`.
+- Skill `noc/noc-data-api` + `noc-pelanggan` (`/opt/data/skills`): kunci `NOC_API_KEY` read-write (akun developer), jadi
+  model di Telegram/WA pemilik BOLEH menulis (tambah nomor `POST /api/bot/phones`, tangani alert, restart modem, kirim WA)
+  setelah menyebut perubahan dan mendapat persetujuan. Aman karena gateway hanya untuk pemilik (`GATEWAY_ALLOW_ALL_USERS=false`)
+  dan chat pelanggan dicegat `bot-pelanggan` sebelum sampai ke agen. Catatan lama "read-only" di `memories/MEMORY.md` sudah
+  diganti. Backup: `SKILL.md.bak-20261204-001237`, `MEMORY.md.bak-20261204`.

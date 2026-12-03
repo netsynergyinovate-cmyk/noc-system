@@ -5,6 +5,8 @@ import {
   detectIntent,
   formatOutage,
   greeting,
+  opener,
+  seedOf,
   idleSession,
   isHardQuestion,
   runBot,
@@ -14,6 +16,19 @@ const T0 = new Date("2026-12-01T03:00:00Z");
 const customer = { kind: "customer", customerId: "c1", role: "primary" };
 const member = { kind: "customer", customerId: "c1", role: "member" };
 const guest = { kind: "guest" };
+
+const ONT = {
+  model: "CDTC FD511GW", firmware: "V1.2", serial: "CDTC1234", uptimeSeconds: 3 * 86400 + 4 * 3600,
+  lastInform: "2026-12-01T02:55:00Z", fresh: false, wanStatus: "Terhubung", wanIp: "100.64.1.2",
+  rxDbm: -20.2, txDbm: 2.1, temperatureC: 45, cpuPercent: 12,
+  wlans: [{ ssid: "RumahBudi", clients: 2, enabled: true }],
+  lan: { up: 1, total: 4 },
+  hosts: [{ name: "HP-Budi", ip: "192.168.1.2", wifi: true }, { name: "", ip: "192.168.1.3", wifi: true }, { name: "PC", ip: "192.168.1.4", wifi: false }],
+};
+const USAGE = {
+  today: { download: 3.2e9, upload: 4e8 }, last7d: { download: 21e9, upload: 2e9 }, thisMonth: { download: 2e9, upload: 1e8 },
+  since: 1764000000, live: { downloadBps: 12.3e6, uploadBps: 1.2e6, maxDownloadBps: 20e6, maxUploadBps: 20e6 }, liveError: false,
+};
 
 function makeDeps(over = {}) {
   const phones = [{ phone: "6281111111111", role: "primary" }];
@@ -48,6 +63,8 @@ function makeDeps(over = {}) {
       calls.reboot++;
       return "Reboot dikirim.";
     },
+    ont: async (_id, fresh) => ({ ...ONT, fresh }),
+    usage: async () => USAGE,
     hash: (v) => createHash("sha256").update(v).digest("hex"),
     config: { brand: "NETSI", paymentInfo: "Transfer BCA 123", packageInfo: "10 Mbps Rp150rb" },
     ...over,
@@ -239,10 +256,11 @@ test("sapaan mengikuti jam WIB dan menu bernomor sesuai jenis pengirim", async (
   assert.equal(greeting(new Date("2026-12-01T14:00:00Z")), "Selamat malam"); // 21.00 WIB
   const { deps } = makeDeps();
   const c = await runBot({ phone: "62822", text: "halo", name: "Budi", sender: customer, session: idleSession(T0), now: T0 }, deps);
-  assert.match(c.text, /Selamat pagi, Kak Budi/); // T0 = 03:00Z = 10.00 WIB
-  assert.match(c.text, /5️⃣/, "nomor utama melihat Kelola nomor");
+  assert.match(c.text, /^[^\n]*[Pp]agi, Kak Budi/); // T0 = 03:00Z = 10.00 WIB
+  assert.match(c.text, /8️⃣/, "nomor utama melihat Kelola nomor");
   const m = await runBot({ phone: "62822", text: "menu", sender: member, session: idleSession(T0), now: T0 }, deps);
-  assert.doesNotMatch(m.text, /5️⃣/, "anggota keluarga tidak");
+  assert.doesNotMatch(m.text, /8️⃣/, "anggota keluarga tidak");
+  assert.match(m.text, /7️⃣ 📊 \*Pemakaian/, "anggota tetap bisa lihat data modem");
   const g = await runBot({ phone: "62822", text: "halo", sender: guest, session: idleSession(T0), now: T0 }, deps);
   assert.match(g.text, /Pasang baru/);
 });
@@ -442,4 +460,100 @@ test("kabel kena ranting/pohon = kerusakan fisik, bukan pasang baru", () => {
   assert.equal(detectIntent("Kabel saya terkena ranting putus"), "outage");
   assert.equal(detectIntent("pohon tumbang kena kabel"), "outage");
   assert.equal(detectIntent("mau pasang baru dekat pohon"), "register");
+});
+
+test("data modem milik pelanggan: info modem, perangkat terhubung, pemakaian", async () => {
+  const freshAsked = [];
+  const { deps } = makeDeps({ ont: async (_id, fresh) => (freshAsked.push(fresh), { ...ONT, fresh }) });
+  const ont = await chat(deps, customer, ["5"]);
+  const t = ont.out[0].text;
+  assert.match(t, /Info Modem Kakak/);
+  assert.match(t, /menyala 3 hari 4 jam/);
+  assert.match(t, /CDTC FD511GW \(firmware V1\.2\)/);
+  assert.match(t, /IP 100\.64\.1\.2/);
+  assert.match(t, /-20\.2 dBm \(normal\)/);
+  assert.match(t, /Suhu modem: 45°C/);
+  assert.match(t, /\*RumahBudi\* \(2 perangkat\)/);
+  assert.match(t, /baru dibaca dari modem: 09\.55 WIB, 01\/12/);
+  assert.deepEqual(freshAsked, [true], "permintaan langsung membaca ulang modem");
+
+  const dev = (await chat(deps, customer, ["siapa saja yang konek wifi saya"])).out[0].text;
+  assert.match(dev, /Perangkat Terhubung\* \(3\)/);
+  assert.match(dev, /1\. 📶 HP-Budi · 192\.168\.1\.2/);
+  assert.match(dev, /2\. 📶 Tanpa nama/);
+  assert.match(dev, /3\. 🔌 PC/);
+  const block = (await chat(deps, customer, ["tolong blokir hp yang numpang"])).out[0].text;
+  assert.match(block, /ganti sandi WiFi/, "blokir per perangkat belum ada: arahkan ganti sandi");
+
+  const use = (await chat(deps, customer, ["7"])).out[0].text;
+  assert.match(use, /Saat ini: ⬇️ 12,3 Mbps · ⬆️ 1,2 Mbps \(batas paket 20 Mbps\)/);
+  assert.match(use, /Hari ini: ⬇️ 3,2 GB · ⬆️ 400 MB/);
+  assert.match(use, /7 hari terakhir: ⬇️ 21 GB/);
+  assert.match(use, /perkiraan/);
+});
+
+test("data modem: modem tak terbaca dijawab sopan, tamu tidak melihat data, kalimat lain tetap ke intent lama", async () => {
+  const { deps } = makeDeps({ ont: async () => "modem Kakak belum terdaftar di sistem pemantauan jarak jauh kami." });
+  const miss = (await chat(deps, customer, ["info modem"])).out[0].text;
+  assert.match(miss, /Mohon maaf, Kak, data modem belum bisa kami tampilkan saat ini: modem Kakak belum terdaftar/);
+  const g = (await chat(deps, guest, ["6"])).out[0].text;
+  assert.doesNotMatch(g, /HP-Budi/);
+  assert.equal(detectIntent("internet saya mati padahal rumah di blok c"), "outage");
+  assert.equal(detectIntent("pemakaian bulan ini berapa gb"), "usage");
+  assert.equal(detectIntent("redaman modem saya berapa"), "ont");
+});
+
+test("model menerima detail modem & pemakaian; sapaan hanya di awal obrolan", async () => {
+  const { deps } = makeDeps();
+  const r = (await chat(deps, customer, ["kenapa wifi saya lemot padahal yang konek sedikit"])).out[0];
+  assert.equal(r.action, "llm");
+  assert.match(r.text, /Detail modem: model CDTC FD511GW/);
+  assert.match(r.text, /Perangkat terhubung \(3\): HP-Budi \[WiFi\], tanpa nama \[WiFi\], PC \[LAN\]/);
+  assert.match(r.text, /Pemakaian \(perkiraan\): hari ini unduh 3,2 GB/);
+  const two = await chat(deps, customer, ["tagihan", "info modem"]);
+  assert.match(two.out[0].text, /^[^\n]*[Pp]agi[^\n]*\n\n🧾/);
+  assert.match(two.out[1].text, /^📟/, "balasan berikutnya tidak menyapa ulang");
+});
+
+test("sapaan bervariasi per pelanggan & jam, tetap sesuai waktu, stabil dalam satu jam", () => {
+  const phones = Array.from({ length: 40 }, (_, i) => `62812000000${String(i).padStart(2, "0")}`);
+  const times = { pagi: "2026-12-01T00:00:00Z", siang: "2026-12-01T06:00:00Z", sore: "2026-12-01T09:30:00Z", malam: "2026-12-01T14:00:00Z" };
+  for (const [word, iso] of Object.entries(times)) {
+    const now = new Date(iso);
+    const said = new Set(phones.map((p) => opener(now, seedOf(p, now), "Budi")));
+    assert.ok(said.size >= 3, `${word}: minimal 3 variasi, dapat ${said.size}`);
+    for (const t of said) assert.match(t, new RegExp(word, "i"), `${t} harus menyebut ${word}`);
+  }
+  const now = new Date(times.pagi);
+  const later = new Date(now.getTime() + 20 * 60_000);
+  assert.equal(seedOf("6281200000001", now), seedOf("6281200000001", later), "satu jam = sapaan sama");
+  const hours = new Set(Array.from({ length: 12 }, (_, h) => {
+    const t = new Date(now.getTime() + h * 3600_000);
+    return opener(t, seedOf("6281200000001", t), "Budi");
+  }));
+  assert.ok(hours.size >= 4, "pelanggan yang sama disapa berbeda di jam berbeda");
+  assert.match(opener(now, 0, "Budi", true), /lagi/, "pelanggan yang sudah chat hari ini disapa 'lagi'");
+  const all = Object.values(times).flatMap((t) => phones.map((p) => opener(new Date(t), seedOf(p, new Date(t)), "Budi")));
+  assert.doesNotMatch(all.join(" "), /\?/, "sapaan tanpa tanda tanya (tidak memancing balasan 'ok')");
+  const fri = new Date("2026-12-04T01:00:00Z"); // Jumat 08.00 WIB
+  const withExtra = phones.map((p) => opener(fri, seedOf(p, fri))).filter((t) => /Jumat berkah/.test(t));
+  assert.ok(withExtra.length > 0 && withExtra.length < phones.length, "tambahan hari muncul sesekali, tidak selalu");
+});
+
+test("hemat model: basa-basi, tawa, dan pertanyaan data modem dijawab rule", async () => {
+  const { deps } = makeDeps();
+  for (const t of ["Apa kabar kak?", "gimana kabarnya min", "maaf ganggu kak", "lagi sibuk gak min"]) {
+    const r = (await chat(deps, customer, [t])).out[0];
+    assert.equal(r.action, "reply", t);
+    assert.doesNotMatch(r.text, /\?/, `${t}: basa-basi tanpa tanda tanya`);
+  }
+  assert.equal((await chat(deps, guest, ["apa kabar"])).out[0].action, "reply", "tamu juga");
+  for (const t of ["wkwkwk", "hehe", "hahaha"]) assert.equal((await chat(deps, customer, [t])).out[0].action, "mute", t);
+  // Basa-basi yang memuat keluhan tetap ditangani sebagai keluhan.
+  assert.match((await chat(deps, customer, ["apa kabar kak internet saya mati"])).out[0].text, /Cek Koneksi/);
+  // Kalimat tanya soal data modem: rule (data lengkap), bukan model.
+  const q = (await chat(deps, customer, ["kenapa banyak perangkat yang terhubung ke wifi saya"])).out[0];
+  assert.equal(q.action, "reply");
+  assert.match(q.text, /Perangkat Terhubung/);
+  assert.equal((await chat(deps, customer, ["apakah pemakaian saya bulan ini besar"])).out[0].action, "reply");
 });

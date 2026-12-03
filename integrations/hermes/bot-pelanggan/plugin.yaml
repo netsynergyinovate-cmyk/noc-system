@@ -22,3 +22,15 @@ optional_env:
     description: "Nomor yang TIDAK dibalas bot (pribadi/keluarga/vendor), dipisah koma"
     prompt: "Nomor dikecualikan"
     password: false
+  - name: NOC_TG_ADMINS
+    description: "Admin Telegram selain pemilik: id:teknisi atau id:kasir, dipisah koma (dikelola dari menu Kelola admin)"
+    prompt: "Admin Telegram"
+    password: false
+  - name: NOC_HOST_SSH
+    description: "user@host agen host daftar putih (host/noc-admin.py), mis. netsi@10.0.6.1; kosong = menu server tanpa aksi"
+    prompt: "SSH agen host"
+    password: false
+  - name: NOC_HOST_SSH_KEY
+    description: "Kunci SSH agen host (bawaan /opt/data/ssh/noc-admin)"
+    prompt: "Kunci agen host"
+    password: false

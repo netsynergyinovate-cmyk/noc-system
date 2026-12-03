@@ -63,5 +63,5 @@ export const listKasirRegistrations = () =>
     })
     .from(kasirRegistrations)
     .leftJoin(customers, samePppoe)
-    .orderBy(desc(kasirRegistrations.updatedAt));
+    .orderBy(desc(kasirRegistrations.receivedAt));
 

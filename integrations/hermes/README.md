@@ -87,6 +87,26 @@ Persona model pelanggan ada di `bot-pelanggan/soul.md` (bukan `/opt/data/SOUL.md
   **Mati secara bawaan**: aktifkan dengan `NOC_BOT_INVOICE=on` di `/opt/data/.env` Hermes lalu restart gateway.
 - Keterangan invoice ikut masuk riwayat chat, jadi balasan pelanggan ("sudah ya", "berapa?") dipahami konteksnya.
 
+## Aplikasi Kasir (pengganti Watbiz)
+
+Aplikasi luar mengirim dan menerima WhatsApp lewat nomor Hermes yang sama. Nyalakan di Hermes `/opt/data/.env`:
+`NOC_KASIR=on` (lalu restart gateway). Di NOC buat API key **read-write** milik akun ber-izin `billing:manage`
+(admin/developer) di `/app/api-key`, lalu pakai `Authorization: Bearer noc_...`.
+
+| Aksi | Request | Jawaban |
+| --- | --- | --- |
+| Kirim teks | `POST /api/v1/wa/messages` `{"to":"0812...","text":"Terima kasih","ref":"NOTA-12"}` | `202 {"data":{"id","to","status":"pending",...}}` |
+| Kirim gambar/PDF | `POST /api/v1/wa/messages` `{"to":"0812...","text":"caption","media":{"base64":"<tanpa data:>","mime":"image/png","fileName":"nota.png"}}` | sama; mime `image/jpeg|png|webp`, `application/pdf`, maks 5 MB |
+| Status | `GET /api/v1/wa/messages/{id}` | `status` `pending` / `sent` / `failed` (+ `error`) |
+| Pesan masuk | `GET /api/v1/wa/inbox?after=<next terakhir>&limit=50` | `{"data":[{"id","phone","name","text","hasMedia","mediaMime","receivedAt"}],"next"}` |
+| Media masuk | `GET /api/v1/wa/inbox/{id}/media` | file biner (gambar bukti transfer, dll.) |
+
+- Hermes mengambil antrean tiap 10 detik (`/api/bot/outbox`), jeda 2 detik antar-pesan. Bridge belum tersambung =
+  ditunda tanpa dihitung gagal; gagal lain dicoba sampai 3 kali lalu `failed`. Timeout bisa membuat pesan dobel.
+- Pesan masuk = salinan SEMUA DM non-operator (pelanggan ISP juga), teks + media pertama ≤ 5 MB. Bot pelanggan tetap
+  menjawab seperti biasa; Kasir hanya membaca. Kasir menyimpan `next` dan mengirimnya lagi sebagai `after`.
+- Tabel `wa_outbox` (media dibuang setelah final) dan `wa_inbox` (belum ada pembersihan otomatis).
+
 ## Batasan
 
 - Nomor operator tidak bisa mencoba alur pelanggan (selalu ke agent operator); uji pakai nomor lain.

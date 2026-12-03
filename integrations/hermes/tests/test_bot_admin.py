@@ -410,3 +410,56 @@ pn.janitor_cycle(now, only="7")
 ids = [i for m, p in tg_calls if m == "deleteMessages" for i in p["message_ids"]]
 assert ids == list(range(31, 41)), ids
 print("admin ok")
+
+# Bukti transfer: isi struk dari Gemini dirapikan ke bentuk validator NOC; gambar lain lewat alur pesan biasa
+import asyncio, io as _io, urllib.request as _ur
+os.environ["GOOGLE_API_KEY"] = "k-test"
+gem = {"text": ""}
+def fake_urlopen(req, timeout=0):
+    assert req.full_url.endswith("gemini-2.5-flash:generateContent") and req.get_header("X-goog-api-key") == "k-test"
+    return _io.BytesIO(json.dumps({"candidates": [{"content": {"parts": [{"text": gem["text"]}]}}]}).encode())
+_ur.urlopen = fake_urlopen
+gem["text"] = json.dumps({"isReceipt": True, "success": True, "amount": "Rp250.000", "recipientName": "JEFRI AFRIANSYAH MAU",
+                          "recipientAccount": "***********2568", "senderName": "Ningsih", "bank": "SeaBank",
+                          "reference": "20261118435009860125085O7", "paidAt": "2026-11-18T15:02:33"})
+r = bp._read_receipt(b"img", "image/jpeg")
+assert r == {"success": True, "amount": 250000, "recipientName": "JEFRI AFRIANSYAH MAU", "recipientAccount": "***********2568",
+             "senderName": "Ningsih", "bank": "SeaBank", "reference": "20261118435009860125085O7", "paidAt": "2026-11-18T15:02"}, r
+gem["text"] = json.dumps({"isReceipt": True, "success": False, "amount": "250,000.00", "paidAt": "18/11/26"})
+r = bp._read_receipt(b"img", "image/jpeg")
+assert r["amount"] == 250000 and r["paidAt"] is None and r["reference"] == "" and r["success"] is False, r
+gem["text"] = '{"isReceipt": false}'
+assert bp._read_receipt(b"img", "image/jpeg") is None
+
+img = Path(tempfile.mkdtemp()) / "a.jpg"; img.write_bytes(b"jpegdata")
+class Ad:
+    def __init__(self): self.out = []
+    async def send(self, to, text): self.out.append((to, text))
+os.environ["NOC_BOT_ADMIN_CHAT"] = "62899"
+handled = []
+async def fake_handle(adapter, chat, payload): handled.append(payload)
+bp._handle = fake_handle
+calls.clear()
+_noc = bp._noc_request
+def proof_noc(m, path, body=None):
+    calls.append((m, path, body))
+    if path == "/api/bot/payment-proof":
+        return {"text": "✅ cocok", "adminNotice": "BUKTI TRANSFER terverifikasi", "done": True}
+    return {}
+bp._noc_request = proof_noc
+gem["text"] = json.dumps({"isReceipt": True, "success": True, "amount": 250000, "reference": "R123456", "paidAt": "2026-11-18T15:02"})
+ad1 = Ad()
+asyncio.run(bp._handle_image(ad1, "62811@s.whatsapp.net", {"phone": "62811", "text": "", "name": "Ningsih"}, str(img), "image/jpeg"))
+post = [b for m, p_, b in calls if p_ == "/api/bot/payment-proof"][0]
+assert post["phone"] == "62811" and post["name"] == "Ningsih" and len(post["imageHash"]) == 64 and post["read"]["amount"] == 250000, post
+assert ad1.out == [("62899@s.whatsapp.net", "🔔 BUKTI TRANSFER terverifikasi"), ("62811@s.whatsapp.net", "✅ cocok")], ad1.out
+assert ("POST", "/api/bot/history", {"phone": "62811", "text": "✅ cocok"}) in calls, "balasan dicatat di riwayat"
+gem["text"] = '{"isReceipt": false}'
+asyncio.run(bp._handle_image(Ad(), "62811@s.whatsapp.net", {"phone": "62811", "text": "modem saya"}, str(img), "image/jpeg"))
+assert handled == [{"phone": "62811", "text": "modem saya"}], "bukan struk -> alur biasa"
+os.environ.pop("GOOGLE_API_KEY")
+ad2 = Ad()
+asyncio.run(bp._handle_image(ad2, "62811@s.whatsapp.net", {"phone": "62811", "text": ""}, str(img), "image/jpeg"))
+assert "gagal dibaca otomatis" in ad2.out[0][1] and len(handled) == 2, "model gagal: petugas diberi tahu, pesan tetap diproses"
+bp._noc_request = _noc
+print("bukti transfer ok")

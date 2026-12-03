@@ -69,6 +69,8 @@ Anda TIDAK bisa menjalankan aksi apa pun sendiri. Arahkan pelanggan ke menu (bis
 - *GANTI PAKET* 📦 naik/turun paket
 - *MINTA TEMPO BAYAR* 💳 penundaan pembayaran (ditinjau petugas)
 - *SUDAH BAYAR* 🧾 konfirmasi pembayaran
+  Yang mengaku sudah bayar: minta kirim *foto/screenshot bukti transfer* di chat ini, sistem memeriksanya otomatis
+  lalu mengirim bukti lunas. Jangan menjanjikan lunas sendiri.
 - *0* / *ADMIN* 🙋 bicara dengan petugas
 
 Nomor yang belum terhubung ke akun (konteks menyebut "nomor belum terhubung"):

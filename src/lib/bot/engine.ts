@@ -155,6 +155,8 @@ export interface BotDeps {
   // string = alasan sopan bila modem tidak bisa dibaca. fresh = minta modem melapor ulang dulu.
   ont(customerId: string, fresh: boolean): Promise<OntInfo | string>;
   usage(customerId: string, live: boolean): Promise<UsageInfo>;
+  // Nomor belum terdaftar yang mengirim bukti transfer menjawab nama pendaftaran WiFi (state proof_name).
+  proofName(phone: string, text: string, claimId: string, tries: number): Promise<{ text: string; adminNotice?: string; done: boolean }>;
   hash(value: string): string;
   config: { brand: string; paymentInfo: string; packageInfo: string };
 }
@@ -860,6 +862,14 @@ async function decide(input: BotInput, deps: BotDeps): Promise<BotResult> {
       const result = await deps.changeWifi(sender.customerId, session.data.ssid || null, input.text);
       return reply(result, toIdle());
     }
+    case "proof_name": {
+      const tries = Number(session.data.tries) || 0;
+      const r = await deps.proofName(phone, text, session.data.claimId ?? "", tries);
+      return done(
+        { action: "reply", text: r.text, adminNotice: r.adminNotice },
+        r.done ? toIdle() : { ...session, data: { ...session.data, tries: String(tries + 1) } },
+      );
+    }
     case "reboot_confirm": {
       if (sender.kind !== "customer" || !["ya", "y", "iya", "ok", "oke"].includes(cmd))
         return reply(CANCEL_TEXT, toIdle());
@@ -1089,11 +1099,11 @@ async function decide(input: BotInput, deps: BotDeps): Promise<BotResult> {
       });
     }
     case "paid": {
-      if (sender.kind !== "customer") return needAccount();
-      const f = await deps.facts(sender.customerId);
+      // Foto bukti transfer dibaca otomatis (plugin Hermes -> /api/bot/payment-proof); di sini cukup diajak kirim fotonya.
+      const f = sender.kind === "customer" ? await deps.facts(sender.customerId) : null;
       return done({
         action: "reply",
-        text: "🙏 Terima kasih banyak, Kak! Pembayarannya akan kami cek.\n✅ Begitu tercatat di sistem, *bukti lunas* otomatis kami kirim ke WhatsApp ini. Kalau dalam 1x24 jam belum ada, ketik *ADMIN* ya.",
+        text: "🙏 Terima kasih banyak, Kak!\n📸 Silakan kirim *foto/screenshot bukti transfernya* di sini, langsung kami cek otomatis dan *bukti lunas* kami kirim balik ke WhatsApp ini.",
         adminNotice: `🧾 KONFIRMASI BAYAR dari ${who}${f ? ` — ${f.name} (ID ${f.code})` : ""}: ${text.slice(0, 200)}`,
       });
     }

@@ -65,6 +65,8 @@ function makeDeps(over = {}) {
     },
     ont: async (_id, fresh) => ({ ...ONT, fresh }),
     usage: async () => USAGE,
+    proofName: async (_p, text, claimId, tries) =>
+      /marsam/i.test(text) ? { text: `lunas ${claimId}`, adminNotice: "cocok", done: true } : { text: `belum ketemu ${tries}`, done: tries >= 1 },
     hash: (v) => createHash("sha256").update(v).digest("hex"),
     config: { brand: "NETSI", paymentInfo: "Transfer BCA 123", packageInfo: "10 Mbps Rp150rb" },
     ...over,
@@ -556,4 +558,22 @@ test("hemat model: basa-basi, tawa, dan pertanyaan data modem dijawab rule", asy
   assert.equal(q.action, "reply");
   assert.match(q.text, /Perangkat Terhubung/);
   assert.equal((await chat(deps, customer, ["apakah pemakaian saya bulan ini besar"])).out[0].action, "reply");
+});
+
+test("bukti bayar: diajak kirim foto; nomor baru ditanya nama sampai cocok / diteruskan", async () => {
+  const { deps } = makeDeps();
+  const pd = await chat(deps, guest, ["saya sudah transfer kak"]);
+  assert.match(pd.out[0].text, /foto\/screenshot bukti transfer/);
+  const wait = { ...idleSession(T0), state: "proof_name", data: { claimId: "c1", tries: "0" } };
+  const ok = await chat(deps, guest, ["atas nama Marsam"], { session: wait });
+  assert.equal(ok.out[0].text, "lunas c1");
+  assert.equal(ok.out[0].adminNotice, "cocok");
+  assert.equal(ok.session.state, "idle");
+  const miss = await chat(deps, guest, ["Budi", "Budi Santoso"], { session: wait });
+  assert.equal(miss.out[0].text, "belum ketemu 0");
+  assert.equal(miss.out[0].session.state, "proof_name", "masih menunggu nama");
+  assert.equal(miss.out[1].text, "belum ketemu 1");
+  assert.equal(miss.session.state, "idle", "percobaan kedua selesai (diteruskan petugas)");
+  const out = await chat(deps, guest, ["batal"], { session: wait });
+  assert.equal(out.session.state, "idle");
 });

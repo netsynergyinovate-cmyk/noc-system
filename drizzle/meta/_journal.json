@@ -365,6 +365,13 @@
       "when": 1796112976259,
       "tag": "0051_bot_session_history",
       "breakpoints": true
+    },
+    {
+      "idx": 52,
+      "version": "7",
+      "when": 1796265445232,
+      "tag": "0052_bot_invoice_notices",
+      "breakpoints": true
     }
   ]
 }

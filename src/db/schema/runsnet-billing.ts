@@ -27,6 +27,8 @@ export const runsnetCustomers = pgTable(
     ipAddress: text("ip_address"),
     macAddress: text("mac_address"),
     ipSyncedAt: timestamp("ip_synced_at", { withTimezone: true }),
+    // Nomor HP pelanggan dari detail RunsNet (62xxx), tujuan invoice WhatsApp. Server-only, tidak dikirim ke browser.
+    phone: text("phone"),
     syncedAt: timestamp("synced_at", { withTimezone: true })
       .defaultNow()
       .notNull(),

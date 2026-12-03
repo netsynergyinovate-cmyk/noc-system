@@ -1,5 +1,6 @@
 import "server-only";
 import { db } from "@/db";
+import { contactPhoneFromDetail, detailLabels } from "@/lib/bot/invoice";
 import { effectiveBillingStatus } from "@/lib/effective-billing";
 import { env } from "@/lib/env";
 import {
@@ -9,7 +10,7 @@ import {
   runsnetSyncLogs,
   customers,
 } from "@/db/schema";
-import { desc, eq, sql } from "drizzle-orm";
+import { desc, eq, getTableColumns, sql } from "drizzle-orm";
 
 const RUNSNET_URL = process.env.RUNSNET_URL || "https://app.runsnet.id";
 const RUNSNET_USERNAME =
@@ -588,6 +589,8 @@ async function runRunsnetSyncOnce() {
     // Dibatasi waktu (reverse proxy biasanya memutus permintaan sekitar 60 dtk): yang terhubung didahulukan, dan
     // batch baru tidak dimulai setelah batas habis; sisanya tetap memakai nilai lama dan dihitung di "n dari m".
     let sessionRead = 0;
+    let phonesRead = 0;
+    let sampleLabels: string[] = [];
     const ordered = [...customersData].sort(
       (a, b) =>
         Number(b.connectivity.toLowerCase() === "terhubung") -
@@ -598,17 +601,21 @@ async function runRunsnetSyncOnce() {
       await Promise.all(
         ordered.slice(i, i + 6).map(async (c) => {
           try {
-            const live = await fetchLiveWith(session, c.custId);
-            if (live === null || live === "expired") return;
+            const got = await fetchLiveWith(session, c.custId);
+            if (got === null || got === "expired") return;
             await db
               .update(runsnetCustomers)
               .set({
-                ipAddress: live.ipAddress,
-                macAddress: live.macAddress,
+                ipAddress: got.live.ipAddress,
+                macAddress: got.live.macAddress,
                 ipSyncedAt: new Date(),
+                // Nomor lama dipertahankan bila detail kali ini tidak memuat nomor.
+                ...(got.phone ? { phone: got.phone } : {}),
               })
               .where(eq(runsnetCustomers.custId, c.custId));
             sessionRead++;
+            if (got.phone) phonesRead++;
+            else if (!sampleLabels.length) sampleLabels = got.labels;
           } catch (err) {
             console.warn(
               "[RUNSNET SYNC] IP/MAC gagal diambil",
@@ -619,6 +626,9 @@ async function runRunsnetSyncOnce() {
         }),
       );
     }
+    // Label saja (tanpa nilai) supaya label kontak RunsNet yang belum dikenali bisa ditambahkan ke CONTACT_LABEL.
+    if (sessionRead > 0 && phonesRead === 0)
+      console.warn("[RUNSNET SYNC] nomor HP tidak terbaca di detail mana pun; label:", sampleLabels.join(" | "));
     // Update log sukses
     await db
       .update(runsnetSyncLogs)
@@ -858,7 +868,7 @@ const LIVE_SESSION_MS = 10 * 60_000;
 async function fetchLiveWith(
   session: string,
   custId: string,
-): Promise<RunsnetCustomerLive | null | "expired"> {
+): Promise<{ live: RunsnetCustomerLive; phone: string | null; labels: string[] } | null | "expired"> {
   try {
     const res = await fetch(
       `${RUNSNET_URL}/view/model/previewc/fungsi/pelanggan_detail.php?data1=${encodeURIComponent(custId)}`,
@@ -878,8 +888,9 @@ async function fetchLiveWith(
       .json()
       .catch(() => null);
     const html = json?.data?.data_a;
+    // phone = tujuan invoice WhatsApp (hanya disimpan saat sinkron, tidak pernah ke browser).
     return typeof html === "string" && html.includes("IP Address")
-      ? parseCustomerLive(html)
+      ? { live: parseCustomerLive(html), phone: contactPhoneFromDetail(html), labels: detailLabels(html) }
       : "expired";
   } catch {
     return null;
@@ -910,8 +921,8 @@ export async function getRunsnetCustomerLive(
     ) {
       liveSession = { id: await loginRunsnet(), at: Date.now() };
     }
-    const live = await fetchLiveWith(liveSession.id, custId);
-    if (live !== "expired") return live;
+    const got = await fetchLiveWith(liveSession.id, custId);
+    if (got !== "expired") return got?.live ?? null;
     // Jawaban tanpa isi detail: kemungkinan sesi kedaluwarsa; coba sekali lagi dengan login baru.
   }
   return null;
@@ -920,9 +931,13 @@ export async function getRunsnetCustomerLive(
 /**
  * Mengambil detail lengkap satu pelanggan (profil, invoice, dan riwayat bayar).
  */
+// Kolom yang boleh sampai ke browser: nomor HP pelanggan hanya untuk kirim invoice dari server.
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
+const { phone: _phone, ...publicCustomerColumns } = getTableColumns(runsnetCustomers);
+
 export async function getRunsnetCustomerDetail(custId: string) {
   const [customer] = await db
-    .select()
+    .select(publicCustomerColumns)
     .from(runsnetCustomers)
     .where(eq(runsnetCustomers.custId, custId));
 
@@ -953,7 +968,7 @@ export async function getRunsnetCustomers(
   offset = 0,
   statusFilter?: string,
 ) {
-  const query = db.select().from(runsnetCustomers);
+  const query = db.select(publicCustomerColumns).from(runsnetCustomers);
   if (statusFilter && statusFilter !== "all") {
     query.where(eq(runsnetCustomers.status, statusFilter));
   }

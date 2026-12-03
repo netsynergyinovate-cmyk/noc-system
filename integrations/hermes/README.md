@@ -67,6 +67,20 @@ Persona model pelanggan ada di `bot-pelanggan/soul.md` (bukan `/opt/data/SOUL.md
 - `tagihan`, `gangguan`, `wifi`, `restart` → dijawab rule (tanpa biaya model).
 - Kalimat bebas/panjang → dijawab model, memakai data akun pengirim.
 
+## Invoice PNG (pengingat H-3 & bukti lunas)
+
+- NOC memutuskan apa yang dikirim (`GET /api/bot/invoices/notices`), dari `runsnet_invoices`/`runsnet_payments`:
+  - **Pengingat**: invoice belum lunas yang jatuh tempo hari ini s.d. 3 hari lagi (WIB), pelanggan RunsNet Active/Isolir.
+  - **Bukti lunas**: invoice yang pembayarannya tercatat di RunsNet ≤ 2 hari terakhir. Bukan dari pengakuan pelanggan:
+    *SUDAH BAYAR* tetap diteruskan ke petugas, bukti lunas terkirim setelah petugas mencatat pembayaran di RunsNet.
+  - Hanya jam 08.00–20.00 WIB. Sekali per (invoice, jenis, nomor), dicatat di `bot_invoice_notices`.
+- Tujuan: nomor kontak dari detail RunsNet (`runsnet_customers.phone`, diisi sinkron RunsNet) + nomor DAFTAR NOMOR.
+- Gambar: `GET /api/bot/invoices/{kode}/image` (PNG 800×1100, `next/og`). Nama ISP = `BOT_BRAND`, cara bayar = `BOT_PAYMENT_INFO`
+  (env app di Coolify; baris dipisah `\n`, maks 6 baris; kosong = "ketik ADMIN").
+- Plugin `bot-pelanggan` mengantar tiap 10 menit lewat bridge `/send-media`, jeda 8 dtk antar-pesan, maks 40 per siklus.
+  **Mati secara bawaan**: aktifkan dengan `NOC_BOT_INVOICE=on` di `/opt/data/.env` Hermes lalu restart gateway.
+- Keterangan invoice ikut masuk riwayat chat, jadi balasan pelanggan ("sudah ya", "berapa?") dipahami konteksnya.
+
 ## Batasan
 
 - Nomor operator tidak bisa mencoba alur pelanggan (selalu ke agent operator); uji pakai nomor lain.

@@ -19,4 +19,9 @@ const code = z.string().trim().min(2).max(64);
 export const botCodeParamSchema = z.object({ code });
 export const botPhoneAddSchema = z.object({ code, phone }).strict();
 export const botHistorySchema = z.object({ phone, text: z.string().min(1).max(4000) }).strict();
+// Kode invoice RunsNet, mis. INVRT202412000123.
+export const invoiceCodeSchema = z.string().regex(/^[A-Za-z0-9_-]{3,64}$/, "Kode invoice tidak valid");
+export const botInvoiceSentSchema = z
+  .object({ invoiceCode: invoiceCodeSchema, kind: z.enum(["reminder", "paid"]), phone, caption: z.string().min(1).max(2000) })
+  .strict();
 export const botSessionActionSchema = z.object({ phone, action: z.enum(["pause", "resume"]) }).strict();

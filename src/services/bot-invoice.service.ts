@@ -9,6 +9,7 @@ import {
   runsnetCustomers,
   runsnetInvoices,
   runsnetPayments,
+  waReceipts,
 } from "@/db/schema";
 import {
   billingCycle,
@@ -21,7 +22,7 @@ import {
   type NoticeKind,
 } from "@/lib/bot/invoice";
 import { invoiceImage } from "@/lib/bot/invoice-image";
-import { invoiceToken, receiptToken, verifyInvoiceToken, verifyReceiptToken } from "@/lib/bot/invoice-verify";
+import { invoiceToken, verifyInvoiceToken } from "@/lib/bot/invoice-verify";
 import { receiptCaption } from "@/lib/bot/receipt-text";
 import type { WaReceipt } from "@/validators/wa-messages";
 import { appendBotReplyAny } from "./bot.service";
@@ -36,44 +37,52 @@ const verifySecret = () => env("BETTER_AUTH_SECRET");
 export const invoiceBranding = async () => ({ brand: env("BOT_BRAND"), paymentMethods: await listPaymentMethods() });
 
 /** Alamat verifikasi untuk QR. INVOICE_PUBLIC_URL = domain yang bisa dibuka pelanggan dari HP. */
-const verifyUrl = (token: string) =>
-  `${(env("INVOICE_PUBLIC_URL") || env("BETTER_AUTH_URL")).replace(/\/+$/, "")}/verifikasi/${token}`;
-export const invoiceVerifyUrl = (invoiceCode: string) => verifyUrl(invoiceToken(invoiceCode, verifySecret()));
+export const invoiceVerifyUrl = (invoiceCode: string) =>
+  `${(env("INVOICE_PUBLIC_URL") || env("BETTER_AUTH_URL")).replace(/\/+$/, "")}/verifikasi/${invoiceToken(invoiceCode, verifySecret())}`;
 
-// Halaman verifikasi tanpa login: "Budi Santoso" -> "Budi S."
-const maskName = (name: string) => {
-  const words = name.trim().split(/\s+/);
-  return [words[0], ...words.slice(1).map((w) => `${w[0]}.`)].join(" ");
-};
+// QR struk Kasir: kode "kr-<id wa_receipts>" bertanda tangan (lihat waReceipts).
+const RECEIPT_PREFIX = "kr-";
 
 /**
- * Data invoice untuk halaman verifikasi publik, atau null bila tanda tangan tidak cocok / invoice tidak ada.
- * Status dibaca saat dipindai (bukan saat gambar dibuat), nama disamarkan karena halaman tanpa login.
+ * Data invoice lengkap untuk halaman verifikasi publik, atau null bila tanda tangan tidak cocok / invoice tidak ada.
+ * Token tidak bisa ditebak (HMAC), jadi hanya pemegang gambar invoice yang bisa membukanya.
+ * Struk Kasir dibaca dari wa_receipts; invoice RunsNet dibaca statusnya saat dipindai.
  */
 export async function verifyInvoiceAny(token: string) {
-  const r = verifyReceiptToken(token, verifySecret());
-  if (r)
+  const code = verifyInvoiceToken(token, verifySecret());
+  if (!code) return null;
+  const brand = env("BOT_BRAND");
+  if (code.startsWith(RECEIPT_PREFIX)) {
+    const id = code.slice(RECEIPT_PREFIX.length);
+    if (!/^[0-9a-f-]{36}$/.test(id)) return null;
+    const [r] = await db.select().from(waReceipts).where(eq(waReceipts.id, id)).limit(1);
+    if (!r) return null;
     return {
       invoiceCode: r.code,
       custName: r.custName,
-      periode: null,
-      periodEnd: null,
-      dueDate: null,
+      custId: r.custId,
+      packageName: r.packageName,
+      periode: r.periode,
+      periodEnd: r.periodEnd,
+      dueDate: r.dueDate,
       amount: r.amount,
       remainingAmount: 0,
       paid: true,
-      payDate: r.payDate,
-      payMethod: r.method || null,
+      payDate: wibDate(r.paidAt),
+      paidAt: r.paidAt,
+      payMethod: r.method,
+      cashier: r.cashier,
       source: "kasir" as const,
-      brand: env("BOT_BRAND"),
+      brand,
     };
-  const code = verifyInvoiceToken(token, verifySecret());
-  if (!code) return null;
+  }
   const [inv] = await loadInvoices(new Date(), [code]);
   if (!inv) return null;
   return {
     invoiceCode: inv.invoiceCode,
-    custName: maskName(inv.custName),
+    custName: inv.custName,
+    custId: inv.custId,
+    packageName: inv.serviceProfile ?? null,
     periode: inv.periode,
     periodEnd: inv.periodEnd ?? null,
     dueDate: inv.dueDate,
@@ -81,9 +90,11 @@ export async function verifyInvoiceAny(token: string) {
     remainingAmount: inv.remainingAmount,
     paid: inv.status === "paid",
     payDate: inv.payDate,
+    paidAt: null,
     payMethod: inv.payMethod,
+    cashier: null,
     source: "billing" as const,
-    brand: env("BOT_BRAND"),
+    brand,
   };
 }
 
@@ -254,25 +265,47 @@ async function runsnetInvoiceForReceipt(custId: string) {
 }
 
 /**
- * Pesan bukti lunas dari struk Kasir (tanpa menunggu RunsNet mencatat bayarnya): teks format Kasir + gambar yang QR-nya
- * membawa isi struk bertanda tangan. Nominal/tanggal/metode dari Kasir; paket, periode, jatuh tempo dari RunsNet.
- * Gambar gagal = `skip` berisi alasannya, teks tetap ada.
+ * Pesan bukti lunas dari struk Kasir (tanpa menunggu RunsNet mencatat bayarnya): teks format Kasir + gambar.
+ * Nominal/tanggal/metode dari Kasir; paket, periode, jatuh tempo dari RunsNet. Struk disimpan di wa_receipts (QR =
+ * id-nya). Gambar gagal = `skip` berisi alasannya, teks tetap ada.
  */
 export async function receiptMessageForWa(
   r: WaReceipt,
+  phone: string,
+  userId: string,
 ): Promise<{ caption: string } & ({ code: string; base64: string } | { skip: string })> {
   const rn = r.custId ? await runsnetInvoiceForReceipt(r.custId) : undefined;
-  const caption = receiptCaption({ ...r, packageName: rn?.serviceProfile || r.packageName }, env("BOT_BRAND"));
+  const packageName = rn?.serviceProfile || r.packageName || null;
+  const caption = receiptCaption({ ...r, packageName }, env("BOT_BRAND"));
+  const row = {
+    kind: r.kind,
+    phone,
+    custId: r.custId || null,
+    custName: r.custName,
+    packageName,
+    amount: r.amount,
+    paidAt: new Date(r.paidAt),
+    method: r.method || null,
+    cashier: r.cashier || null,
+    periode: rn?.periode ?? null,
+    periodEnd: rn?.periodEnd ?? null,
+    dueDate: rn?.dueDate ?? null,
+    createdBy: userId,
+  };
+  const [saved] = await db
+    .insert(waReceipts)
+    .values({ code: r.code, ...row })
+    .onConflictDoUpdate({ target: waReceipts.code, set: row })
+    .returning({ id: waReceipts.id });
   try {
-    return { caption, ...(await receiptImage(r, rn)) };
+    return { caption, ...(await receiptImage(r, rn, packageName, saved.id)) };
   } catch (err) {
     console.error("Gambar struk Kasir gagal dibuat:", err);
     return { caption, skip: `gambar gagal dibuat: ${err instanceof Error ? err.message : err}` };
   }
 }
 
-async function receiptImage(r: WaReceipt, rn: NoticeInvoice | undefined) {
-  const payDate = wibDate(new Date(r.paidAt));
+async function receiptImage(r: WaReceipt, rn: NoticeInvoice | undefined, packageName: string | null, id: string) {
   const inv: NoticeInvoice = {
     invoiceCode: r.code,
     custId: r.custId || "-",
@@ -285,15 +318,11 @@ async function receiptImage(r: WaReceipt, rn: NoticeInvoice | undefined) {
     remainingAmount: 0,
     status: "paid",
     customerStatus: null,
-    serviceProfile: rn?.serviceProfile || r.packageName || null,
-    payDate,
+    serviceProfile: packageName,
+    payDate: wibDate(new Date(r.paidAt)),
     payMethod: r.method || null,
     phones: [],
   };
-  const token = receiptToken(
-    { code: r.code, custName: maskName(r.custName), amount: r.amount, payDate, method: r.method ?? "" },
-    verifySecret(),
-  );
-  const png = await invoiceImage(inv, { ...(await invoiceBranding()), verifyUrl: verifyUrl(token) });
+  const png = await invoiceImage(inv, { ...(await invoiceBranding()), verifyUrl: invoiceVerifyUrl(`${RECEIPT_PREFIX}${id}`) });
   return { code: r.code, base64: Buffer.from(await png.arrayBuffer()).toString("base64") };
 }

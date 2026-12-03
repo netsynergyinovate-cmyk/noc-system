@@ -15,7 +15,8 @@ export interface ReceiptText {
 }
 
 const rupiahKasir = (n: number) => `Rp ${Math.floor(n).toLocaleString("id-ID")}`;
-const wib = (iso: string) => {
+/** "03 Desember 2026 pukul 18.42 WIB" */
+export const wibDateTime = (iso: string | Date) => {
   const d = new Date(iso);
   const date = d.toLocaleDateString("id-ID", { day: "2-digit", month: "long", year: "numeric", timeZone: "Asia/Jakarta" });
   const time = d.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Jakarta" });
@@ -37,7 +38,7 @@ Bukti transfer pembayaran internet Anda telah kami terima dan *otomatis diverifi
 
 📋 *RINCIAN PEMBAYARAN:*
 • *No. Invoice:* \`${t.code}\`
-• *Waktu Verifikasi:* ${wib(t.paidAt)}
+• *Waktu Verifikasi:* ${wibDateTime(t.paidAt)}
 • *Paket Layanan:* *${pkg}*
 • *Total Tagihan:* *${rupiahKasir(t.amount)}*
 • *Metode:* Transfer WhatsApp (Verifikasi Otomatis)
@@ -58,7 +59,7 @@ Terima kasih! Pembayaran tagihan internet Anda telah berhasil kami terima dan di
 
 📋 *RINCIAN PEMBAYARAN:*
 • *No. Invoice:* \`${t.code}\`
-• *Waktu Bayar:* ${wib(t.paidAt)}
+• *Waktu Bayar:* ${wibDateTime(t.paidAt)}
 • *ID Pelanggan / PPPoE:* \`${t.custId || "-"}\`
 • *Paket Layanan:* *${pkg}*
 • *Total Dibayar:* *${rupiahKasir(t.amount)}*

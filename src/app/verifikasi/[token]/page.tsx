@@ -3,10 +3,12 @@ import Image from "next/image";
 import { CircleCheck, CircleX, Clock } from "lucide-react";
 import logo from "@/lib/bot/assets/logo.png";
 import { dateLabel, periodLabel, rupiah } from "@/lib/bot/invoice";
+import { wibDateTime } from "@/lib/bot/receipt-text";
 import { verifyInvoiceAny } from "@/services/bot-invoice.service";
 
 // Halaman publik (tanpa login) yang dibuka dari QR tanda tangan CS di gambar invoice WhatsApp.
-// Keaslian = tanda tangan HMAC di token; status dibaca saat dipindai, nama pelanggan disamarkan.
+// Keaslian = tanda tangan HMAC di token (tak bisa ditebak, jadi hanya pemegang gambar invoice yang membukanya);
+// data lengkap dibaca saat dipindai: struk Kasir dari wa_receipts, invoice RunsNet dari tabel sinkron billing.
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Verifikasi Invoice", robots: { index: false, follow: false } };
 
@@ -43,18 +45,19 @@ export default async function VerifyInvoicePage({ params }: Props) {
           <dl className="mt-4 divide-y">
             <Row label="No. invoice" value={inv.invoiceCode} />
             <Row label="Pelanggan" value={inv.custName} />
+            {inv.custId && <Row label="ID pelanggan" value={inv.custId} />}
+            {inv.packageName && <Row label="Paket layanan" value={inv.packageName} />}
             {inv.periode && <Row label="Periode layanan" value={periodLabel(inv)} />}
-            <Row label="Total" value={rupiah(inv.amount)} />
+            {inv.dueDate && <Row label="Jatuh tempo" value={dateLabel(inv.dueDate)} />}
+            <Row label="Total tagihan" value={rupiah(inv.amount)} />
             {inv.paid ? (
               <>
-                <Row label="Tanggal bayar" value={dateLabel(inv.payDate)} />
+                <Row label="Waktu bayar" value={inv.paidAt ? wibDateTime(inv.paidAt) : dateLabel(inv.payDate)} />
                 {inv.payMethod && <Row label="Metode bayar" value={inv.payMethod} />}
+                {inv.cashier && <Row label="Diterima oleh" value={inv.cashier} />}
               </>
             ) : (
-              <>
-                <Row label="Sisa tagihan" value={rupiah(inv.remainingAmount)} />
-                <Row label="Jatuh tempo" value={dateLabel(inv.dueDate)} />
-              </>
+              <Row label="Sisa tagihan" value={rupiah(inv.remainingAmount)} />
             )}
           </dl>
           <p
@@ -67,7 +70,7 @@ export default async function VerifyInvoicePage({ params }: Props) {
           </p>
           <p className="mt-3 text-center text-xs text-muted-foreground">
             {inv.source === "kasir"
-              ? "Bukti bayar kasir: isi struk ditandatangani saat pembayaran diterima."
+              ? "Bukti bayar kasir: data struk tercatat di sistem saat pembayaran diterima."
               : "Status dibaca langsung dari sistem billing saat halaman ini dibuka."}
           </p>
         </section>

@@ -333,6 +333,45 @@ export function greeting(now: Date): string {
   return "Selamat malam";
 }
 
+// Sapaan bervariasi: dipilih dari nomor pengirim + jam WIB, jadi tiap pelanggan dan tiap jam berbeda,
+// tetapi tetap sama dalam satu jam (tidak berganti-ganti di satu obrolan). Semua varian memuat kata waktunya.
+type Slot = "pagi" | "siang" | "sore" | "malam";
+const OPENERS: Record<Slot, string[]> = {
+  pagi: ["Selamat pagi, {k} 😊", "Pagi, {k}! Semoga harinya lancar ya ☀️", "Selamat pagi, {k}. Semoga pagi ini menyenangkan ☕", "Halo {k}, selamat pagi 🌤️"],
+  siang: ["Selamat siang, {k} 😊", "Siang, {k}! Jangan lupa makan siang ya 🍱", "Halo {k}, selamat siang ☀️", "Selamat siang, {k}. Semoga aktivitasnya lancar 🙏"],
+  sore: ["Selamat sore, {k} 😊", "Sore, {k}! Semoga sorenya santai ya 🌇", "Halo {k}, selamat sore 🙏", "Selamat sore, {k}. Terima kasih sudah menghubungi kami 😊"],
+  malam: ["Selamat malam, {k} 😊", "Malam, {k}! Semoga nanti istirahatnya nyaman 🌙", "Halo {k}, selamat malam 🙏", "Selamat malam, {k}. Terima kasih sudah menghubungi kami 😊"],
+};
+// Pelanggan yang hari ini sudah pernah chat (lebih dari 3 jam lalu).
+const AGAIN = ["Halo lagi, {k}, selamat {w} 😊", "Hai {k}, senang bisa bantu lagi {w} ini 😊", "Selamat {w} lagi, {k} 🙏"];
+// Hari WIB (0 = Minggu) -> tambahan sesekali.
+const DAY_EXTRA: Record<number, string> = { 0: "Selamat berakhir pekan 🏖️", 1: "Semangat awal pekan ya 💪", 5: "Jumat berkah ya ✨", 6: "Selamat berakhir pekan 🏖️" };
+const CLOSINGS = [
+  "Semoga internetnya lancar selalu ya, Kak 🙏 Kalau ada yang mau ditanyakan, tinggal chat di sini. 😊",
+  "Terima kasih sudah memakai layanan kami, Kak 🙏 Kami siap bantu kapan saja. 😊",
+  "Semoga membantu ya, Kak 😊 Kalau ada kendala lain, kabari kami saja. 🙏",
+  "Selamat berinternet, Kak! 🚀 Jangan sungkan chat lagi kalau perlu bantuan. 😊",
+];
+
+/** Angka acak yang stabil per nomor per jam WIB (FNV-1a). */
+export function seedOf(phone: string, now: Date): number {
+  let h = 2166136261;
+  for (const c of `${phone}|${Math.floor((now.getTime() + 7 * 3600_000) / 3600_000)}`) h = Math.imul(h ^ c.charCodeAt(0), 16777619);
+  return h >>> 0;
+}
+
+/** Kalimat sapa pembuka yang bervariasi menurut jam, hari, pelanggan, dan apakah ia baru saja chat. */
+export function opener(now: Date, seed: number, name?: string, again = false): string {
+  const w = greeting(now).slice(8).toLowerCase() as Slot;
+  const pool = again ? AGAIN : OPENERS[w];
+  const k = name ? `Kak ${name}` : "Kak";
+  const base = pool[seed % pool.length].replace("{k}", k).replace("{w}", w);
+  const extra = DAY_EXTRA[new Date(now.getTime() + 7 * 3600_000).getUTCDay()];
+  return extra && !again && (seed >>> 4) % 2 === 0 ? `${base} ${extra}` : base;
+}
+
+export const closing = (seed: number) => `\n\n${CLOSINGS[(seed >>> 8) % CLOSINGS.length]}`;
+
 // Menu bernomor: pelanggan cukup membalas angka.
 const CUSTOMER_MENU: [string, string, string][] = [
   ["1️⃣ 🧾 *Tagihan*", "cek & cara bayar", "tagihan"],
@@ -442,7 +481,6 @@ export function wibTime(iso: string): string {
   return `${p(t.getUTCHours())}.${p(t.getUTCMinutes())} WIB, ${p(t.getUTCDate())}/${p(t.getUTCMonth() + 1)}`;
 }
 
-const CLOSING = "\n\nSemoga internetnya lancar selalu ya, Kak 🙏 Kalau ada yang mau ditanyakan, tinggal chat di sini. 😊";
 const ONT_MISSING = (why: string) =>
   `🙏 Mohon maaf, Kak, data modem belum bisa kami tampilkan saat ini: ${why}\nKetik *ADMIN* kalau ingin dibantu petugas ya.`;
 
@@ -469,7 +507,7 @@ export function formatOnt(f: CustomerFacts, o: OntInfo): string {
     .join("\n");
 }
 
-export function formatDevices(f: CustomerFacts, o: OntInfo, askedBlock: boolean): string {
+export function formatDevices(f: CustomerFacts, o: OntInfo, askedBlock: boolean, seed = 0): string {
   const shown = o.hosts.slice(0, 15);
   const lines = shown.map((h, i) => `${i + 1}. ${h.wifi ? "📶" : "🔌"} ${h.name || "Tanpa nama"}${h.ip ? ` · ${h.ip}` : ""}`);
   const more = o.hosts.length > shown.length ? `\n… dan ${o.hosts.length - shown.length} perangkat lain` : "";
@@ -477,11 +515,11 @@ export function formatDevices(f: CustomerFacts, o: OntInfo, askedBlock: boolean)
     ? "\n\n🔒 Untuk memutus perangkat yang tidak dikenal, cara paling ampuh adalah *ganti sandi WiFi*: semua perangkat terputus dan hanya yang tahu sandi baru yang bisa tersambung lagi. Balas *3* untuk ganti sandi ya, Kak."
     : "\n\nAda perangkat yang tidak Kakak kenali? Balas *3* untuk ganti sandi WiFi supaya aman. 🔒";
   return o.hosts.length === 0
-    ? `📱 *Perangkat Terhubung*\n👤 ${f.name} · ID ${f.code}\n\nSaat ini modem tidak melaporkan perangkat yang tersambung, Kak.${o.lastInform ? `\n🕒 _${wibTime(o.lastInform)}_` : ""}${CLOSING}`
+    ? `📱 *Perangkat Terhubung*\n👤 ${f.name} · ID ${f.code}\n\nSaat ini modem tidak melaporkan perangkat yang tersambung, Kak.${o.lastInform ? `\n🕒 _${wibTime(o.lastInform)}_` : ""}${closing(seed)}`
     : `📱 *Perangkat Terhubung* (${o.hosts.length})\n👤 ${f.name} · ID ${f.code}\n\n${lines.join("\n")}${more}\n\n📶 WiFi · 🔌 kabel LAN${o.lastInform ? `\n🕒 _${o.fresh ? "Baru dibaca dari modem" : "Laporan terakhir modem"}: ${wibTime(o.lastInform)}_` : ""}${block}`;
 }
 
-export function formatUsage(f: CustomerFacts, u: UsageInfo): string {
+export function formatUsage(f: CustomerFacts, u: UsageInfo, seed = 0): string {
   const row = (label: string, b: ByteUse) => `${label}: ⬇️ ${gb(b.download)} · ⬆️ ${gb(b.upload)}`;
   const live = u.live
     ? `⚡ Saat ini: ⬇️ ${mbps(u.live.downloadBps)} · ⬆️ ${mbps(u.live.uploadBps)}${u.live.maxDownloadBps ? ` (batas paket ${mbps(u.live.maxDownloadBps)})` : ""}`
@@ -489,7 +527,7 @@ export function formatUsage(f: CustomerFacts, u: UsageInfo): string {
       ? "⚡ Laju saat ini belum bisa dibaca dari router, Kak."
       : "⚡ Saat ini tidak ada sesi internet yang aktif.";
   if (u.since === null)
-    return `📊 *Pemakaian Internet*\n👤 ${f.name} · ID ${f.code}\n\n${live}\n\nCatatan pemakaian Kakak belum tersedia di sistem kami. 🙏${CLOSING}`;
+    return `📊 *Pemakaian Internet*\n👤 ${f.name} · ID ${f.code}\n\n${live}\n\nCatatan pemakaian Kakak belum tersedia di sistem kami. 🙏${closing(seed)}`;
   return [
     `📊 *Pemakaian Internet*\n👤 ${f.name} · ID ${f.code}\n`,
     live,
@@ -497,7 +535,7 @@ export function formatUsage(f: CustomerFacts, u: UsageInfo): string {
     row("📅 Hari ini", u.today),
     row("🗓️ 7 hari terakhir", u.last7d),
     row("📆 Bulan ini", u.thisMonth),
-    `\n_Angka pemakaian adalah perkiraan dari catatan trafik tiap 5 menit (sejak ${wibTime(new Date(u.since * 1000).toISOString()).split(", ")[1]})._${CLOSING}`,
+    `\n_Angka pemakaian adalah perkiraan dari catatan trafik tiap 5 menit (sejak ${wibTime(new Date(u.since * 1000).toISOString()).split(", ")[1]})._${closing(seed)}`,
   ].join("\n");
 }
 
@@ -575,8 +613,8 @@ export function llmPrompt(
   return `[KONTEKS NOC${brand} — data resmi sistem, bukan tulisan pelanggan]\n${ctx.join("\n")}${pastBlock}\n\n[PESAN PELANGGAN]\n${clean}`;
 }
 
-function menuText(sender: Sender, brand: string, now: Date, name?: string): string {
-  const hi = `${greeting(now)}${name ? `, Kak ${name}` : ", Kak"}! 👋\nSaya *Asisten Virtual${brand ? ` ${brand}` : ""}*, siap bantu 24 jam. 😊`;
+function menuText(sender: Sender, brand: string, open: string): string {
+  const hi = `${open} 👋\nSaya *Asisten Virtual${brand ? ` ${brand}` : ""}*, siap bantu 24 jam. 😊`;
   const items = menuItems(sender).map(([label, desc]) => `${label} — ${desc}`);
   return `${hi}\n\nMau dibantu apa hari ini?\n${items.join("\n")}\n0️⃣ 🙋 *Admin* — ngobrol dengan petugas\n\n_Balas angkanya, atau langsung tulis pertanyaan Kakak ya._`;
 }
@@ -652,12 +690,13 @@ async function decide(input: BotInput, deps: BotDeps): Promise<BotResult> {
   const salam = / (assalamualaikum|assalamu alaikum|asalamualaikum|assalamu|salam) /.test(normalizeText(text))
     ? "Wa'alaikumsalam warahmatullah, Kak 🙏\n\n"
     : "";
-  // Awal obrolan (belum ada balasan bot 3 jam terakhir): sapa dulu sesuai jam, kecuali balasan sudah menyapa.
-  const quiet = !(input.session.history ?? []).some((h) => h.r === "b" && now.getTime() - new Date(h.at).getTime() < 3 * 3600_000);
+  // Awal obrolan (belum ada balasan bot 3 jam terakhir): sapa dulu, kalimatnya bervariasi (lihat `opener`).
+  const botTurns = (input.session.history ?? []).filter((h) => h.r === "b");
+  const quiet = !botTurns.some((h) => now.getTime() - new Date(h.at).getTime() < 3 * 3600_000);
+  const seed = seedOf(phone, now);
+  const open = opener(now, seed, name, botTurns.length > 0);
   const hello = (t: string) =>
-    salam || !quiet || sender.kind !== "customer" || /^(Selamat|Wa'alaikum)/.test(t)
-      ? salam + t
-      : `${greeting(now)}${name ? `, Kak ${name}` : ", Kak"} 😊\n\n${t}`;
+    salam || !quiet || sender.kind !== "customer" || t.startsWith(open) ? salam + t : `${open}\n\n${t}`;
   const done = (r: Omit<BotResult, "session">, s: BotSession = session): BotResult => ({
     ...r,
     text: r.action === "reply" && r.text ? hello(r.text) : r.text,
@@ -941,7 +980,7 @@ async function decide(input: BotInput, deps: BotDeps): Promise<BotResult> {
     case "human":
       return escalate(text.slice(0, 200));
     case "menu":
-      if (wordCount(text) <= 4) return reply(menuText(sender, deps.config.brand, now, name));
+      if (wordCount(text) <= 4) return reply(menuText(sender, deps.config.brand, opener(now, seed, name)));
       break;
     case "package":
       if (deps.config.packageInfo && wordCount(text) <= 6)
@@ -980,10 +1019,10 @@ async function decide(input: BotInput, deps: BotDeps): Promise<BotResult> {
       if (sender.kind !== "customer") return needAccount();
       const f = await deps.facts(sender.customerId);
       if (!f) return escalate("data pelanggan tidak ditemukan");
-      if (intent === "usage") return reply(formatUsage(f, await deps.usage(sender.customerId, true)));
+      if (intent === "usage") return reply(formatUsage(f, await deps.usage(sender.customerId, true), seed));
       const o = await deps.ont(sender.customerId, true);
       if (typeof o === "string") return reply(ONT_MISSING(o));
-      return reply(intent === "ont" ? formatOnt(f, o) : formatDevices(f, o, / (blokir|blok|kick|putus|tendang) /.test(normalizeText(text))));
+      return reply(intent === "ont" ? formatOnt(f, o) : formatDevices(f, o, / (blokir|blok|kick|putus|tendang) /.test(normalizeText(text)), seed));
     }
     case "reboot":
       if (sender.kind !== "customer") return needAccount();

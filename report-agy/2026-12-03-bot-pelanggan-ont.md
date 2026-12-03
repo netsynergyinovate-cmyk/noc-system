@@ -36,3 +36,14 @@ satu unit FD511GW dan satu GM220-S milik sendiri.
 
 ## Deploy
 App (merge -> image -> Coolify) + salin `integrations/hermes/bot-pelanggan/soul.md` ke `/opt/data/plugins/bot-pelanggan`, lalu restart Hermes.
+
+## Revisi: sapaan bervariasi (2026-12-04)
+Sapaan tidak lagi satu template. `opener()` di `engine.ts` memilih dari 4 varian per waktu (pagi/siang/sore/malam):
+- pilihan ditentukan nomor pengirim + jam WIB (`seedOf`), jadi tiap pelanggan dan tiap jam berbeda, tapi stabil dalam satu jam;
+- tambahan hari sesekali: Jumat berkah, awal pekan, akhir pekan;
+- pelanggan yang sudah chat hari ini disapa "halo lagi";
+- penutup juga 4 varian (`closing`).
+
+Menu ikut memakai sapaan yang sama, dan `soul.md` meminta model memvariasikan sapaan.
+Tes: 40 nomor menghasilkan ≥3 variasi per waktu, semuanya menyebut waktunya dengan benar, dan tanpa tanda tanya.
+Hasil: 48/48 tes bot lulus, build sukses.

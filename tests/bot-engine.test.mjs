@@ -5,6 +5,8 @@ import {
   detectIntent,
   formatOutage,
   greeting,
+  opener,
+  seedOf,
   idleSession,
   isHardQuestion,
   runBot,
@@ -254,7 +256,7 @@ test("sapaan mengikuti jam WIB dan menu bernomor sesuai jenis pengirim", async (
   assert.equal(greeting(new Date("2026-12-01T14:00:00Z")), "Selamat malam"); // 21.00 WIB
   const { deps } = makeDeps();
   const c = await runBot({ phone: "62822", text: "halo", name: "Budi", sender: customer, session: idleSession(T0), now: T0 }, deps);
-  assert.match(c.text, /Selamat pagi, Kak Budi/); // T0 = 03:00Z = 10.00 WIB
+  assert.match(c.text, /^[^\n]*[Pp]agi, Kak Budi/); // T0 = 03:00Z = 10.00 WIB
   assert.match(c.text, /8️⃣/, "nomor utama melihat Kelola nomor");
   const m = await runBot({ phone: "62822", text: "menu", sender: member, session: idleSession(T0), now: T0 }, deps);
   assert.doesNotMatch(m.text, /8️⃣/, "anggota keluarga tidak");
@@ -509,6 +511,31 @@ test("model menerima detail modem & pemakaian; sapaan hanya di awal obrolan", as
   assert.match(r.text, /Perangkat terhubung \(3\): HP-Budi \[WiFi\], tanpa nama \[WiFi\], PC \[LAN\]/);
   assert.match(r.text, /Pemakaian \(perkiraan\): hari ini unduh 3,2 GB/);
   const two = await chat(deps, customer, ["tagihan", "info modem"]);
-  assert.match(two.out[0].text, /^Selamat pagi, Kak 😊\n\n🧾/);
+  assert.match(two.out[0].text, /^[^\n]*[Pp]agi[^\n]*\n\n🧾/);
   assert.match(two.out[1].text, /^📟/, "balasan berikutnya tidak menyapa ulang");
+});
+
+test("sapaan bervariasi per pelanggan & jam, tetap sesuai waktu, stabil dalam satu jam", () => {
+  const phones = Array.from({ length: 40 }, (_, i) => `62812000000${String(i).padStart(2, "0")}`);
+  const times = { pagi: "2026-12-01T00:00:00Z", siang: "2026-12-01T06:00:00Z", sore: "2026-12-01T09:30:00Z", malam: "2026-12-01T14:00:00Z" };
+  for (const [word, iso] of Object.entries(times)) {
+    const now = new Date(iso);
+    const said = new Set(phones.map((p) => opener(now, seedOf(p, now), "Budi")));
+    assert.ok(said.size >= 3, `${word}: minimal 3 variasi, dapat ${said.size}`);
+    for (const t of said) assert.match(t, new RegExp(word, "i"), `${t} harus menyebut ${word}`);
+  }
+  const now = new Date(times.pagi);
+  const later = new Date(now.getTime() + 20 * 60_000);
+  assert.equal(seedOf("6281200000001", now), seedOf("6281200000001", later), "satu jam = sapaan sama");
+  const hours = new Set(Array.from({ length: 12 }, (_, h) => {
+    const t = new Date(now.getTime() + h * 3600_000);
+    return opener(t, seedOf("6281200000001", t), "Budi");
+  }));
+  assert.ok(hours.size >= 4, "pelanggan yang sama disapa berbeda di jam berbeda");
+  assert.match(opener(now, 0, "Budi", true), /lagi/, "pelanggan yang sudah chat hari ini disapa 'lagi'");
+  const all = Object.values(times).flatMap((t) => phones.map((p) => opener(new Date(t), seedOf(p, new Date(t)), "Budi")));
+  assert.doesNotMatch(all.join(" "), /\?/, "sapaan tanpa tanda tanya (tidak memancing balasan 'ok')");
+  const fri = new Date("2026-12-04T01:00:00Z"); // Jumat 08.00 WIB
+  const withExtra = phones.map((p) => opener(fri, seedOf(p, fri))).filter((t) => /Jumat berkah/.test(t));
+  assert.ok(withExtra.length > 0 && withExtra.length < phones.length, "tambahan hari muncul sesekali, tidak selalu");
 });

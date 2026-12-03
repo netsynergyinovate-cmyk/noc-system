@@ -29,9 +29,14 @@ const invoice = z
   .strict()
   .refine((v) => v.code || v.custId, { message: "Isi invoice.code atau invoice.custId" });
 
-// Struk lunas Kasir: NOC menggambar bukti lunas langsung dari data ini (tanpa menunggu RunsNet).
+// Struk lunas Kasir (pemicu): NOC menyusun teks format Kasir + menggambar bukti lunas dari data ini, tanpa menunggu
+// RunsNet. `text` boleh kosong: teks disusun NOC.
+const optText = (max: number) => z.string().trim().max(max).optional();
 const receipt = z
   .object({
+    kind: z.enum(["cashier", "transfer"]).default("cashier"),
+    cashier: optText(60),
+    company: z.object({ name: optText(120), address: optText(240), phone: optText(40) }).strict().optional(),
     code: z.string().trim().regex(/^[A-Za-z0-9/_.-]{1,40}$/, "No. invoice tidak valid"),
     custName: z.string().trim().min(1).max(80),
     custId: z.string().trim().max(40).optional(),

@@ -22,6 +22,7 @@ import {
 } from "@/lib/bot/invoice";
 import { invoiceImage } from "@/lib/bot/invoice-image";
 import { invoiceToken, receiptToken, verifyInvoiceToken, verifyReceiptToken } from "@/lib/bot/invoice-verify";
+import { receiptCaption } from "@/lib/bot/receipt-text";
 import type { WaReceipt } from "@/validators/wa-messages";
 import { appendBotReplyAny } from "./bot.service";
 import { listPaymentMethods } from "./payment-methods.service";
@@ -62,6 +63,8 @@ export async function verifyInvoiceAny(token: string) {
       remainingAmount: 0,
       paid: true,
       payDate: r.payDate,
+      payMethod: r.method || null,
+      source: "kasir" as const,
       brand: env("BOT_BRAND"),
     };
   const code = verifyInvoiceToken(token, verifySecret());
@@ -78,6 +81,8 @@ export async function verifyInvoiceAny(token: string) {
     remainingAmount: inv.remainingAmount,
     paid: inv.status === "paid",
     payDate: inv.payDate,
+    payMethod: inv.payMethod,
+    source: "billing" as const,
     brand: env("BOT_BRAND"),
   };
 }
@@ -249,12 +254,25 @@ async function runsnetInvoiceForReceipt(custId: string) {
 }
 
 /**
- * Bukti lunas langsung dari struk Kasir (tanpa menunggu RunsNet mencatat bayarnya); QR membawa isi struk yang
- * ditandatangani. Nominal/tanggal/metode dari Kasir; paket, periode, jatuh tempo dari data RunsNet pelanggan itu.
+ * Pesan bukti lunas dari struk Kasir (tanpa menunggu RunsNet mencatat bayarnya): teks format Kasir + gambar yang QR-nya
+ * membawa isi struk bertanda tangan. Nominal/tanggal/metode dari Kasir; paket, periode, jatuh tempo dari RunsNet.
+ * Gambar gagal = `skip` berisi alasannya, teks tetap ada.
  */
-export async function receiptImageForWa(r: WaReceipt): Promise<{ code: string; base64: string }> {
-  const payDate = wibDate(new Date(r.paidAt));
+export async function receiptMessageForWa(
+  r: WaReceipt,
+): Promise<{ caption: string } & ({ code: string; base64: string } | { skip: string })> {
   const rn = r.custId ? await runsnetInvoiceForReceipt(r.custId) : undefined;
+  const caption = receiptCaption({ ...r, packageName: rn?.serviceProfile || r.packageName }, env("BOT_BRAND"));
+  try {
+    return { caption, ...(await receiptImage(r, rn)) };
+  } catch (err) {
+    console.error("Gambar struk Kasir gagal dibuat:", err);
+    return { caption, skip: `gambar gagal dibuat: ${err instanceof Error ? err.message : err}` };
+  }
+}
+
+async function receiptImage(r: WaReceipt, rn: NoticeInvoice | undefined) {
+  const payDate = wibDate(new Date(r.paidAt));
   const inv: NoticeInvoice = {
     invoiceCode: r.code,
     custId: r.custId || "-",

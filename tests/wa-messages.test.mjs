@@ -4,6 +4,7 @@ import { register } from "tsx/esm/api";
 
 register();
 const { waSendSchema, waInboxCreateSchema, WA_MEDIA_MAX_BYTES } = await import("../src/validators/wa-messages.ts");
+const { receiptCaption } = await import("../src/lib/bot/receipt-text.ts");
 
 const png = Buffer.from("89504e470d0a1a0a", "hex").toString("base64");
 
@@ -49,4 +50,22 @@ test("struk Kasir: data wajib & waktu bayar valid, tidak bersama invoice", () =>
   assert.throws(() => waSendSchema.parse({ to: "081234567890", receipt: { ...receipt, code: "a b" } }), /No. invoice tidak valid/);
   assert.throws(() => waSendSchema.parse({ to: "081234567890", receipt: { ...receipt, amount: -1 } }));
   assert.throws(() => waSendSchema.parse({ to: "081234567890", receipt, invoice: { code: "INV12345" } }), /Pilih salah satu/);
+});
+
+test("teks bukti bayar disusun NOC: format Kasir, jam WIB, tanpa text dari Kasir", () => {
+  const r = waSendSchema.parse({
+    to: "081234567890",
+    receipt: { code: "INV-1", custName: "Jefri", custId: "17060001852", amount: 250000, paidAt: "2026-12-03T11:42:00.000Z", method: "Cash", cashier: "CS NET.SI", company: { name: "PT Net Synergy Inovate", phone: "0811" } },
+  }).receipt;
+  assert.equal(r.kind, "cashier");
+  const t = receiptCaption({ ...r, packageName: "NET.SI HOME NETWORK 15 Mbps" });
+  assert.match(t, /^🧾 \*BUKTI PEMBAYARAN RESMI\*\n\*PT NET SYNERGY INOVATE\*/);
+  assert.match(t, /03 Desember 2026 pukul 18\.42 WIB/, "11:42 UTC = 18.42 WIB");
+  assert.match(t, /ID Pelanggan \/ PPPoE:\* `17060001852`/);
+  assert.match(t, /Paket Layanan:\* \*NET\.SI HOME NETWORK 15 Mbps\*/);
+  assert.match(t, /Total Dibayar:\* \*Rp 250\.000\*/);
+  assert.match(t, /Kasir \/ Penerima:\* CS NET\.SI/);
+  assert.match(t, /Layanan Bantuan & CS:\* 0811/);
+  assert.ok([...t].length <= 1024, "muat sebagai caption");
+  assert.match(receiptCaption({ ...r, kind: "transfer" }), /PEMBAYARAN OTOMATIS DIVERIFIKASI[\s\S]*Total Tagihan:\* \*Rp 250\.000\*/);
 });

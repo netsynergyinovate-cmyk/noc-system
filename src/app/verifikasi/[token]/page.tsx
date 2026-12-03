@@ -27,7 +27,10 @@ export default async function VerifyInvoicePage({ params }: Props) {
 
   return (
     <main id="main-content" className="mx-auto flex min-h-dvh max-w-md flex-col gap-6 px-4 py-10">
-      <Image src={logo} alt={company} priority className="mx-auto h-auto w-48" />
+      {/* Logo biru tua: alas putih supaya tetap terbaca di mode gelap HP. */}
+      <div className="mx-auto rounded-xl bg-white px-4 py-3 shadow-sm">
+        <Image src={logo} alt={company} priority className="h-auto w-44" />
+      </div>
       {inv ? (
         <section className="rounded-xl border bg-card p-5 shadow-sm">
           <div className="flex items-center gap-3 text-emerald-600">
@@ -43,7 +46,10 @@ export default async function VerifyInvoicePage({ params }: Props) {
             {inv.periode && <Row label="Periode layanan" value={periodLabel(inv)} />}
             <Row label="Total" value={rupiah(inv.amount)} />
             {inv.paid ? (
-              <Row label="Tanggal bayar" value={dateLabel(inv.payDate)} />
+              <>
+                <Row label="Tanggal bayar" value={dateLabel(inv.payDate)} />
+                {inv.payMethod && <Row label="Metode bayar" value={inv.payMethod} />}
+              </>
             ) : (
               <>
                 <Row label="Sisa tagihan" value={rupiah(inv.remainingAmount)} />
@@ -59,7 +65,11 @@ export default async function VerifyInvoicePage({ params }: Props) {
             {inv.paid ? <CircleCheck className="size-4" aria-hidden /> : <Clock className="size-4" aria-hidden />}
             {inv.paid ? "LUNAS" : "BELUM LUNAS"}
           </p>
-          <p className="mt-3 text-center text-xs text-muted-foreground">Status dibaca langsung dari sistem billing saat halaman ini dibuka.</p>
+          <p className="mt-3 text-center text-xs text-muted-foreground">
+            {inv.source === "kasir"
+              ? "Bukti bayar kasir: isi struk ditandatangani saat pembayaran diterima."
+              : "Status dibaca langsung dari sistem billing saat halaman ini dibuka."}
+          </p>
         </section>
       ) : (
         <section className="rounded-xl border border-destructive/40 bg-card p-5 shadow-sm">

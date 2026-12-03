@@ -15,6 +15,7 @@ mengembalikan aksi menang).
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import logging
 import os
@@ -511,6 +512,11 @@ def _on_whatsapp_dm(event: Any, gateway: Any, src: Any) -> Optional[dict[str, An
     if src.user_name and not from_owner:
         payload["name"] = str(src.user_name)[:100]
 
+    if _env("NOC_KASIR") == "on" and not from_owner:  # salinan untuk Aplikasi Kasir, tidak menahan balasan bot
+        media = [str(u) for u in (getattr(event, "media_urls", None) or [])]
+        types = [str(t) for t in (getattr(event, "media_types", None) or [])]
+        threading.Thread(target=_inbox_copy, args=(dict(payload), media, types), daemon=True).start()
+
     task = asyncio.get_running_loop().create_task(_handle(adapter, src.chat_id, payload))
     _tasks.add(task)
     task.add_done_callback(_tasks.discard)
@@ -522,6 +528,16 @@ INVOICE_GAP_S = 8  # jeda antar-pesan: kiriman massal beruntun berisiko nomor bo
 INVOICE_MAX_PER_CYCLE = 40
 
 
+def _bridge(path: str, body: dict[str, Any]) -> None:
+    req = urllib.request.Request(
+        f"http://127.0.0.1:{_env('WHATSAPP_BRIDGE_PORT', '3000')}{path}",
+        data=json.dumps(body).encode(),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    urllib.request.urlopen(req, timeout=60).read()
+
+
 def _invoice_cycle() -> int:
     """Kirim invoice PNG yang diminta NOC lewat bridge, lalu tandai terkirim. Jumlah terkirim."""
     sent = 0
@@ -529,13 +545,7 @@ def _invoice_cycle() -> int:
         path = f"/tmp/invoice-{n['invoiceCode']}-{n['kind']}-{n['phone']}.png"
         try:
             Path(path).write_bytes(_noc_raw("GET", f"/api/bot/invoices/{urllib.parse.quote(n['invoiceCode'])}/image"))
-            req = urllib.request.Request(
-                f"http://127.0.0.1:{_env('WHATSAPP_BRIDGE_PORT', '3000')}/send-media",
-                data=json.dumps({"chatId": _jid(n["phone"]), "filePath": path, "mediaType": "image", "caption": n["caption"]}).encode(),
-                headers={"Content-Type": "application/json"},
-                method="POST",
-            )
-            urllib.request.urlopen(req, timeout=60).read()
+            _bridge("/send-media", {"chatId": _jid(n["phone"]), "filePath": path, "mediaType": "image", "caption": n["caption"]})
             # Ditandai SETELAH terkirim: gagal kirim = dicoba lagi siklus berikutnya.
             _noc_request("POST", "/api/bot/invoices/notices", {k: n[k] for k in ("invoiceCode", "kind", "phone", "caption")})
             logger.info("bot-pelanggan: invoice %s (%s) terkirim ke %s", n["invoiceCode"], n["kind"], n["phone"])
@@ -548,10 +558,71 @@ def _invoice_cycle() -> int:
     return sent
 
 
-def _invoice_loop() -> None:
+KASIR_EVERY_S = 10  # antrean Aplikasi Kasir: struk diharapkan cepat sampai
+KASIR_GAP_S = 2
+MEDIA_MAX = 5 * 1024 * 1024
+MIME_EXT = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp", "application/pdf": ".pdf"}
+
+
+def _inbox_copy(payload: dict[str, Any], media: list[str], types: list[str]) -> None:
+    """Salinan DM masuk (teks + media pertama <= 5 MB) ke NOC, diambil Aplikasi Kasir lewat /api/v1/wa/inbox."""
+    body = {k: payload[k] for k in ("phone", "text", "name") if k in payload}
+    for path, mime in zip(media, types):
+        p = Path(path)
+        if p.is_absolute() and p.is_file() and p.stat().st_size <= MEDIA_MAX:
+            body.update(mediaBase64=base64.b64encode(p.read_bytes()).decode(), mediaMime=mime[:100], fileName=p.name[:120])
+            break
+    try:
+        _noc_request("POST", "/api/bot/inbox", body)
+    except (urllib.error.URLError, OSError, ValueError) as exc:
+        logger.error("bot-pelanggan: salinan pesan masuk %s gagal: %s", payload.get("phone"), exc)
+
+
+def _outbox_cycle() -> int:
+    """Kirim antrean pesan aplikasi luar (Kasir) lewat bridge, lalu laporkan hasilnya ke NOC. Jumlah terkirim."""
+    sent = 0
+    for m in _noc_request("GET", "/api/bot/outbox")["data"]:
+        path = ""
+        try:
+            if m.get("mediaBase64"):
+                path = f"/tmp/wa-outbox-{m['id']}{MIME_EXT.get(m.get('mediaMime') or '', '.bin')}"
+                Path(path).write_bytes(base64.b64decode(m["mediaBase64"]))
+                body = {"chatId": _jid(m["phone"]), "filePath": path,
+                        "mediaType": "document" if m.get("mediaMime") == "application/pdf" else "image"}
+                if m.get("text"):
+                    body["caption"] = m["text"]
+                if m.get("fileName"):
+                    body["fileName"] = m["fileName"]
+                _bridge("/send-media", body)
+            else:
+                _bridge("/send", {"chatId": _jid(m["phone"]), "message": m["text"]})
+            result: dict[str, Any] = {"id": m["id"], "ok": True}
+            sent += 1
+        except urllib.error.HTTPError as exc:
+            if exc.code == 503:  # WhatsApp belum tersambung: tunda tanpa menghabiskan jatah coba ulang
+                logger.warning("bot-pelanggan: bridge belum tersambung, antrean kasir ditunda")
+                return sent
+            result = {"id": m["id"], "ok": False, "error": f"bridge HTTP {exc.code}: {exc.read()[:200].decode(errors='replace')}"}
+        except urllib.error.URLError as exc:  # bridge mati: tunda
+            logger.warning("bot-pelanggan: bridge tidak terjangkau (%s), antrean kasir ditunda", exc.reason)
+            return sent
+        except (OSError, ValueError) as exc:
+            # shortcut: timeout dianggap gagal lalu dicoba ulang, jadi pesan bisa dobel; cukup untuk struk kasir.
+            result = {"id": m["id"], "ok": False, "error": str(exc)[:200]}
+        finally:
+            if path:
+                Path(path).unlink(missing_ok=True)
+        _noc_request("POST", "/api/bot/outbox", result)
+        if not result["ok"]:
+            logger.error("bot-pelanggan: pesan kasir %s ke %s gagal: %s", m["id"], m["phone"], result["error"])
+        time.sleep(KASIR_GAP_S)
+    return sent
+
+
+def _run_loop(name: str, cycle: Any, every_s: int) -> None:
     import fcntl
 
-    fd = os.open("/tmp/bot-pelanggan-invoice.lock", os.O_CREAT | os.O_RDWR)
+    fd = os.open(f"/tmp/bot-pelanggan-{name}.lock", os.O_CREAT | os.O_RDWR)
     while True:  # satu pengirim saja walau ada proses Hermes lain yang memuat plugin
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -559,17 +630,21 @@ def _invoice_loop() -> None:
         except OSError:
             time.sleep(60)
     time.sleep(90)  # beri waktu bridge WhatsApp tersambung setelah startup
-    logger.warning("bot-pelanggan: pengirim invoice WhatsApp aktif")
+    logger.warning("bot-pelanggan: pengirim %s aktif", name)
     while True:
         try:
-            _invoice_cycle()
+            cycle()
         except Exception:  # noqa: BLE001 - satu siklus gagal (NOC/bridge mati) tidak boleh menghentikan loop
-            logger.exception("bot-pelanggan: siklus invoice gagal")
-        time.sleep(INVOICE_EVERY_S)
+            logger.exception("bot-pelanggan: siklus %s gagal", name)
+        time.sleep(every_s)
 
 
 def register(ctx: Any) -> None:
     ctx.register_hook("pre_gateway_dispatch", on_inbound)
     # Mengirim ke pelanggan sungguhan: hanya bila diaktifkan, dan hanya di proses gateway.
-    if _env("NOC_BOT_INVOICE") == "on" and "gateway" in " ".join(sys.argv):
-        threading.Thread(target=_invoice_loop, name="bot-invoice", daemon=True).start()
+    gateway = "gateway" in " ".join(sys.argv)
+    if _env("NOC_BOT_INVOICE") == "on" and gateway:
+        threading.Thread(target=_run_loop, args=("invoice", _invoice_cycle, INVOICE_EVERY_S), name="bot-invoice", daemon=True).start()
+    # Aplikasi Kasir: antrean kirim (pesan dari /api/v1/wa/messages) + salinan pesan masuk (lihat _on_whatsapp_dm).
+    if _env("NOC_KASIR") == "on" and gateway:
+        threading.Thread(target=_run_loop, args=("kasir", _outbox_cycle, KASIR_EVERY_S), name="bot-kasir", daemon=True).start()

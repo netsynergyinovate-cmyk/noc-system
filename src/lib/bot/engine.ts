@@ -125,6 +125,7 @@ export interface BotInput {
 export interface BotResult {
   action: "reply" | "mute" | "llm";
   text?: string; // balasan, atau prompt untuk model bila action = "llm"
+  fallback?: string; // action = "llm": balasan sesuai topik bila model gagal menjawab
   adminNotice?: string;
   notify?: { phone: string; text: string }[];
   session: BotSession;
@@ -430,6 +431,26 @@ const CANCEL_HINT = "\n\n_Kalau tidak jadi, ketik *BATAL*._";
 const WIFI_CHANGE = / (ganti|ubah|lupa|password|pasword|sandi|pw|ssid|nama wifi|kata sandi) /;
 
 // Laporan kerusakan fisik: selalu diteruskan ke petugas, dijawab model sesuai cerita pelanggan.
+// Dipakai plugin bila model gagal (mis. proxy 503): tetap basa-basi sesuai topik, bukan "sistem kendala".
+export function fallbackReply(text: string, sender: Sender, facts: CustomerFacts | null, reported: boolean): string {
+  const link =
+    sender.kind === "guest"
+      ? "\n\n🔗 Oh ya Kak, nomor ini belum terhubung ke akun internet. Kalau sudah berlangganan, ketik *DAFTAR NOMOR* lalu ID pelanggan (ada di nota/tagihan). " +
+        "Belum tahu ID-nya atau belum didaftarkan petugas? Kirim saja *nama & alamat pemasangan*, nanti kami bantu cek. 😊"
+      : "";
+  if (detectIntent(text) !== "outage")
+    return "🙏 Terima kasih, Kak, pesannya sudah kami baca. Petugas kami bantu jawab sebentar lagi ya. 😊\nSambil menunggu, ketik *MENU* untuk melihat layanan yang bisa langsung dibantu." + link;
+  const physical = PHYSICAL.test(normalizeText(text));
+  return (
+    (physical ? "Waduh, maaf ya Kak, ikut prihatin 🙏 Semoga semuanya aman dan tidak ada yang terluka." : "Waduh, maaf ya Kak internetnya bermasalah 🙏") +
+    (facts ? `\n📡 Dari data kami, modem Kakak saat ini *${facts.isOnline ? "online" : "offline"}*.` : "") +
+    "\n\nBiar kami pastikan dulu, boleh dicek lampu di modemnya, Kak:\n• 🔴 *LOS* merah = kabel fiber putus/tertekuk\n• Semua lampu mati = listrik/adaptor" +
+    (physical ? "\nKalau bisa, kirim juga foto kabel/tiangnya ya. 📷" : "") +
+    (reported ? "\n\n🔧 Laporannya sudah kami teruskan ke teknisi, mohon ditunggu ya." : "\n\nKalau memang ada yang rusak, ketik *ADMIN* supaya teknisi dijadwalkan. 🔧") +
+    link
+  );
+}
+
 const PHYSICAL = / (kabel|kabelnya|tiang|tiangnya|eksavator|ekskavator|excavator|beko|ranting|pohon|roboh|tumbang|patah|terbakar|tersambar) /;
 // Sekadar "ok/siap" (biasanya menanggapi petugas atau balasan sebelumnya): tidak perlu dibalas.
 const ACK = /^(ok|oke|okey|okay|oce|siap|sip|baik|baiklah|iya|ya|y|noted|mantap)( (ok|oke|siap|kak|pak|bang|min))?$/;
@@ -700,7 +721,12 @@ async function decide(input: BotInput, deps: BotDeps): Promise<BotResult> {
 
   // Layer 4: model menjawab sesuai cerita pelanggan, dengan data akun pengirim sendiri.
   const toModel = (facts: CustomerFacts | null, notice?: string) =>
-    done({ action: "llm", text: llmPrompt(text, sender, facts, deps.config, history, !!notice), adminNotice: notice });
+    done({
+      action: "llm",
+      text: llmPrompt(text, sender, facts, deps.config, history, !!notice),
+      fallback: fallbackReply(text, sender, facts, !!notice),
+      adminNotice: notice,
+    });
 
   // Pertanyaan sulit (panjang, atau "kenapa/bagaimana…") -> model menjawab dengan data akun pengirim.
   const hard = isHardQuestion(text);

@@ -464,7 +464,7 @@ async def _handle(adapter: Any, chat: str, payload: dict[str, Any]) -> None:
                 # Pesan pelanggan tidak boleh hilang: teruskan ke petugas agar dibalas manual.
                 if admin and not res.get("adminNotice"):
                     await _send(adapter, _jid(admin), f"🔔 Asisten belum bisa menjawab {payload['phone']}, mohon dibalas manual: {payload['text'][:300]}")
-                answer = FAIL_TEXT
+                answer = res.get("fallback") or FAIL_TEXT  # cadangan dari NOC: basa-basi sesuai topik
             await _send(adapter, chat, answer)
             if answer != FAIL_TEXT:
                 await asyncio.to_thread(_record_reply, payload["phone"], answer)

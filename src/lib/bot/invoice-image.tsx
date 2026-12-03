@@ -12,7 +12,10 @@ const INK = "#0f172a";
 const MUTED = "#64748b";
 const LINE = "#e2e8f0";
 const GREEN = "#15803d";
-const AMBER = "#b45309";
+const RED = "#dc2626";
+// Latar & kotak total diberi warna status: merah = belum lunas, hijau = lunas (beda mencolok sekilas).
+const TINT = { paid: "#ecfdf3", unpaid: "#fef2f2" };
+const TOTAL_BG = { paid: "#d1fae5", unpaid: "#fee2e2" };
 
 // Font & logo dibaca dari repo (ikut ke standalone lewat outputFileTracingIncludes di next.config.ts).
 const DIR = join(process.cwd(), "src/lib/bot");
@@ -42,9 +45,9 @@ function Pair({ label, value, strong }: { label: string; value: string; strong?:
   );
 }
 
-function Money({ label, value, big, color = INK }: { label: string; value: string; big?: boolean; color?: string }) {
+function Money({ label, value, big, color = INK, bg }: { label: string; value: string; big?: boolean; color?: string; bg?: string }) {
   return (
-    <div style={{ display: "flex", justifyContent: "space-between", padding: big ? "14px 18px" : "8px 18px", fontSize: big ? 24 : 19, fontWeight: big ? 700 : 400, color, background: big ? "#f1f5f9" : "transparent", borderRadius: 10 }}>
+    <div style={{ display: "flex", justifyContent: "space-between", padding: big ? "14px 18px" : "8px 18px", fontSize: big ? 24 : 19, fontWeight: big ? 700 : 400, color, background: big ? bg : "transparent", borderRadius: 10 }}>
       <span>{label}</span>
       <span>{value}</span>
     </div>
@@ -64,7 +67,8 @@ export interface InvoiceImageOptions {
 export async function invoiceImage(inv: NoticeInvoice, { brand, paymentInfo, verifyUrl }: InvoiceImageOptions) {
   const { logo, regular, bold } = await loadAssets();
   const paid = inv.status === "paid";
-  const accent = paid ? GREEN : AMBER;
+  const accent = paid ? GREEN : RED;
+  const tone = paid ? "paid" : "unpaid";
   const company = brand || "Net Synergy Inovate";
   const qr = svgUri(renderSVG(verifyUrl, { ecc: "M", border: 0, pixelSize: 6, blackColor: NAVY }));
   const already = Math.max(0, inv.amount - inv.remainingAmount);
@@ -72,7 +76,7 @@ export async function invoiceImage(inv: NoticeInvoice, { brand, paymentInfo, ver
 
   return new ImageResponse(
     (
-      <div style={{ width: "100%", height: "100%", display: "flex", flexDirection: "column", position: "relative", background: "white", fontFamily: "Geist", color: INK }}>
+      <div style={{ width: "100%", height: "100%", display: "flex", flexDirection: "column", position: "relative", background: TINT[tone], fontFamily: "Geist", color: INK }}>
         <div style={{ display: "flex", height: 10, backgroundImage: `linear-gradient(90deg, ${NAVY}, ${BLUE} 55%, ${ORANGE})` }} />
 
         {/* Kepala: logo + judul dokumen */}
@@ -106,7 +110,7 @@ export async function invoiceImage(inv: NoticeInvoice, { brand, paymentInfo, ver
         </div>
 
         {/* Tabel item */}
-        <div style={{ display: "flex", flexDirection: "column", margin: "0 48px", border: `1px solid ${LINE}`, borderRadius: 14, overflow: "hidden" }}>
+        <div style={{ display: "flex", flexDirection: "column", margin: "0 48px", border: `1px solid ${LINE}`, borderRadius: 14, overflow: "hidden", background: "white" }}>
           <div style={{ display: "flex", background: NAVY, color: "white", fontSize: 16, fontWeight: 700, letterSpacing: 1, padding: "12px 18px" }}>
             <span style={{ flex: 1 }}>DESKRIPSI</span>
             <span style={{ width: 240 }}>PERIODE LAYANAN</span>
@@ -127,11 +131,11 @@ export async function invoiceImage(inv: NoticeInvoice, { brand, paymentInfo, ver
         <div style={{ display: "flex", flexDirection: "column", alignSelf: "flex-end", width: 430, margin: "14px 48px 0" }}>
           <Money label="Subtotal" value={rupiah(inv.amount)} />
           {already > 0 && <Money label="Sudah dibayar" value={`- ${rupiah(already)}`} />}
-          <Money label={paid ? "Total dibayar" : "Total tagihan"} value={rupiah(paid ? inv.amount : inv.remainingAmount)} big color={accent} />
+          <Money label={paid ? "Total dibayar" : "Total tagihan"} value={rupiah(paid ? inv.amount : inv.remainingAmount)} big color={accent} bg={TOTAL_BG[tone]} />
         </div>
 
         {/* Cara bayar (pengingat) / catatan pembayaran (lunas) */}
-        <div style={{ display: "flex", flexDirection: "column", margin: "20px 48px 0", padding: "16px 20px", borderRadius: 14, background: "#f8fafc", borderLeft: `5px solid ${paid ? GREEN : BLUE}` }}>
+        <div style={{ display: "flex", flexDirection: "column", margin: "20px 48px 0", padding: "16px 20px", borderRadius: 14, background: "white", borderLeft: `5px solid ${accent}` }}>
           <Label>{paid ? "CATATAN PEMBAYARAN" : "CARA PEMBAYARAN"}</Label>
           {paid ? (
             <span style={{ fontSize: 18, marginTop: 8, color: "#334155" }}>
@@ -146,7 +150,7 @@ export async function invoiceImage(inv: NoticeInvoice, { brand, paymentInfo, ver
 
         {/* Tanda tangan: CS (QR verifikasi) & pelanggan (cap LUNAS bila sudah bayar) */}
         <div style={{ display: "flex", gap: 24, margin: "auto 48px 0", paddingBottom: 22 }}>
-          <div style={{ display: "flex", flex: 1, alignItems: "center", gap: 18, padding: 16, border: `1px solid ${LINE}`, borderRadius: 14 }}>
+          <div style={{ display: "flex", flex: 1, alignItems: "center", gap: 18, padding: 16, border: `1px solid ${LINE}`, borderRadius: 14, background: "white" }}>
             {/* eslint-disable-next-line @next/next/no-img-element -- Satori hanya mengenal <img> */}
             <img src={qr} width={132} height={132} alt="" />
             <div style={{ display: "flex", flexDirection: "column" }}>
@@ -157,7 +161,7 @@ export async function invoiceImage(inv: NoticeInvoice, { brand, paymentInfo, ver
               <span style={{ fontSize: 15, color: MUTED }}>Pindai untuk verifikasi</span>
             </div>
           </div>
-          <div style={{ display: "flex", flexDirection: "column", flex: 1, padding: 16, border: `1px solid ${LINE}`, borderRadius: 14 }}>
+          <div style={{ display: "flex", flexDirection: "column", flex: 1, padding: 16, border: `2px solid ${accent}`, borderRadius: 14, background: "white" }}>
             <Label>PELANGGAN</Label>
             <div style={{ display: "flex", flex: 1, alignItems: "center", justifyContent: "center", minHeight: 104, paddingTop: 10 }}>
               {paid ? (
@@ -166,7 +170,10 @@ export async function invoiceImage(inv: NoticeInvoice, { brand, paymentInfo, ver
                   <span style={{ fontSize: 14, fontWeight: 700 }}>{dateLabel(inv.payDate).toUpperCase()}</span>
                 </div>
               ) : (
-                <span style={{ fontSize: 22, fontWeight: 700, color: "#cbd5e1", letterSpacing: 3 }}>BELUM LUNAS</span>
+                <div style={{ display: "flex", flexDirection: "column", alignItems: "center", padding: "8px 18px", border: `4px dashed ${RED}`, borderRadius: 12, color: RED, transform: "rotate(-8deg)" }}>
+                  <span style={{ fontSize: 28, fontWeight: 700, letterSpacing: 3 }}>BELUM LUNAS</span>
+                  <span style={{ fontSize: 14, fontWeight: 700 }}>{`JATUH TEMPO ${dateLabel(inv.dueDate).toUpperCase()}`}</span>
+                </div>
               )}
             </div>
             <div style={{ display: "flex", borderTop: `1px solid ${MUTED}`, paddingTop: 6, fontSize: 17, justifyContent: "center" }}>
@@ -176,7 +183,7 @@ export async function invoiceImage(inv: NoticeInvoice, { brand, paymentInfo, ver
         </div>
 
         <div style={{ position: "absolute", top: 0, left: 0, width: "100%", height: "100%", display: "flex", alignItems: "center", justifyContent: "center" }}>
-          <span style={{ fontSize: paid ? 210 : 112, fontWeight: 700, letterSpacing: paid ? 12 : 6, color: accent, opacity: 0.09, transform: "rotate(-30deg)", whiteSpace: "nowrap" }}>
+          <span style={{ fontSize: paid ? 210 : 112, fontWeight: 700, letterSpacing: paid ? 12 : 6, color: accent, opacity: 0.14, transform: "rotate(-30deg)", whiteSpace: "nowrap" }}>
             {paid ? "LUNAS" : "BELUM LUNAS"}
           </span>
         </div>

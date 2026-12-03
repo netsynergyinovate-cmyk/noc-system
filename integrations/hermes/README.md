@@ -82,7 +82,7 @@ Persona model pelanggan ada di `bot-pelanggan/soul.md` (bukan `/opt/data/SOUL.md
   **`INVOICE_PUBLIC_URL` wajib domain yang bisa dibuka dari HP pelanggan**; kosong = `BETTER_AUTH_URL` (IP privat, tidak terbuka dari luar).
 - Siklus tagihan dari tanggal aktif RunsNet (`billingCycle`): aktif 12 Jan -> jatuh tempo 12 tiap bulan, bayar pertama 12 Feb
   untuk periode 12 Jan s.d. 11 Feb. Tanpa `active_date` = tanggal RunsNet. Pengingat H-3 ikut jatuh tempo ini (bisa beda dari RunsNet).
-- Watermark diagonal LUNAS (hijau) / BELUM LUNAS (oranye). Kotak tanda tangan pelanggan: belum bayar = "BELUM LUNAS", lunas = cap LUNAS + tanggal bayar.
+- Warna status: belum lunas = merah (latar merah muda, watermark, cap putus-putus + jatuh tempo), lunas = hijau (latar, watermark, cap LUNAS + tanggal bayar). Kotak tanda tangan pelanggan: belum bayar = "BELUM LUNAS", lunas = cap LUNAS + tanggal bayar.
 - Plugin `bot-pelanggan` mengantar tiap 10 menit lewat bridge `/send-media`, jeda 8 dtk antar-pesan, maks 40 per siklus.
   **Mati secara bawaan**: aktifkan dengan `NOC_BOT_INVOICE=on` di `/opt/data/.env` Hermes lalu restart gateway.
 - Keterangan invoice ikut masuk riwayat chat, jadi balasan pelanggan ("sudah ya", "berapa?") dipahami konteksnya.

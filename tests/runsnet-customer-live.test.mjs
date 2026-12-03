@@ -14,6 +14,38 @@ require.cache[so] = { id: so, filename: so, loaded: true, exports: {} };
 register();
 const { parseCustomerLive, getRunsnetCustomerLive } =
   await import("../src/services/runsnet-billing.service.ts");
+const { contactPhoneFromDetail } = await import("../src/lib/bot/invoice.ts");
+
+// Potongan detail RunsNet nyata (tampilan kartu, 2026-12-03), angka pribadi diganti.
+const CARD_HTML = `<div class="pld"><div class="pld-head"><div class="pld-badges">
+<span class="pld-badge b-ok">Active</span><span class="pld-badge k-online"><i class="fa fa-wifi"></i> Terhubung</span>
+<span class="pld-badge b-ok pld-badge-soft"><i class="fa fa-check"></i> Profil radius sesuai</span></div>
+<div class="pld-stats"><div><span>Layanan</span><b>Net.SI-HOME-NETWORK-30 Mbps</b><small>Prepaid · PPPOE</small></div>
+<div><span>Sesi aktif</span><b>25m, 8s</b><small>Login 2026-12-03 11:00:36</small></div></div></div>
+<dl class="pld-dl"><div><dt>NIK</dt><dd>6271012345678901</dd></div>
+<div><dt>Kontak</dt><dd>081234567890 <a class='pld-link' href='https://wa.me/6281234567890' target='_blank'><i class='fa fa-whatsapp'></i></a></dd></div>
+<div><dt>Email</dt><dd><span class='pld-dim'>-</span></dd></div></dl>
+<dl class="pld-dl"><div><dt>Username</dt><dd>17060000001@runsnet.id</dd></div>
+<div><dt>Password</dt><dd><span class='pld-secret' data-secret='4321'>••••</span></dd></div>
+<div><dt>IP address</dt><dd>172.16.15.215</dd></div><div><dt>MAC address</dt><dd>C4:CD:50:36:B8:BB</dd></div>
+<div><dt>Login terakhir</dt><dd>2026-12-03 11:00:36</dd></div>
+<div><dt>Logout terakhir</dt><dd><span class='pld-dim'>-</span></dd></div></dl></div>`;
+
+test("detail RunsNet tampilan kartu (dt/dd): sesi dan nomor kontak terbaca, rahasia tidak", () => {
+  const r = parseCustomerLive(CARD_HTML);
+  assert.deepEqual(r, {
+    ipAddress: "172.16.15.215",
+    macAddress: "C4:CD:50:36:B8:BB",
+    lastLogin: "2026-12-03 11:00:36",
+    lastLogout: null,
+    sessionTime: "25m, 8s",
+    statusLayanan: "Profil radius sesuai",
+    uploadUsage: null,
+    downloadUsage: null,
+  });
+  assert.doesNotMatch(JSON.stringify(r), /4321|6271012345678901|081234567890/);
+  assert.equal(contactPhoneFromDetail(CARD_HTML), "6281234567890");
+});
 
 const row = (label, value) =>
   `<div class='col-4'><b>${label}</b></div> <div class='col-8'>: ${value}</div>`;

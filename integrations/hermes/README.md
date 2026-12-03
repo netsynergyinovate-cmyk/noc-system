@@ -221,3 +221,8 @@ terpandu (tombol hapus per nomor, tombol tambah lalu ketik nomor, ✖️ Batal).
 - `patches/patch_noc_keyboard.py <path __init__.py plugin noc> write` — keyboard Telegram + tombol Pengaturan.
 - Plugin `noc`: notifikasi "Server NOC tidak terjangkau" baru dikirim bila mati >= 5 menit (`_NOC_DOWN_AFTER_S`).
 - `.env` Hermes: `WHATSAPP_DM_POLICY=pairing`, `GATEWAY_ALLOW_ALL_USERS=false`.
+- Skill `noc/noc-data-api` + `noc-pelanggan` (`/opt/data/skills`): kunci `NOC_API_KEY` read-write (akun developer), jadi
+  model di Telegram/WA pemilik BOLEH menulis (tambah nomor `POST /api/bot/phones`, tangani alert, restart modem, kirim WA)
+  setelah menyebut perubahan dan mendapat persetujuan. Aman karena gateway hanya untuk pemilik (`GATEWAY_ALLOW_ALL_USERS=false`)
+  dan chat pelanggan dicegat `bot-pelanggan` sebelum sampai ke agen. Catatan lama "read-only" di `memories/MEMORY.md` sudah
+  diganti. Backup: `SKILL.md.bak-20261204-001237`, `MEMORY.md.bak-20261204`.

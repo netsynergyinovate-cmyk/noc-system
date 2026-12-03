@@ -12,7 +12,7 @@ import {
   periodLabel,
   planNotices,
 } from "../src/lib/bot/invoice.ts";
-import { invoiceToken, verifyInvoiceToken } from "../src/lib/bot/invoice-verify.ts";
+import { invoiceToken, receiptToken, verifyInvoiceToken, verifyReceiptToken } from "../src/lib/bot/invoice-verify.ts";
 
 // 2026-12-17 10:00 WIB = 03:00 UTC.
 const NOW = new Date("2026-12-17T03:00:00Z");
@@ -120,4 +120,16 @@ test("bukti lunas menyebut metode pembayaran dari RunsNet", () => {
   const c = noticeCaption(inv({ status: "paid", remainingAmount: 0, payDate: "2026-12-16", payMethod: "Transfer ke Bank BRI" }), "paid", true);
   assert.match(c, /dibayar 16 Desember 2026 via \*Transfer ke Bank BRI\*/);
   assert.doesNotMatch(noticeCaption(inv({ status: "paid", payMethod: null }), "paid", true), /via/);
+});
+
+test("token struk Kasir: isi ditandatangani, diubah/rahasia lain = palsu, tidak tertukar dengan token invoice", () => {
+  const r = { code: "INV/2026/001", custName: "Budi S.", amount: 250000, payDate: "2026-12-03", method: "Cash" };
+  const t = receiptToken(r, "rahasia-a");
+  assert.deepEqual(verifyReceiptToken(t, "rahasia-a"), r);
+  assert.equal(verifyReceiptToken(t, "rahasia-b"), null);
+  const [, p, sig] = t.split(".");
+  const forged = Buffer.from(JSON.stringify(["INV/2026/001", "Budi S.", 1, "2026-12-03", "Cash"])).toString("base64url");
+  assert.equal(verifyReceiptToken(`r.${forged}.${sig}`, "rahasia-a"), null, "nominal diubah = palsu");
+  assert.equal(verifyInvoiceToken(`${p}.${sig}`, "rahasia-a"), null);
+  assert.equal(verifyReceiptToken(invoiceToken("INVRT202612000123", "rahasia-a"), "rahasia-a"), null);
 });

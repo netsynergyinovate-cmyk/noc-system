@@ -149,7 +149,7 @@ export async function invoiceImage(inv: NoticeInvoice, { brand, paymentMethods, 
           <div style={{ display: "flex", flexDirection: "column", width: 360 }}>
             <Label>RINCIAN TAGIHAN</Label>
             {inv.activeDate && <Pair label="Aktif sejak" value={dateLabel(inv.activeDate)} />}
-            <Pair label="Jatuh tempo" value={dateLabel(inv.dueDate)} strong />
+            {(inv.dueDate || !paid) && <Pair label="Jatuh tempo" value={dateLabel(inv.dueDate)} strong />}
             {paid && <Pair label="Tanggal bayar" value={dateLabel(inv.payDate)} strong />}
             {paid && <Pair label="Metode bayar" value={inv.payMethod || "-"} strong />}
           </div>

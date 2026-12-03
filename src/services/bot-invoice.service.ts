@@ -1,5 +1,5 @@
 import "server-only";
-import { and, desc, eq, gte, inArray, ne, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, ne, or, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
   botInvoiceNotices,
@@ -20,9 +20,11 @@ import {
   type NoticeInvoice,
   type NoticeKind,
 } from "@/lib/bot/invoice";
+import { invoiceImage } from "@/lib/bot/invoice-image";
 import { invoiceToken, verifyInvoiceToken } from "@/lib/bot/invoice-verify";
 import { appendBotReplyAny } from "./bot.service";
 import { listPaymentMethods } from "./payment-methods.service";
+import { refreshRunsnetInvoicesAny } from "./runsnet-billing.service";
 
 const env = (k: string) => (process.env[k] ?? "").replace(/\\n/g, "\n").trim();
 // Rahasia tanda tangan QR: diturunkan dari rahasia auth (selalu ada di produksi), dipisah domainnya di invoice-verify.
@@ -165,3 +167,55 @@ export const invoiceNoticeLogAny = (limit = 200) =>
     .leftJoin(runsnetInvoices, eq(runsnetInvoices.invoiceCode, botInvoiceNotices.invoiceCode))
     .orderBy(desc(botInvoiceNotices.sentAt))
     .limit(limit);
+
+export interface WaInvoiceRef {
+  code?: string; // kode invoice RunsNet (runsnet_ref di Kasir)
+  custId?: string; // ID pelanggan RunsNet / PPPoE tanpa @domain
+  expect?: "paid" | "unpaid"; // klaim Kasir: lunas (konfirmasi bayar) atau belum (tagihan/pengingat)
+}
+
+/**
+ * Gambar invoice PNG (base64) untuk pesan Aplikasi Kasir, sama dengan invoice bot: merah belum lunas, hijau lunas.
+ * Tanpa kode: lunas = invoice yang dibayar 2 hari terakhir, belum = tagihan tertua yang belum lunas, lainnya = terbaru.
+ * Status disegarkan dari RunsNet dulu; bila tidak cocok dengan klaim Kasir, gambar tidak dibuat (skip + alasan)
+ * supaya pelanggan tidak menerima teks "LUNAS" dengan gambar merah, atau sebaliknya.
+ */
+export async function invoiceImageForWaAny(ref: WaInvoiceRef): Promise<{ code: string; base64: string } | { skip: string }> {
+  try {
+    if (!(await refreshRunsnetInvoicesAny((ref.code ?? ref.custId)!)))
+      console.warn("[WA INVOICE] sinkron RunsNet sedang berjalan; status invoice dari sinkron terakhir");
+  } catch (err) {
+    console.warn("[WA INVOICE] gagal menyegarkan invoice dari RunsNet:", err instanceof Error ? err.message : err);
+  }
+  let code = ref.code;
+  if (!code && ref.custId) {
+    const cust = sql`lower(${runsnetInvoices.custId}) = ${ref.custId.toLowerCase()}`;
+    if (ref.expect === "paid") {
+      const [p] = await db
+        .select({ code: runsnetPayments.invoiceCode })
+        .from(runsnetPayments)
+        // Hanya pembayaran baru (aturan bukti lunas bot): bulan lalu yang lunas bukan bukti untuk bayar hari ini.
+        .where(
+          sql`lower(${runsnetPayments.custId}) = ${ref.custId.toLowerCase()} and ${runsnetPayments.invoiceCode} is not null
+            and ${runsnetPayments.payDate} >= ${wibDate(new Date(), -PAID_LOOKBACK_DAYS)}`,
+        )
+        .orderBy(desc(runsnetPayments.payDate))
+        .limit(1);
+      code = p?.code ?? undefined;
+    } else {
+      const [i] = await db
+        .select({ code: runsnetInvoices.invoiceCode })
+        .from(runsnetInvoices)
+        .where(ref.expect === "unpaid" ? and(cust, ne(runsnetInvoices.status, "paid")) : cust)
+        .orderBy(ref.expect === "unpaid" ? asc(runsnetInvoices.periode) : desc(runsnetInvoices.periode))
+        .limit(1);
+      code = i?.code;
+    }
+  }
+  const inv = code ? await invoiceForImageAny(code) : null;
+  if (!inv) return { skip: ref.expect === "paid" && !ref.code ? "RunsNet belum mencatat pembayaran baru pelanggan ini" : "invoice RunsNet tidak ditemukan" };
+  if (ref.expect === "paid" && inv.status !== "paid") return { skip: `RunsNet belum mencatat ${inv.invoiceCode} lunas` };
+  if (ref.expect === "unpaid" && inv.status === "paid") return { skip: `${inv.invoiceCode} sudah lunas di RunsNet` };
+  const png = await invoiceImage(inv, { ...(await invoiceBranding()), verifyUrl: invoiceVerifyUrl(inv.invoiceCode) });
+  return { code: inv.invoiceCode, base64: Buffer.from(await png.arrayBuffer()).toString("base64") };
+}

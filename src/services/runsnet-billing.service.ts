@@ -273,6 +273,7 @@ export async function scrapeRunsnetCustomers(
 export async function scrapeRunsnetInvoices(
   session: string,
   maxPages = 200,
+  search = "",
 ): Promise<ParsedInvoice[]> {
   const result: ParsedInvoice[] = [];
   let start = 0;
@@ -292,7 +293,7 @@ export async function scrapeRunsnetInvoices(
         "User-Agent":
           "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
       },
-      body: buildDtParams(start, length).toString(),
+      body: buildDtParams(start, length, search).toString(),
     });
 
     if (!res.ok) {
@@ -355,6 +356,7 @@ export async function scrapeRunsnetInvoices(
 export async function scrapeRunsnetPayments(
   session: string,
   maxPages = 200,
+  search = "",
 ): Promise<ParsedPayment[]> {
   const result: ParsedPayment[] = [];
   let start = 0;
@@ -374,7 +376,7 @@ export async function scrapeRunsnetPayments(
         "User-Agent":
           "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
       },
-      body: buildDtParams(start, length).toString(),
+      body: buildDtParams(start, length, search).toString(),
     });
 
     if (!res.ok) {
@@ -423,6 +425,74 @@ export async function scrapeRunsnetPayments(
 
   assertComplete("pembayaran", start, total);
   return result;
+}
+
+async function upsertInvoices(invoicesData: ParsedInvoice[]) {
+    for (const inv of invoicesData) {
+      await db
+        .insert(runsnetInvoices)
+        .values({
+          invoiceCode: inv.invoiceCode,
+          custId: inv.custId,
+          custName: inv.custName,
+          periode: inv.periode,
+          dueDate: inv.dueDate,
+          amount: inv.amount,
+          remainingAmount: inv.remainingAmount,
+          agent: inv.agent,
+          status: inv.status,
+          fileUrl: inv.fileUrl,
+          syncedAt: new Date(),
+        })
+        .onConflictDoUpdate({
+          target: runsnetInvoices.invoiceCode,
+          set: {
+            custName: inv.custName,
+            periode: inv.periode,
+            dueDate: inv.dueDate,
+            amount: inv.amount,
+            remainingAmount: inv.remainingAmount,
+            agent: inv.agent,
+            status: inv.status,
+            fileUrl: inv.fileUrl,
+            syncedAt: new Date(),
+          },
+        });
+    }
+}
+
+async function upsertPayments(paymentsData: ParsedPayment[]) {
+    for (const pay of paymentsData) {
+      await db
+        .insert(runsnetPayments)
+        .values({
+          paymentCode: pay.paymentCode,
+          invoiceCode: pay.invoiceCode,
+          custId: pay.custId,
+          custName: pay.custName,
+          periode: pay.periode,
+          payDate: pay.payDate,
+          amount: pay.amount,
+          method: pay.method,
+          agent: pay.agent,
+          operator: pay.operator,
+          syncedAt: new Date(),
+        })
+        .onConflictDoUpdate({
+          target: runsnetPayments.paymentCode,
+          set: {
+            invoiceCode: pay.invoiceCode,
+            custName: pay.custName,
+            periode: pay.periode,
+            payDate: pay.payDate,
+            amount: pay.amount,
+            method: pay.method,
+            agent: pay.agent,
+            operator: pay.operator,
+            syncedAt: new Date(),
+          },
+        });
+    }
 }
 
 // Akun RunsNet kemungkinan satu sesi: dua sinkron bersamaan (tombol + jadwal) saling memutus dan salah satunya
@@ -515,71 +585,9 @@ async function runRunsnetSyncOnce() {
       }
     }
 
-    // 5. Simpan Invoice ke runsnet_invoices (upsert idempoten)
-    for (const inv of invoicesData) {
-      await db
-        .insert(runsnetInvoices)
-        .values({
-          invoiceCode: inv.invoiceCode,
-          custId: inv.custId,
-          custName: inv.custName,
-          periode: inv.periode,
-          dueDate: inv.dueDate,
-          amount: inv.amount,
-          remainingAmount: inv.remainingAmount,
-          agent: inv.agent,
-          status: inv.status,
-          fileUrl: inv.fileUrl,
-          syncedAt: new Date(),
-        })
-        .onConflictDoUpdate({
-          target: runsnetInvoices.invoiceCode,
-          set: {
-            custName: inv.custName,
-            periode: inv.periode,
-            dueDate: inv.dueDate,
-            amount: inv.amount,
-            remainingAmount: inv.remainingAmount,
-            agent: inv.agent,
-            status: inv.status,
-            fileUrl: inv.fileUrl,
-            syncedAt: new Date(),
-          },
-        });
-    }
-
-    // 6. Simpan Payment ke runsnet_payments (upsert idempoten)
-    for (const pay of paymentsData) {
-      await db
-        .insert(runsnetPayments)
-        .values({
-          paymentCode: pay.paymentCode,
-          invoiceCode: pay.invoiceCode,
-          custId: pay.custId,
-          custName: pay.custName,
-          periode: pay.periode,
-          payDate: pay.payDate,
-          amount: pay.amount,
-          method: pay.method,
-          agent: pay.agent,
-          operator: pay.operator,
-          syncedAt: new Date(),
-        })
-        .onConflictDoUpdate({
-          target: runsnetPayments.paymentCode,
-          set: {
-            invoiceCode: pay.invoiceCode,
-            custName: pay.custName,
-            periode: pay.periode,
-            payDate: pay.payDate,
-            amount: pay.amount,
-            method: pay.method,
-            agent: pay.agent,
-            operator: pay.operator,
-            syncedAt: new Date(),
-          },
-        });
-    }
+    // 5-6. Invoice dan pembayaran (upsert idempoten)
+    await upsertInvoices(invoicesData);
+    await upsertPayments(paymentsData);
 
     // IP dan MAC sesi terakhir tiap pelanggan dari detail RunsNet. Pelanggan yang sedang offline sering tetap punya
     // sesi terakhir, tapi sebagian lain membuat RunsNet menunggu perangkat sampai habis waktu (10 dtk, lalu dilewati).
@@ -590,6 +598,7 @@ async function runRunsnetSyncOnce() {
     let sessionRead = 0;
     let phonesRead = 0;
     let unreadable = 0; // detail terjawab tapi isinya tidak dikenali (format RunsNet berubah / sesi habis)
+    let failed = 0; // detail tidak terjawab (HTTP gagal/timeout, mis. sesi diputus login lain)
     let sampleLabels: string[] = [];
     const ordered = [...customersData].sort(
       (a, b) =>
@@ -603,6 +612,7 @@ async function runRunsnetSyncOnce() {
           try {
             const got = await fetchLiveWith(session, c.custId);
             if (got === "expired") unreadable++;
+            if (got === null) failed++;
             if (got === null || got === "expired") return;
             await db
               .update(runsnetCustomers)
@@ -627,8 +637,8 @@ async function runRunsnetSyncOnce() {
         }),
       );
     }
-    if (sessionRead === 0 && unreadable > 0)
-      console.warn(`[RUNSNET SYNC] ${unreadable} detail pelanggan tidak dikenali; IP/MAC/HP tidak diperbarui (format RunsNet berubah?)`);
+    if (sessionRead === 0 && unreadable + failed > 0)
+      console.warn(`[RUNSNET SYNC] detail pelanggan tidak terbaca (${unreadable} tidak dikenali, ${failed} gagal); IP/MAC/HP tidak diperbarui`);
     // Label saja (tanpa nilai) supaya label kontak RunsNet yang belum dikenali bisa ditambahkan ke CONTACT_LABEL.
     if (sessionRead > 0 && phonesRead === 0)
       console.warn("[RUNSNET SYNC] nomor HP tidak terbaca di detail mana pun; label:", sampleLabels.join(" | "));
@@ -930,6 +940,31 @@ export async function getRunsnetCustomerLive(
     // Jawaban tanpa isi detail: kemungkinan sesi kedaluwarsa; coba sekali lagi dengan login baru.
   }
   return null;
+}
+
+/**
+ * Menyegarkan invoice & pembayaran yang cocok dengan `search` (kode invoice atau ID pelanggan) langsung dari RunsNet,
+ * supaya gambar invoice untuk Kasir memakai status terbaru, bukan sinkron 30 menit lalu. false = dilewati karena
+ * sinkron penuh sedang berjalan (login kedua memutus sesinya). Gagal jaringan dilempar ke pemanggil.
+ */
+export async function refreshRunsnetInvoicesAny(search: string): Promise<boolean> {
+  for (const fresh of [false, true]) {
+    if (runsnetSyncLock.nocRunsnetSyncing) return false;
+    if (fresh || !liveSession || Date.now() - liveSession.at > LIVE_SESSION_MS)
+      liveSession = { id: await loginRunsnet(), at: Date.now() };
+    try {
+      const [invoices, payments] = await Promise.all([
+        scrapeRunsnetInvoices(liveSession.id, 1, search),
+        scrapeRunsnetPayments(liveSession.id, 1, search),
+      ]);
+      await upsertInvoices(invoices);
+      await upsertPayments(payments);
+      return true;
+    } catch (err) {
+      if (fresh) throw err; // sesi lama mungkin sudah diputus sinkron: coba sekali dengan login baru
+    }
+  }
+  return false;
 }
 
 /**

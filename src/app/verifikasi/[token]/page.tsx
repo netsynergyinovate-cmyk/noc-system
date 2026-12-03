@@ -40,7 +40,7 @@ export default async function VerifyInvoicePage({ params }: Props) {
           <dl className="mt-4 divide-y">
             <Row label="No. invoice" value={inv.invoiceCode} />
             <Row label="Pelanggan" value={inv.custName} />
-            <Row label="Periode layanan" value={periodLabel(inv)} />
+            {inv.periode && <Row label="Periode layanan" value={periodLabel(inv)} />}
             <Row label="Total" value={rupiah(inv.amount)} />
             {inv.paid ? (
               <Row label="Tanggal bayar" value={dateLabel(inv.payDate)} />

@@ -11,7 +11,7 @@ test("kirim WA dari Kasir: nomor dinormalkan, teks atau media wajib", () => {
   assert.equal(waSendSchema.parse({ to: "0812-3456-7890", text: "Struk #12" }).to, "6281234567890");
   assert.equal(waSendSchema.parse({ to: "+62 812 3456 7890", media: { base64: png, mime: "image/png" } }).to, "6281234567890");
   assert.throws(() => waSendSchema.parse({ to: "12345", text: "x" }), /Nomor HP tidak valid/);
-  assert.throws(() => waSendSchema.parse({ to: "081234567890" }), /Isi text, media, atau invoice/);
+  assert.throws(() => waSendSchema.parse({ to: "081234567890" }), /Isi text, media, invoice, atau receipt/);
   assert.throws(() => waSendSchema.parse({ to: "081234567890", text: "x", extra: 1 }));
 });
 
@@ -38,6 +38,15 @@ test("gambar invoice NOC: kode atau ID pelanggan (@domain dibuang), tidak bersam
   assert.throws(() => waSendSchema.parse({ to: "081234567890", invoice: { custId: "../x" } }), /ID pelanggan tidak valid/);
   assert.throws(
     () => waSendSchema.parse({ to: "081234567890", media: { base64: png, mime: "image/png" }, invoice: { code: "INV12345" } }),
-    /media ATAU invoice/,
+    /Pilih salah satu/,
   );
+});
+
+test("struk Kasir: data wajib & waktu bayar valid, tidak bersama invoice", () => {
+  const receipt = { code: "INV/2026/001", custName: "Budi", amount: 250000, paidAt: "2026-12-03T04:42:00.000Z", method: "Cash" };
+  assert.equal(waSendSchema.parse({ to: "081234567890", text: "Lunas", receipt }).receipt.code, "INV/2026/001");
+  assert.throws(() => waSendSchema.parse({ to: "081234567890", receipt: { ...receipt, paidAt: "kemarin" } }), /Waktu bayar tidak valid/);
+  assert.throws(() => waSendSchema.parse({ to: "081234567890", receipt: { ...receipt, code: "a b" } }), /No. invoice tidak valid/);
+  assert.throws(() => waSendSchema.parse({ to: "081234567890", receipt: { ...receipt, amount: -1 } }));
+  assert.throws(() => waSendSchema.parse({ to: "081234567890", receipt, invoice: { code: "INV12345" } }), /Pilih salah satu/);
 });

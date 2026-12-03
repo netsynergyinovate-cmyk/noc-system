@@ -29,6 +29,20 @@ const invoice = z
   .strict()
   .refine((v) => v.code || v.custId, { message: "Isi invoice.code atau invoice.custId" });
 
+// Struk lunas Kasir: NOC menggambar bukti lunas langsung dari data ini (tanpa menunggu RunsNet).
+const receipt = z
+  .object({
+    code: z.string().trim().regex(/^[A-Za-z0-9/_.-]{1,40}$/, "No. invoice tidak valid"),
+    custName: z.string().trim().min(1).max(80),
+    custId: z.string().trim().max(40).optional(),
+    packageName: z.string().trim().max(80).optional(),
+    amount: z.number().int().min(0).max(100_000_000),
+    paidAt: z.string().refine((v) => !Number.isNaN(Date.parse(v)), "Waktu bayar tidak valid"),
+    method: z.string().trim().max(40).optional(),
+  })
+  .strict();
+export type WaReceipt = z.infer<typeof receipt>;
+
 // Aplikasi luar (Kasir) -> antrean. Nomor 08xx/62xx/+62xx dinormalkan ke 62xx.
 export const waSendSchema = z
   .object({
@@ -36,11 +50,15 @@ export const waSendSchema = z
     text: z.string().trim().max(4000).optional(),
     media: media.optional(),
     invoice: invoice.optional(),
+    receipt: receipt.optional(),
     ref: z.string().trim().min(1).max(100).optional(),
   })
   .strict()
-  .refine((v) => v.text || v.media || v.invoice, { message: "Isi text, media, atau invoice", path: ["text"] })
-  .refine((v) => !(v.media && v.invoice), { message: "Pilih media ATAU invoice", path: ["invoice"] });
+  .refine((v) => v.text || v.media || v.invoice || v.receipt, { message: "Isi text, media, invoice, atau receipt", path: ["text"] })
+  .refine((v) => [v.media, v.invoice, v.receipt].filter(Boolean).length <= 1, {
+    message: "Pilih salah satu: media, invoice, atau receipt",
+    path: ["invoice"],
+  });
 export type WaSendInput = z.infer<typeof waSendSchema>;
 
 export const waIdSchema = z.string().uuid();

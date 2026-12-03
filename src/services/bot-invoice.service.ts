@@ -21,7 +21,8 @@ import {
   type NoticeKind,
 } from "@/lib/bot/invoice";
 import { invoiceImage } from "@/lib/bot/invoice-image";
-import { invoiceToken, verifyInvoiceToken } from "@/lib/bot/invoice-verify";
+import { invoiceToken, receiptToken, verifyInvoiceToken, verifyReceiptToken } from "@/lib/bot/invoice-verify";
+import type { WaReceipt } from "@/validators/wa-messages";
 import { appendBotReplyAny } from "./bot.service";
 import { listPaymentMethods } from "./payment-methods.service";
 import { refreshRunsnetInvoicesAny } from "./runsnet-billing.service";
@@ -34,24 +35,42 @@ const verifySecret = () => env("BETTER_AUTH_SECRET");
 export const invoiceBranding = async () => ({ brand: env("BOT_BRAND"), paymentMethods: await listPaymentMethods() });
 
 /** Alamat verifikasi untuk QR. INVOICE_PUBLIC_URL = domain yang bisa dibuka pelanggan dari HP. */
-export function invoiceVerifyUrl(invoiceCode: string) {
-  const base = env("INVOICE_PUBLIC_URL") || env("BETTER_AUTH_URL");
-  return `${base.replace(/\/+$/, "")}/verifikasi/${invoiceToken(invoiceCode, verifySecret())}`;
-}
+const verifyUrl = (token: string) =>
+  `${(env("INVOICE_PUBLIC_URL") || env("BETTER_AUTH_URL")).replace(/\/+$/, "")}/verifikasi/${token}`;
+export const invoiceVerifyUrl = (invoiceCode: string) => verifyUrl(invoiceToken(invoiceCode, verifySecret()));
+
+// Halaman verifikasi tanpa login: "Budi Santoso" -> "Budi S."
+const maskName = (name: string) => {
+  const words = name.trim().split(/\s+/);
+  return [words[0], ...words.slice(1).map((w) => `${w[0]}.`)].join(" ");
+};
 
 /**
  * Data invoice untuk halaman verifikasi publik, atau null bila tanda tangan tidak cocok / invoice tidak ada.
  * Status dibaca saat dipindai (bukan saat gambar dibuat), nama disamarkan karena halaman tanpa login.
  */
 export async function verifyInvoiceAny(token: string) {
+  const r = verifyReceiptToken(token, verifySecret());
+  if (r)
+    return {
+      invoiceCode: r.code,
+      custName: r.custName,
+      periode: null,
+      periodEnd: null,
+      dueDate: null,
+      amount: r.amount,
+      remainingAmount: 0,
+      paid: true,
+      payDate: r.payDate,
+      brand: env("BOT_BRAND"),
+    };
   const code = verifyInvoiceToken(token, verifySecret());
   if (!code) return null;
   const [inv] = await loadInvoices(new Date(), [code]);
   if (!inv) return null;
-  const words = inv.custName.trim().split(/\s+/);
   return {
     invoiceCode: inv.invoiceCode,
-    custName: [words[0], ...words.slice(1).map((w) => `${w[0]}.`)].join(" "),
+    custName: maskName(inv.custName),
     periode: inv.periode,
     periodEnd: inv.periodEnd ?? null,
     dueDate: inv.dueDate,
@@ -218,4 +237,30 @@ export async function invoiceImageForWaAny(ref: WaInvoiceRef): Promise<{ code: s
   if (ref.expect === "unpaid" && inv.status === "paid") return { skip: `${inv.invoiceCode} sudah lunas di RunsNet` };
   const png = await invoiceImage(inv, { ...(await invoiceBranding()), verifyUrl: invoiceVerifyUrl(inv.invoiceCode) });
   return { code: inv.invoiceCode, base64: Buffer.from(await png.arrayBuffer()).toString("base64") };
+}
+
+/** Bukti lunas langsung dari struk Kasir (tanpa menunggu RunsNet); QR membawa isi struk yang ditandatangani. */
+export async function receiptImageForWa(r: WaReceipt): Promise<{ code: string; base64: string }> {
+  const payDate = wibDate(new Date(r.paidAt));
+  const inv: NoticeInvoice = {
+    invoiceCode: r.code,
+    custId: r.custId || "-",
+    custName: r.custName,
+    periode: null,
+    dueDate: null,
+    amount: r.amount,
+    remainingAmount: 0,
+    status: "paid",
+    customerStatus: null,
+    serviceProfile: r.packageName || null,
+    payDate,
+    payMethod: r.method || null,
+    phones: [],
+  };
+  const token = receiptToken(
+    { code: r.code, custName: maskName(r.custName), amount: r.amount, payDate, method: r.method ?? "" },
+    verifySecret(),
+  );
+  const png = await invoiceImage(inv, { ...(await invoiceBranding()), verifyUrl: verifyUrl(token) });
+  return { code: r.code, base64: Buffer.from(await png.arrayBuffer()).toString("base64") };
 }

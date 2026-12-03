@@ -13,6 +13,7 @@ import {
 } from "@/db/schema";
 import {
   billingCycle,
+  noticeCaption,
   noticeKey,
   PAID_LOOKBACK_DAYS,
   planNotices,
@@ -22,10 +23,13 @@ import {
   type NoticeKind,
 } from "@/lib/bot/invoice";
 import { invoiceImage } from "@/lib/bot/invoice-image";
+import { normalizePhone } from "@/lib/dashboard/whatsapp";
 import { invoiceToken, verifyInvoiceToken } from "@/lib/bot/invoice-verify";
 import { receiptCaption } from "@/lib/bot/receipt-text";
 import type { WaReceipt } from "@/validators/wa-messages";
+import { botBrand, getBotSettingsAny } from "./bot-admin.service";
 import { appendBotReplyAny } from "./bot.service";
+import { queueWaMessage } from "./wa-messages.service";
 import { listPaymentMethods } from "./payment-methods.service";
 import { refreshRunsnetInvoicesAny } from "./runsnet-billing.service";
 
@@ -34,7 +38,8 @@ const env = (k: string) => (process.env[k] ?? "").replace(/\\n/g, "\n").trim();
 const verifySecret = () => env("BETTER_AUTH_SECRET");
 
 // Cara bayar dibaca dari tabel payment_methods (halaman Billing), bukan env/RunsNet.
-export const invoiceBranding = async () => ({ brand: env("BOT_BRAND"), paymentMethods: await listPaymentMethods() });
+// Brand dari pengaturan Telegram (bot_settings), bawaan env BOT_BRAND.
+export const invoiceBranding = async () => ({ brand: await botBrand(), paymentMethods: await listPaymentMethods() });
 
 /** Alamat verifikasi untuk QR. INVOICE_PUBLIC_URL = domain yang bisa dibuka pelanggan dari HP. */
 export const invoiceVerifyUrl = (invoiceCode: string) =>
@@ -51,7 +56,7 @@ const RECEIPT_PREFIX = "kr-";
 export async function verifyInvoiceAny(token: string) {
   const code = verifyInvoiceToken(token, verifySecret());
   if (!code) return null;
-  const brand = env("BOT_BRAND");
+  const brand = await botBrand();
   if (code.startsWith(RECEIPT_PREFIX)) {
     const id = code.slice(RECEIPT_PREFIX.length);
     if (!/^[0-9a-f-]{36}$/.test(id)) return null;
@@ -168,8 +173,8 @@ export async function pendingInvoiceNoticesAny(now = new Date()): Promise<Invoic
     .select({ code: botInvoiceNotices.invoiceCode, kind: botInvoiceNotices.kind, phone: botInvoiceNotices.phone })
     .from(botInvoiceNotices)
     .where(inArray(botInvoiceNotices.invoiceCode, invoices.map((i) => i.invoiceCode)));
-  const { paymentMethods } = await invoiceBranding();
-  return planNotices(invoices, new Set(sent.map((s) => noticeKey(s.code, s.kind, s.phone))), now, paymentMethods.length > 0);
+  const [{ paymentMethods }, { sendHours }] = await Promise.all([invoiceBranding(), getBotSettingsAny()]);
+  return planNotices(invoices, new Set(sent.map((s) => noticeKey(s.code, s.kind, s.phone))), now, paymentMethods.length > 0, sendHours);
 }
 
 /** Catat invoice terkirim (sekali saja) dan masukkan keterangannya ke riwayat chat agar balasan pelanggan nyambung. */
@@ -276,7 +281,7 @@ export async function receiptMessageForWa(
 ): Promise<{ caption: string } & ({ code: string; base64: string } | { skip: string })> {
   const rn = r.custId ? await runsnetInvoiceForReceipt(r.custId) : undefined;
   const packageName = rn?.serviceProfile || r.packageName || null;
-  const caption = receiptCaption({ ...r, packageName }, env("BOT_BRAND"));
+  const caption = receiptCaption({ ...r, packageName }, await botBrand());
   const row = {
     kind: r.kind,
     phone,
@@ -325,4 +330,67 @@ async function receiptImage(r: WaReceipt, rn: NoticeInvoice | undefined, package
   };
   const png = await invoiceImage(inv, { ...(await invoiceBranding()), verifyUrl: invoiceVerifyUrl(`${RECEIPT_PREFIX}${id}`) });
   return { code: r.code, base64: Buffer.from(await png.arrayBuffer()).toString("base64") };
+}
+
+// --- Menu Telegram pemilik (route ber-izin billing:manage) ---
+
+/** Struk Kasir yang sudah dikirim lewat WhatsApp, terbaru dulu. */
+export async function listReceiptsAny(limit: number, offset = 0) {
+  const rows = await db
+    .select({
+      id: waReceipts.id,
+      code: waReceipts.code,
+      kind: waReceipts.kind,
+      custName: waReceipts.custName,
+      custId: waReceipts.custId,
+      amount: waReceipts.amount,
+      paidAt: waReceipts.paidAt,
+      phone: waReceipts.phone,
+    })
+    .from(waReceipts)
+    .orderBy(desc(waReceipts.paidAt), desc(waReceipts.createdAt))
+    .limit(limit)
+    .offset(offset);
+  return rows.map((r) => ({ ...r, verifyUrl: invoiceVerifyUrl(`${RECEIPT_PREFIX}${r.id}`) }));
+}
+
+/**
+ * Kirim ulang struk tersimpan ke nomor yang sama (teks + gambar, satu pesan). Null bila kode tidak ada.
+ * shortcut: alamat & telepon perusahaan dari Kasir tidak disimpan, jadi teks kirim ulang tanpa keduanya; simpan
+ * kolom company bila itu dibutuhkan.
+ */
+export async function resendReceiptAny(code: string, userId: string) {
+  const [row] = await db.select().from(waReceipts).where(eq(waReceipts.code, code));
+  if (!row) return null;
+  const r: WaReceipt = {
+    kind: row.kind,
+    code: row.code,
+    custName: row.custName,
+    custId: row.custId ?? undefined,
+    packageName: row.packageName ?? undefined,
+    amount: row.amount,
+    paidAt: row.paidAt.toISOString(),
+    method: row.method ?? undefined,
+    cashier: row.cashier ?? undefined,
+  };
+  const msg = await receiptMessageForWa(r, row.phone, userId);
+  const media = "skip" in msg ? undefined : { base64: msg.base64, mime: "image/png" as const, fileName: `invoice-${row.code.replace(/\//g, "-")}.png` };
+  const queued = await queueWaMessage(userId, { to: row.phone, text: msg.caption, media, ref: row.code });
+  return { ...queued, image: "skip" in msg ? msg.skip : null };
+}
+
+/** Pengingat tagihan manual dari Telegram: invoice belum lunas terbaru pelanggan `code` (ID RunsNet) + nomor tujuan. */
+export async function reminderForCustomerAny(code: string) {
+  const [row] = await db
+    .select({ code: runsnetInvoices.invoiceCode })
+    .from(runsnetInvoices)
+    .where(and(sql`lower(${runsnetInvoices.custId}) = ${code.toLowerCase()}`, ne(runsnetInvoices.status, "paid"), sql`${runsnetInvoices.remainingAmount} > 0`))
+    .orderBy(desc(runsnetInvoices.periode))
+    .limit(1);
+  const [inv] = row ? await loadInvoices(new Date(), [row.code]) : [];
+  if (!inv) return null;
+  // Nomor bot terhubung didahulukan, baru nomor HP RunsNet.
+  const phone = [...inv.phones.slice(1), inv.phones[0]].map((p) => normalizePhone(p ?? "")).find(Boolean) ?? "";
+  const { paymentMethods } = await invoiceBranding();
+  return { invoiceCode: inv.invoiceCode, phone, caption: noticeCaption(inv, "reminder", paymentMethods.length > 0) };
 }

@@ -31,6 +31,7 @@ import { WifiChangeError } from "@/lib/genieacs/device-detail";
 import { changeDeviceWifi } from "./cpe-detail.service";
 import { enqueueDiagnosticTask, resolveDeviceId } from "./cpe.service";
 import { isolirSql } from "./customer-isolir";
+import { botBrand } from "./bot-admin.service";
 
 const REBOOT_GAP_MS = 5 * 60_000;
 const env = (k: string) => (process.env[k] ?? "").replace(/\\n/g, "\n").trim();
@@ -74,7 +75,7 @@ async function addPhone(customerId: string, phone: string): Promise<PhoneChange>
   });
 }
 
-function deps(userId: string, paymentInfo: string): BotDeps {
+function deps(userId: string, paymentInfo: string, brand: string): BotDeps {
   return {
     async facts(customerId) {
       const [c] = await db
@@ -191,7 +192,7 @@ function deps(userId: string, paymentInfo: string): BotDeps {
     },
     hash: (v) => createHash("sha256").update(v).digest("hex"),
     config: {
-      brand: env("BOT_BRAND"),
+      brand,
       paymentInfo, // tabel payment_methods (halaman Billing), sama dengan invoice WhatsApp
       packageInfo: env("BOT_PACKAGE_INFO"),
     },
@@ -211,7 +212,7 @@ export async function handleInbound(
   const [row] = await db.select().from(botSessions).where(eq(botSessions.phone, input.phone));
   const session: BotSession = row ?? idleSession(now);
 
-  const { session: next, ...result } = await runBot({ ...input, sender, session, now }, deps(userId, paymentMethodsText(await listPaymentMethods())));
+  const { session: next, ...result } = await runBot({ ...input, sender, session, now }, deps(userId, paymentMethodsText(await listPaymentMethods()), await botBrand()));
   const values = { ...next, phone: input.phone };
   await db
     .insert(botSessions)
@@ -293,4 +294,19 @@ export async function removeBotPhoneAny(customerId: string, phone: string, userI
       and not exists (select 1 from bot_phones where customer_id = ${customerId} and role = 'primary')`);
   await db.insert(auditLog).values({ userId, action: "bot_phone_removed", target: customerId, detail: { phone } });
   return true;
+}
+
+/**
+ * Calon nomor bot untuk diverifikasi pemilik di Telegram: pelanggan yang belum punya nomor bot, dengan nomor HP
+ * dari RunsNet yang belum dipakai akun lain. Pelanggan Terminate dilewati.
+ */
+export async function botPhoneCandidatesAny() {
+  const { rows } = await db.execute<{ code: string; name: string; phone: string; status: string }>(sql`
+    select split_part(c.pppoe_username, '@', 1) as code, c.name, rc.phone, rc.status
+    from customers c
+    join runsnet_customers rc on lower(rc.cust_id) = lower(split_part(c.pppoe_username, '@', 1))
+    where rc.phone ~ '^[0-9]{8,15}$' and rc.status <> 'Terminate'
+      and not exists (select 1 from bot_phones b where b.customer_id = c.id or b.phone = rc.phone)
+    order by c.name`);
+  return rows;
 }

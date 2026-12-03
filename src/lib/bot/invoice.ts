@@ -166,9 +166,15 @@ export function noticeCaption(inv: NoticeInvoice, kind: NoticeKind, hasPaymentIn
 }
 
 /** Invoice yang harus dikirim sekarang ke tiap nomor, tanpa yang sudah terkirim (`sent` berisi noticeKey). */
-export function planNotices(invoices: NoticeInvoice[], sent: Set<string>, now: Date, hasPaymentInfo: boolean): InvoiceNotice[] {
+export function planNotices(
+  invoices: NoticeInvoice[],
+  sent: Set<string>,
+  now: Date,
+  hasPaymentInfo: boolean,
+  hours: [number, number] = SEND_HOURS,
+): InvoiceNotice[] {
   const hour = new Date(now.getTime() + WIB_MS).getUTCHours();
-  if (hour < SEND_HOURS[0] || hour >= SEND_HOURS[1]) return [];
+  if (hour < hours[0] || hour >= hours[1]) return [];
   const out: InvoiceNotice[] = [];
   for (const inv of invoices) {
     const kind = noticeKind(inv, now);

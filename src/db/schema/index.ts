@@ -58,5 +58,6 @@ export * from "./feature-markers";
 export * from "./bot";
 export * from "./wa-messages";
 export * from "./wa-receipts";
+export * from "./bot-settings";
 // Cara bayar di invoice WhatsApp pelanggan.
 export * from "./payment-methods";

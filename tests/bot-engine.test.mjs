@@ -422,6 +422,22 @@ test("paket: info belum diisi -> jawaban ramah, model tidak menebak harga", asyn
   assert.match(out[0].text, /Paket Internet[\s\S]*ADMIN/);
 });
 
+test("model gagal: cadangan tetap basa-basi sesuai topik, jujur soal laporan, tamu diajak hubungkan nomor", async () => {
+  const { deps } = makeDeps();
+  for (const msg of ["Kak tiang depan saya roboh", "mas kabelnya kena truk"]) {
+    const g = (await chat(deps, guest, [msg])).out[0];
+    assert.equal(g.action, "llm", msg);
+    assert.match(g.fallback, /Waduh[\s\S]*LOS[\s\S]*ketik \*ADMIN\*[\s\S]*DAFTAR NOMOR[\s\S]*nama & alamat/, msg);
+    assert.doesNotMatch(g.fallback, /sudah kami teruskan|kendala/, msg);
+  }
+  const off = makeDeps({ facts: async () => ({ ...(await deps.facts()), isOnline: false }) });
+  const c = (await chat(off.deps, customer, ["Kak tiang depan saya roboh"])).out[0];
+  assert.match(c.fallback, /modem Kakak saat ini \*offline\*[\s\S]*sudah kami teruskan ke teknisi/);
+  assert.doesNotMatch(c.fallback, /DAFTAR NOMOR/);
+  const other = (await chat(deps, guest, ["berapa lama biasanya teknisi datang ke rumah"])).out[0];
+  assert.match(other.fallback, /sudah kami baca[\s\S]*MENU/);
+});
+
 test("kabel kena ranting/pohon = kerusakan fisik, bukan pasang baru", () => {
   assert.equal(detectIntent("Kabel saya terkena ranting putus"), "outage");
   assert.equal(detectIntent("pohon tumbang kena kabel"), "outage");

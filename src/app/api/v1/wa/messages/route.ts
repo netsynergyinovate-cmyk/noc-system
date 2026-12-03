@@ -17,7 +17,7 @@ const CAPTION_MAX = 1024;
 export function POST(request: Request) {
   return withApiPermission(request, { billing: ["manage"] }, async (session) => {
     const { invoice, receipt, ...parsed } = waSendSchema.parse(await readJson(request));
-    const fromReceipt = receipt ? await receiptMessageForWa(receipt) : null;
+    const fromReceipt = receipt ? await receiptMessageForWa(receipt, parsed.to, session.user.id) : null;
     const img = fromReceipt ?? (invoice ? await invoiceImageForWaAny(invoice) : null);
     const input = { ...parsed, text: parsed.text || fromReceipt?.caption };
     if (img && "skip" in img && !input.text) throw new ApiError(422, "INVOICE_IMAGE_SKIPPED", img.skip);

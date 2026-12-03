@@ -386,6 +386,13 @@
       "when": 1796272686235,
       "tag": "0054_wa_messages",
       "breakpoints": true
+    },
+    {
+      "idx": 55,
+      "version": "7",
+      "when": 1796300878508,
+      "tag": "0055_wa_receipts",
+      "breakpoints": true
     }
   ]
 }

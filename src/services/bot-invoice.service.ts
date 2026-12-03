@@ -239,20 +239,35 @@ export async function invoiceImageForWaAny(ref: WaInvoiceRef): Promise<{ code: s
   return { code: inv.invoiceCode, base64: Buffer.from(await png.arrayBuffer()).toString("base64") };
 }
 
-/** Bukti lunas langsung dari struk Kasir (tanpa menunggu RunsNet); QR membawa isi struk yang ditandatangani. */
+/** Tagihan RunsNet yang dibayar di Kasir: tertua yang belum lunas, selain itu yang terbaru (data sinkron terakhir). */
+async function runsnetInvoiceForReceipt(custId: string) {
+  const byCust = sql`lower(${runsnetInvoices.custId}) = ${custId.toLowerCase()}`;
+  const pick = async (where: typeof byCust | undefined, order: ReturnType<typeof asc>) =>
+    (await db.select({ code: runsnetInvoices.invoiceCode }).from(runsnetInvoices).where(where).orderBy(order).limit(1))[0]?.code;
+  const code = (await pick(and(byCust, ne(runsnetInvoices.status, "paid")), asc(runsnetInvoices.periode))) ?? (await pick(byCust, desc(runsnetInvoices.periode)));
+  return code ? (await loadInvoices(new Date(), [code]))[0] : undefined;
+}
+
+/**
+ * Bukti lunas langsung dari struk Kasir (tanpa menunggu RunsNet mencatat bayarnya); QR membawa isi struk yang
+ * ditandatangani. Nominal/tanggal/metode dari Kasir; paket, periode, jatuh tempo dari data RunsNet pelanggan itu.
+ */
 export async function receiptImageForWa(r: WaReceipt): Promise<{ code: string; base64: string }> {
   const payDate = wibDate(new Date(r.paidAt));
+  const rn = r.custId ? await runsnetInvoiceForReceipt(r.custId) : undefined;
   const inv: NoticeInvoice = {
     invoiceCode: r.code,
     custId: r.custId || "-",
     custName: r.custName,
-    periode: null,
-    dueDate: null,
+    periode: rn?.periode ?? null,
+    periodEnd: rn?.periodEnd ?? null,
+    activeDate: rn?.activeDate ?? null,
+    dueDate: rn?.dueDate ?? null,
     amount: r.amount,
     remainingAmount: 0,
     status: "paid",
     customerStatus: null,
-    serviceProfile: r.packageName || null,
+    serviceProfile: rn?.serviceProfile || r.packageName || null,
     payDate,
     payMethod: r.method || null,
     phones: [],

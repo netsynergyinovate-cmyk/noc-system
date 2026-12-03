@@ -106,13 +106,23 @@ export const periodLabel = (inv: Pick<NoticeInvoice, "periode" | "periodEnd">) =
 const CONTACT_LABEL = /\b(hp|handphone|telp|telepon|phone|whatsapp|wa|kontak|contact)\b/i;
 
 /**
+ * Pasangan [label, nilai HTML] di detail RunsNet. Tiga bentuk: lama "<b>label</b></div><div>: nilai</div>",
+ * kartu (sejak ±Nov 2026) "<dt>label</dt><dd>nilai</dd>", dan statistik "<span>label</span><b>nilai</b>".
+ */
+export function detailFields(html: string): [string, string][] {
+  const rows = html.matchAll(/<(b|dt)>([^<]+)<\/\1>\s*(?:<\/div>\s*<div[^>]*>|<dd[^>]*>)([\s\S]*?)<\/(?:div|dd)>/g);
+  const stats = html.matchAll(/<span>([^<]+)<\/span>\s*<b>([^<]*)<\/b>/g);
+  return [...[...rows].map((m): [string, string] => [m[2].trim(), m[3]]), ...[...stats].map((m): [string, string] => [m[1].trim(), m[2]])];
+}
+
+/**
  * Nomor HP pelanggan (62xxx) dari HTML detail RunsNet ("label: nilai"), atau null.
  * Hanya label kontak DAN nilai berbentuk nomor HP Indonesia; nilai lain di halaman itu dibuang.
  */
 export function contactPhoneFromDetail(html: string): string | null {
-  for (const m of html.matchAll(/<b>([^<]+)<\/b>\s*<\/div>\s*<div[^>]*>\s*:?\s*([\s\S]*?)<\/div>/g)) {
-    if (!CONTACT_LABEL.test(m[1])) continue;
-    const value = m[2].replace(/<[^>]+>/g, " ").replace(/^\s*:\s*/, "");
+  for (const [label, raw] of detailFields(html)) {
+    if (!CONTACT_LABEL.test(label)) continue;
+    const value = raw.replace(/<[^>]+>/g, " ").replace(/^\s*:\s*/, "");
     for (const part of value.split(/[,/;]|\s{2,}/)) {
       const phone = normalizePhone(part.trim());
       if (phone) return phone;
@@ -121,9 +131,8 @@ export function contactPhoneFromDetail(html: string): string | null {
   return null;
 }
 
-/** Label "<b>...</b>" di HTML detail (tanpa nilainya), untuk diagnosis bila tidak ada nomor yang terbaca. */
-export const detailLabels = (html: string) =>
-  [...html.matchAll(/<b>([^<]+)<\/b>\s*<\/div>/g)].map((m) => m[1].trim());
+/** Label di HTML detail (tanpa nilainya), untuk diagnosis bila tidak ada nomor yang terbaca. */
+export const detailLabels = (html: string) => detailFields(html).map(([label]) => label);
 
 /** Jenis invoice yang layak dikirim sekarang, atau null. */
 export function noticeKind(inv: NoticeInvoice, now: Date): NoticeKind | null {

@@ -1,6 +1,6 @@
 import "server-only";
 import { db } from "@/db";
-import { contactPhoneFromDetail, detailLabels } from "@/lib/bot/invoice";
+import { contactPhoneFromDetail, detailFields, detailLabels } from "@/lib/bot/invoice";
 import { effectiveBillingStatus } from "@/lib/effective-billing";
 import { env } from "@/lib/env";
 import {
@@ -589,6 +589,7 @@ async function runRunsnetSyncOnce() {
     // batch baru tidak dimulai setelah batas habis; sisanya tetap memakai nilai lama dan dihitung di "n dari m".
     let sessionRead = 0;
     let phonesRead = 0;
+    let unreadable = 0; // detail terjawab tapi isinya tidak dikenali (format RunsNet berubah / sesi habis)
     let sampleLabels: string[] = [];
     const ordered = [...customersData].sort(
       (a, b) =>
@@ -601,6 +602,7 @@ async function runRunsnetSyncOnce() {
         ordered.slice(i, i + 6).map(async (c) => {
           try {
             const got = await fetchLiveWith(session, c.custId);
+            if (got === "expired") unreadable++;
             if (got === null || got === "expired") return;
             await db
               .update(runsnetCustomers)
@@ -625,6 +627,8 @@ async function runRunsnetSyncOnce() {
         }),
       );
     }
+    if (sessionRead === 0 && unreadable > 0)
+      console.warn(`[RUNSNET SYNC] ${unreadable} detail pelanggan tidak dikenali; IP/MAC/HP tidak diperbarui (format RunsNet berubah?)`);
     // Label saja (tanpa nilai) supaya label kontak RunsNet yang belum dikenali bisa ditambahkan ke CONTACT_LABEL.
     if (sessionRead > 0 && phonesRead === 0)
       console.warn("[RUNSNET SYNC] nomor HP tidak terbaca di detail mana pun; label:", sampleLabels.join(" | "));
@@ -838,22 +842,23 @@ export interface RunsnetCustomerLive {
  */
 export function parseCustomerLive(html: string): RunsnetCustomerLive {
   const fields = new Map<string, string>();
-  for (const m of html.matchAll(
-    /<b>([^<]+)<\/b>\s*<\/div>\s*<div[^>]*>\s*:?\s*([\s\S]*?)<\/div>/g,
-  )) {
-    fields.set(m[1].trim().toLowerCase(), stripHtml(m[2]).replace(/^:\s*/, ""));
+  for (const [label, value] of detailFields(html)) {
+    const v = stripHtml(value).replace(/^:\s*/, "");
+    if (v && v !== "-") fields.set(label.toLowerCase(), v); // "-" = kosong di tampilan kartu
   }
   const pick = (test: (label: string) => boolean) => {
-    for (const [label, value] of fields) if (test(label) && value) return value;
+    for (const [label, value] of fields) if (test(label)) return value;
     return null;
   };
+  // Tampilan kartu tidak punya baris "Status layanan"; padanannya lencana "Profil radius sesuai/…".
+  const badge = /pld-badge-soft[^>]*>(?:\s*<i[^>]*>\s*<\/i>)?\s*([^<]+)</.exec(html)?.[1].trim() || null;
   return {
     ipAddress: pick((l) => l === "ip address"),
     macAddress: pick((l) => l === "mac address"),
-    lastLogin: pick((l) => l === "last login"),
-    lastLogout: pick((l) => l === "last logout"),
-    sessionTime: pick((l) => l === "session time"),
-    statusLayanan: pick((l) => l === "status layanan"),
+    lastLogin: pick((l) => l === "last login" || l === "login terakhir"),
+    lastLogout: pick((l) => l === "last logout" || l === "logout terakhir"),
+    sessionTime: pick((l) => l === "session time" || l === "sesi aktif"),
+    statusLayanan: pick((l) => l === "status layanan") ?? badge,
     uploadUsage: pick((l) => /upload/.test(l)),
     downloadUsage: pick((l) => /download/.test(l)),
   };
@@ -888,7 +893,7 @@ async function fetchLiveWith(
       .catch(() => null);
     const html = json?.data?.data_a;
     // phone = tujuan invoice WhatsApp (hanya disimpan saat sinkron, tidak pernah ke browser).
-    return typeof html === "string" && html.includes("IP Address")
+    return typeof html === "string" && /ip address/i.test(html)
       ? { live: parseCustomerLive(html), phone: contactPhoneFromDetail(html), labels: detailLabels(html) }
       : "expired";
   } catch {

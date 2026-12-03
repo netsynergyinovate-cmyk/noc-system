@@ -28,10 +28,13 @@ import {
 import { GenieAcsClient } from "@/lib/genieacs/client";
 import { getGenieacsConfig } from "@/lib/genieacs/config";
 import { WifiChangeError } from "@/lib/genieacs/device-detail";
-import { changeDeviceWifi } from "./cpe-detail.service";
+import { changeDeviceWifi, getCpeDetail, refreshCpeRealtime } from "./cpe-detail.service";
+import { customerExists, getCustomerLiveTraffic, getCustomerTrafficHistory } from "./customer-traffic.service";
+import { ontInfo } from "@/lib/bot/ont";
 import { enqueueDiagnosticTask, resolveDeviceId } from "./cpe.service";
 import { isolirSql } from "./customer-isolir";
 import { botBrand } from "./bot-admin.service";
+import { proofByNameAny } from "./bot-payment.service";
 
 const REBOOT_GAP_MS = 5 * 60_000;
 const env = (k: string) => (process.env[k] ?? "").replace(/\\n/g, "\n").trim();
@@ -190,6 +193,33 @@ function deps(userId: string, paymentInfo: string, brand: string): BotDeps {
         ? "Perintah restart terkirim. 🔄 Modem menyala ulang 1-3 menit; tunggu lampu indikator stabil lalu coba lagi."
         : "Modem tidak bisa dihubungi untuk restart (mungkin offline). Ketik GANGGUAN untuk cek, atau ADMIN.";
     },
+    async ont(customerId, fresh) {
+      const config = getGenieacsConfig();
+      if (config.mode === "simulator") return "modem belum tersambung ke sistem pemantauan jarak jauh kami.";
+      const client = new GenieAcsClient(config);
+      const deviceId = await resolveDeviceId(client, false, customerId);
+      if (!deviceId) return "modem Kakak belum terdaftar di sistem pemantauan jarak jauh kami.";
+      // Minta modem melapor ulang (maks ±15 dtk); gagal/offline = pakai laporan terakhir dan bilang begitu.
+      const refreshed = fresh ? (await refreshCpeRealtime(deviceId, client).catch((e) => {
+        console.warn("[bot] refresh modem gagal", customerId, e instanceof Error ? e.message : e);
+        return null;
+      }))?.refreshed === true : false;
+      const detail = await getCpeDetail(deviceId, client);
+      return detail ? ontInfo(detail, refreshed) : "modem tidak ditemukan di sistem pemantauan.";
+    },
+    async usage(customerId, live) {
+      const [history, customer] = await Promise.all([getCustomerTrafficHistory(customerId, "24h"), live ? customerExists(customerId) : null]);
+      let now = null;
+      let liveError = false;
+      if (customer)
+        now = await getCustomerLiveTraffic(customer).catch((e) => {
+          console.warn("[bot] laju pelanggan gagal dibaca", customerId, e instanceof Error ? e.message : e);
+          liveError = true;
+          return null;
+        });
+      return { ...history.usage, since: history.since, live: now, liveError };
+    },
+    proofName: (phone, text, claimId, tries) => proofByNameAny(phone, text, claimId, tries, userId),
     hash: (v) => createHash("sha256").update(v).digest("hex"),
     config: {
       brand,
@@ -307,6 +337,11 @@ export async function botPhoneCandidatesAny() {
     join runsnet_customers rc on lower(rc.cust_id) = lower(split_part(c.pppoe_username, '@', 1))
     where rc.phone ~ '^[0-9]{8,15}$' and rc.status <> 'Terminate'
       and not exists (select 1 from bot_phones b where b.customer_id = c.id or b.phone = rc.phone)
-    order by c.name`);
+    union
+    -- Nomor belum terdaftar yang mengirim bukti transfer lalu cocok ke pelanggan lewat nama pendaftaran.
+    select split_part(c.pppoe_username, '@', 1), c.name, p.phone, 'Bukti bayar'
+    from bot_payment_claims p join customers c on c.id = p.customer_id
+    where not exists (select 1 from bot_phones b where b.phone = p.phone)
+    order by 2`);
   return rows;
 }

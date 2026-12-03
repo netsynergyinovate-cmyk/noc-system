@@ -3,6 +3,7 @@ import { withApiSession } from "@/lib/api";
 import { db } from "@/db";
 import { customers } from "@/db/schema";
 import { asc } from "drizzle-orm";
+import { customerPhonesSql } from "@/services/customer-phones";
 
 export const runtime = "nodejs";
 
@@ -45,6 +46,7 @@ export function GET(request: Request) {
           id: customers.id,
           name: customers.name,
           pppoeUsername: customers.pppoeUsername,
+          phones: customerPhonesSql,
           routerId: customers.routerId,
           address: customers.address,
           billingStatus: customers.billingStatus,

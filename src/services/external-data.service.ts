@@ -18,6 +18,8 @@ const datasets: Record<string, { table: PgTable; omit?: readonly string[] }> = {
   "olt-pon-ports": { table: schema.oltPonPorts },
   "olt-onus": { table: schema.oltOnus },
   customers: { table: schema.customers },
+  // Nomor WhatsApp pelanggan yang didaftarkan (customer_id -> customers.id).
+  "bot-phones": { table: schema.botPhones },
   alerts: { table: schema.alerts },
   "alert-thresholds": { table: schema.alertThresholds },
   "network-logs": { table: schema.networkLogs },

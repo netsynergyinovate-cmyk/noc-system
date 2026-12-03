@@ -1,0 +1,56 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { checkProof, invoicesForAmount, recipientMatches, wibToDate } from "../src/lib/bot/payment-proof.ts";
+
+const BRI = { accountName: "JEFRI AFRIANSYAH MAULANA", accountNumber: "110101001552568" };
+const NOW = new Date("2026-11-18T09:00:00Z"); // 16.00 WIB
+// Isi struk SeaBank dari contoh pemilik (Mas Adi / Ningsih, 18 Nov 2026 15.02).
+const SEA = {
+  success: true, amount: 250000, recipientName: "Jefri Afriansyah Mau", recipientAccount: "***********2568",
+  senderName: "Ningsih", bank: "SeaBank", reference: "20261118435009860125085O7", paidAt: "2026-11-18T15:02",
+};
+const ctx = (over = {}) => ({ accounts: [BRI], unpaid: [{ code: "INV-NOV", remaining: 250000 }], now: NOW, referenceUsed: false, ...over });
+
+test("struk sah: penerima, nominal, waktu, no. transaksi cocok -> lunas otomatis", () => {
+  const r = checkProof(SEA, ctx());
+  assert.equal(r.ok, true);
+  assert.deepEqual(r.invoices, ["INV-NOV"]);
+  assert.equal(r.paidAt.toISOString(), "2026-11-18T08:02:00.000Z");
+});
+
+test("penerima: nama boleh terpotong, 4 digit akhir harus sama; nama lain ditolak", () => {
+  assert.equal(recipientMatches({ ...SEA, recipientAccount: "1101 0100 1552 568" }, BRI), true, "BRI BRImo");
+  assert.equal(recipientMatches({ ...SEA, recipientName: "JEFRI AFRIANSYAH MAU", recipientAccount: "110101001552568" }, BRI), true, "ATM");
+  assert.equal(recipientMatches({ ...SEA, recipientAccount: "***********9999" }, BRI), false, "rekening lain");
+  assert.equal(recipientMatches({ ...SEA, recipientName: "Budi Santoso" }, BRI), false, "nama lain");
+  assert.equal(recipientMatches({ ...SEA, recipientName: "Jef" }, BRI), false, "nama terlalu pendek untuk dipercaya");
+  assert.equal(recipientMatches({ ...SEA, recipientAccount: "" }, BRI), true, "struk tanpa nomor: cukup nama");
+});
+
+test("nominal harus pas tagihan tertua (bisa beberapa bulan sekaligus)", () => {
+  const unpaid = [{ code: "OKT", remaining: 150000 }, { code: "NOV", remaining: 150000 }];
+  assert.deepEqual(invoicesForAmount(150000, unpaid), ["OKT"]);
+  assert.deepEqual(invoicesForAmount(300000, unpaid), ["OKT", "NOV"]);
+  assert.equal(invoicesForAmount(200000, unpaid), null);
+  const r = checkProof({ ...SEA, amount: 200000 }, ctx({ unpaid }));
+  assert.equal(r.ok, false);
+  assert.match(r.reasons.join(), /Rp200\.000 tidak sama dengan tagihan/);
+});
+
+test("ditolak ke petugas: gagal, lama, masa depan, no. transaksi dipakai ulang, rekening belum diatur", () => {
+  const why = (read, over) => checkProof({ ...SEA, ...read }, ctx(over)).reasons?.join(" | ") ?? "";
+  assert.match(why({ success: false }), /tidak menyatakan transaksi berhasil/);
+  assert.match(why({ paidAt: "2026-11-01T10:00" }), /lebih dari 7 hari/);
+  assert.match(why({ paidAt: "2026-11-19T10:00" }), /masa depan/);
+  assert.match(why({}, { referenceUsed: true }), /sudah pernah dipakai/);
+  assert.match(why({ reference: "" }), /no\. transaksi tidak terbaca/);
+  assert.match(why({}, { accounts: [] }), /belum diatur di Metode bayar/);
+  assert.match(why({}, { unpaid: [] }), /tidak ada tagihan/);
+  assert.match(why({ amount: null }), /nominal tidak terbaca/);
+});
+
+test("waktu WIB tanpa jam = siang hari itu; teks rusak = null", () => {
+  assert.equal(wibToDate("2026-10-18")?.toISOString(), "2026-10-18T05:00:00.000Z");
+  assert.equal(wibToDate("18/10/26"), null);
+  assert.equal(wibToDate(null), null);
+});

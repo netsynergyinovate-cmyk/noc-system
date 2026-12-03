@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import hashlib
 import json
 import logging
 import os
@@ -592,10 +593,101 @@ def _on_whatsapp_dm(event: Any, gateway: Any, src: Any) -> Optional[dict[str, An
         types = [str(t) for t in (getattr(event, "media_types", None) or [])]
         threading.Thread(target=_inbox_copy, args=(dict(payload), media, types), daemon=True).start()
 
-    task = asyncio.get_running_loop().create_task(_handle(adapter, src.chat_id, payload))
+    image = _first_image(event) if not from_owner else None
+    job = _handle_image(adapter, src.chat_id, payload, *image) if image else _handle(adapter, src.chat_id, payload)
+    task = asyncio.get_running_loop().create_task(job)
     _tasks.add(task)
     task.add_done_callback(_tasks.discard)
     return {"action": "skip", "reason": "bot-pelanggan"}
+
+
+# ---------- Bukti transfer: foto dibaca model vision (Gemini), diperiksa & dilunasi oleh NOC ----------
+
+VISION_TIMEOUT_S = 60
+VISION_PROMPT = """Gambar ini dikirim pelanggan ISP lewat WhatsApp.
+Bila BUKAN bukti transfer/pembayaran (bank, m-banking, ATM, e-wallet), jawab: {"isReceipt": false}
+Bila bukti transfer, salin isinya apa adanya sebagai JSON:
+{"isReceipt": true,
+ "success": true bila struk menyatakan berhasil/sukses, selain itu false,
+ "amount": nominal transfer dalam rupiah sebagai angka bulat (tanpa biaya admin), atau null,
+ "recipientName": nama penerima, "recipientAccount": nomor rekening penerima persis (termasuk tanda *),
+ "senderName": nama pengirim, "bank": aplikasi/bank pengirim (mis. SeaBank, BRImo, ATM BRI, DANA),
+ "reference": no. transaksi / no. referensi / no. ref,
+ "paidAt": tanggal & jam transaksi "YYYY-MM-DDTHH:MM" (jam di struk, WIB) atau null}
+Jangan menebak: yang tidak terbaca isi "" atau null."""
+READ_TEXT = {"recipientName": 80, "recipientAccount": 40, "senderName": 80, "bank": 40, "reference": 80}  # batas = validator NOC
+
+
+def _first_image(event: Any) -> Optional[tuple[str, str]]:
+    """(path, mime) gambar pertama <= 5 MB di pesan, atau None."""
+    for path, mime in zip(getattr(event, "media_urls", None) or [], getattr(event, "media_types", None) or []):
+        p, mime = Path(str(path)), str(mime)
+        if mime.startswith("image/") and p.is_absolute() and p.is_file() and p.stat().st_size <= MEDIA_MAX:
+            return str(p), mime
+    return None
+
+
+def _read_receipt(data: bytes, mime: str) -> Optional[dict[str, Any]]:
+    """Isi struk (field ReceiptRead NOC) atau None bila gambar bukan bukti transfer. Error = exception."""
+    key = _env("GOOGLE_API_KEY") or _env("GEMINI_API_KEY")
+    if not key:
+        raise RuntimeError("GOOGLE_API_KEY belum diisi")
+    model = _env("NOC_BOT_VISION_MODEL", "gemini-2.5-flash")
+    body = {
+        "contents": [{"parts": [{"text": VISION_PROMPT}, {"inline_data": {"mime_type": mime, "data": base64.b64encode(data).decode()}}]}],
+        "generationConfig": {"responseMimeType": "application/json", "temperature": 0},
+    }
+    req = urllib.request.Request(
+        f"https://generativelanguage.googleapis.com/v1beta/models/{urllib.parse.quote(model)}:generateContent",
+        data=json.dumps(body).encode(),
+        method="POST",
+        headers={"Content-Type": "application/json", "x-goog-api-key": key},
+    )
+    with urllib.request.urlopen(req, timeout=VISION_TIMEOUT_S) as res:
+        out = json.loads(res.read().decode("utf-8"))
+    raw = json.loads(out["candidates"][0]["content"]["parts"][0]["text"])
+    if not isinstance(raw, dict) or raw.get("isReceipt") is not True:
+        return None
+    amount = raw.get("amount")
+    if isinstance(amount, str):  # "Rp250.000" / "250,000.00" -> 250000
+        amount = int(re.sub(r"\D", "", re.sub(r"[.,]\d{2}$", "", amount.strip())) or 0)
+    paid = str(raw.get("paidAt") or "")
+    return {
+        "success": raw.get("success") is True,
+        "amount": int(amount) if isinstance(amount, (int, float)) and 0 < amount <= 100_000_000 else None,
+        **{k: str(raw.get(k) or "").strip()[:n] for k, n in READ_TEXT.items()},
+        "paidAt": paid[:16] if re.match(r"^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2})?", paid) else None,
+    }
+
+
+async def _handle_image(adapter: Any, chat: str, payload: dict[str, Any], path: str, mime: str) -> None:
+    """Gambar dari pelanggan: bukti transfer -> /api/bot/payment-proof; gambar lain -> alur pesan biasa."""
+    admin = _env("NOC_BOT_ADMIN_CHAT") or _env("WHATSAPP_HOME_CHANNEL")
+    data = Path(path).read_bytes()
+    try:
+        read = await asyncio.to_thread(_read_receipt, data, mime)
+    except Exception as exc:  # noqa: BLE001 - model gagal: petugas diberi tahu, pesan tetap diproses biasa
+        logger.error("bot-pelanggan: gambar dari %s gagal dibaca: %s", payload["phone"], exc)
+        if admin:
+            await _send(adapter, _jid(admin), f"🔔 Gambar dari {payload['phone']} gagal dibaca otomatis ({str(exc)[:120]}). Bila itu bukti bayar, mohon cek manual.")
+        read = None
+    if read is None:
+        await _handle(adapter, chat, payload)
+        return
+    body = {"phone": payload["phone"], "imageHash": hashlib.sha256(data).hexdigest(), "read": read}
+    if payload.get("name"):
+        body["name"] = payload["name"]
+    async with _locks.setdefault(chat, asyncio.Lock()):  # urut dengan pesan teks chat yang sama (state proof_name)
+        try:
+            res = await asyncio.to_thread(_noc_request, "POST", "/api/bot/payment-proof", body)
+        except (urllib.error.URLError, OSError, ValueError) as exc:
+            logger.error("bot-pelanggan: bukti transfer %s gagal dikirim ke NOC: %s", payload["phone"], exc)
+            res = {"text": FAIL_TEXT, "adminNotice": f"🧾 Bukti transfer dari {payload['phone']} ({read.get('amount')}, {read.get('bank')}) gagal diproses NOC: {exc}. Mohon cek manual."}
+        if res.get("adminNotice") and admin:
+            await _send(adapter, _jid(admin), f"🔔 {res['adminNotice']}")
+        if res.get("text"):
+            await _send(adapter, chat, res["text"])
+            await asyncio.to_thread(_record_reply, payload["phone"], res["text"])
 
 
 INVOICE_EVERY_S = 600  # NOC memutuskan apa yang dikirim (H-3 / lunas, jam 08-20 WIB); plugin hanya mengantar

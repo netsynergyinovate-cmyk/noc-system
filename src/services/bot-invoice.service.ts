@@ -32,6 +32,7 @@ import { appendBotReplyAny } from "./bot.service";
 import { queueWaMessage } from "./wa-messages.service";
 import { listPaymentMethods } from "./payment-methods.service";
 import { refreshRunsnetInvoicesAny } from "./runsnet-billing.service";
+import { verifiedProofInvoicesAny } from "./bot-payment.service";
 
 const env = (k: string) => (process.env[k] ?? "").replace(/\\n/g, "\n").trim();
 // Rahasia tanda tangan QR: diturunkan dari rahasia auth (selalu ada di produksi), dipisah domainnya di invoice-verify.
@@ -167,7 +168,9 @@ async function loadInvoices(now: Date, codes?: string[]): Promise<NoticeInvoice[
 
 /** Invoice WhatsApp yang harus dikirim sekarang (pengingat H-3 / bukti lunas), belum termasuk yang sudah terkirim. */
 export async function pendingInvoiceNoticesAny(now = new Date()): Promise<InvoiceNotice[]> {
-  const invoices = await loadInvoices(now);
+  // Sudah dilunasi bukti transfer terverifikasi: pengingat & bukti lunas RunsNet tidak dikirim lagi (dobel).
+  const proved = await verifiedProofInvoicesAny();
+  const invoices = (await loadInvoices(now)).filter((i) => !proved.has(i.invoiceCode));
   if (!invoices.length) return [];
   const sent = await db
     .select({ code: botInvoiceNotices.invoiceCode, kind: botInvoiceNotices.kind, phone: botInvoiceNotices.phone })

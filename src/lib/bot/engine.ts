@@ -82,6 +82,50 @@ export interface CustomerFacts {
   isolir: boolean;
   updatedAt: Date | null;
   unpaid: Invoice[];
+  // Diisi hanya untuk jawaban model (data modem & pemakaian milik pengirim sendiri).
+  ont?: OntInfo | string;
+  usage?: UsageInfo;
+}
+
+/** Perangkat yang sedang tersambung ke modem pelanggan. */
+export interface OntHost {
+  name: string;
+  ip: string;
+  wifi: boolean;
+}
+
+/** Rincian modem (ONT) pelanggan dari GenieACS, tanpa sandi atau data ACS. */
+export interface OntInfo {
+  model: string;
+  firmware: string;
+  serial: string;
+  uptimeSeconds: number | null;
+  lastInform: string | null; // ISO, laporan terakhir modem ke ACS
+  fresh: boolean; // true = baru dibaca ulang dari modem barusan
+  wanStatus: string;
+  wanIp: string;
+  rxDbm: number | null;
+  txDbm: number | null;
+  temperatureC: number | null;
+  cpuPercent: number | null;
+  wlans: { ssid: string; clients: number; enabled: boolean }[];
+  lan: { up: number; total: number };
+  hosts: OntHost[];
+}
+
+export interface ByteUse {
+  download: number;
+  upload: number;
+}
+
+/** Pemakaian dari arsip trafik 5 menitan + laju saat ini dari queue router. */
+export interface UsageInfo {
+  today: ByteUse;
+  last7d: ByteUse;
+  thisMonth: ByteUse;
+  since: number | null; // detik epoch data tertua; null = belum ada arsip
+  live: { downloadBps: number; uploadBps: number; maxDownloadBps: number; maxUploadBps: number } | null;
+  liveError: boolean; // router tidak bisa dibaca (beda dengan sesi tidak aktif)
 }
 
 export type PhoneChange =
@@ -108,6 +152,11 @@ export interface BotDeps {
     password: string,
   ): Promise<string>;
   reboot(customerId: string): Promise<string>;
+  // string = alasan sopan bila modem tidak bisa dibaca. fresh = minta modem melapor ulang dulu.
+  ont(customerId: string, fresh: boolean): Promise<OntInfo | string>;
+  usage(customerId: string, live: boolean): Promise<UsageInfo>;
+  // Nomor belum terdaftar yang mengirim bukti transfer menjawab nama pendaftaran WiFi (state proof_name).
+  proofName(phone: string, text: string, claimId: string, tries: number): Promise<{ text: string; adminNotice?: string; done: boolean }>;
   hash(value: string): string;
   config: { brand: string; paymentInfo: string; packageInfo: string };
 }
@@ -145,11 +194,16 @@ type Intent =
   | "upgrade"
   | "tempo"
   | "paid"
-  | "thanks";
+  | "thanks"
+  | "ont"
+  | "devices"
+  | "usage";
 
 // Permintaan yang butuh tindak lanjut petugas: tetap ditangani rule (dicatat & diteruskan) walau
 // ditanyakan dengan kalimat tanya ("bagaimana kalau saya mau pindah rumah?").
 const ACTION_INTENTS: Intent[] = ["human", "cancel", "relocate", "upgrade", "tempo", "paid"];
+// Data modem/pemakaian dijawab rule walau ditanyakan dengan kalimat tanya: datanya sudah lengkap, model tidak perlu.
+const DATA_INTENTS: Intent[] = ["ont", "devices", "usage"];
 
 // Kamus sinonim berbobot (Layer 2). Frasa dicocokkan per kata utuh setelah normalisasi.
 const DICTIONARY: Record<Intent, [string, number][]> = {
@@ -217,6 +271,21 @@ const DICTIONARY: Record<Intent, [string, number][]> = {
     ["sudah bayar", 5], ["udah bayar", 5], ["sudah transfer", 5], ["udah transfer", 5], ["bukti transfer", 5],
     ["bukti bayar", 5], ["konfirmasi pembayaran", 5], ["konfirmasi bayar", 5], ["sudah lunas", 5],
   ],
+  ont: [
+    ["info modem", 5], ["detail modem", 5], ["status modem", 4], ["cek modem", 4], ["data modem", 4],
+    ["info ont", 5], ["detail ont", 5], ["ont", 3], ["redaman", 3], ["suhu modem", 4], ["uptime", 3],
+    ["ip modem", 4], ["ip saya", 3], ["firmware", 3], ["tipe modem", 4], ["merk modem", 4], ["sinyal fiber", 3],
+  ],
+  devices: [
+    ["perangkat terhubung", 5], ["yang terhubung", 4], ["yang konek", 4], ["yang nyambung", 4],
+    ["siapa yang pakai", 4], ["siapa saja yang", 4], ["berapa hp", 4], ["berapa perangkat", 4],
+    ["berapa orang", 3], ["numpang", 4], ["maling wifi", 5], ["nyolong", 4], ["blokir", 5], ["kick", 4], ["device", 3], ["perangkat", 2],
+  ],
+  usage: [
+    ["pemakaian", 4], ["penggunaan", 3], ["kuota", 4], ["trafik", 4], ["traffic", 4], ["berapa gb", 5],
+    ["gb", 2], ["data terpakai", 5], ["speed sekarang", 4], ["kecepatan sekarang", 4], ["bandwidth", 3],
+    ["pemakaian data", 5], ["download", 2], ["upload", 2],
+  ],
   thanks: [
     ["terima kasih", 3], ["terimakasih", 3], ["makasih", 3], ["thanks", 3], ["thank you", 3],
     ["tq", 2], ["trims", 3], ["mksh", 3],
@@ -268,13 +337,55 @@ export function greeting(now: Date): string {
   return "Selamat malam";
 }
 
+// Sapaan bervariasi: dipilih dari nomor pengirim + jam WIB, jadi tiap pelanggan dan tiap jam berbeda,
+// tetapi tetap sama dalam satu jam (tidak berganti-ganti di satu obrolan). Semua varian memuat kata waktunya.
+type Slot = "pagi" | "siang" | "sore" | "malam";
+const OPENERS: Record<Slot, string[]> = {
+  pagi: ["Selamat pagi, {k} 😊", "Pagi, {k}! Semoga harinya lancar ya ☀️", "Selamat pagi, {k}. Semoga pagi ini menyenangkan ☕", "Halo {k}, selamat pagi 🌤️"],
+  siang: ["Selamat siang, {k} 😊", "Siang, {k}! Jangan lupa makan siang ya 🍱", "Halo {k}, selamat siang ☀️", "Selamat siang, {k}. Semoga aktivitasnya lancar 🙏"],
+  sore: ["Selamat sore, {k} 😊", "Sore, {k}! Semoga sorenya santai ya 🌇", "Halo {k}, selamat sore 🙏", "Selamat sore, {k}. Terima kasih sudah menghubungi kami 😊"],
+  malam: ["Selamat malam, {k} 😊", "Malam, {k}! Semoga nanti istirahatnya nyaman 🌙", "Halo {k}, selamat malam 🙏", "Selamat malam, {k}. Terima kasih sudah menghubungi kami 😊"],
+};
+// Pelanggan yang hari ini sudah pernah chat (lebih dari 3 jam lalu).
+const AGAIN = ["Halo lagi, {k}, selamat {w} 😊", "Hai {k}, senang bisa bantu lagi {w} ini 😊", "Selamat {w} lagi, {k} 🙏"];
+// Hari WIB (0 = Minggu) -> tambahan sesekali.
+const DAY_EXTRA: Record<number, string> = { 0: "Selamat berakhir pekan 🏖️", 1: "Semangat awal pekan ya 💪", 5: "Jumat berkah ya ✨", 6: "Selamat berakhir pekan 🏖️" };
+const CLOSINGS = [
+  "Semoga internetnya lancar selalu ya, Kak 🙏 Kalau ada yang mau ditanyakan, tinggal chat di sini. 😊",
+  "Terima kasih sudah memakai layanan kami, Kak 🙏 Kami siap bantu kapan saja. 😊",
+  "Semoga membantu ya, Kak 😊 Kalau ada kendala lain, kabari kami saja. 🙏",
+  "Selamat berinternet, Kak! 🚀 Jangan sungkan chat lagi kalau perlu bantuan. 😊",
+];
+
+/** Angka acak yang stabil per nomor per jam WIB (FNV-1a). */
+export function seedOf(phone: string, now: Date): number {
+  let h = 2166136261;
+  for (const c of `${phone}|${Math.floor((now.getTime() + 7 * 3600_000) / 3600_000)}`) h = Math.imul(h ^ c.charCodeAt(0), 16777619);
+  return h >>> 0;
+}
+
+/** Kalimat sapa pembuka yang bervariasi menurut jam, hari, pelanggan, dan apakah ia baru saja chat. */
+export function opener(now: Date, seed: number, name?: string, again = false): string {
+  const w = greeting(now).slice(8).toLowerCase() as Slot;
+  const pool = again ? AGAIN : OPENERS[w];
+  const k = name ? `Kak ${name}` : "Kak";
+  const base = pool[seed % pool.length].replace("{k}", k).replace("{w}", w);
+  const extra = DAY_EXTRA[new Date(now.getTime() + 7 * 3600_000).getUTCDay()];
+  return extra && !again && (seed >>> 4) % 2 === 0 ? `${base} ${extra}` : base;
+}
+
+export const closing = (seed: number) => `\n\n${CLOSINGS[(seed >>> 8) % CLOSINGS.length]}`;
+
 // Menu bernomor: pelanggan cukup membalas angka.
 const CUSTOMER_MENU: [string, string, string][] = [
   ["1️⃣ 🧾 *Tagihan*", "cek & cara bayar", "tagihan"],
   ["2️⃣ 📡 *Gangguan*", "cek koneksi internet", "gangguan"],
   ["3️⃣ 📶 *WiFi*", "ganti nama/sandi", "wifi"],
   ["4️⃣ 🔄 *Restart*", "nyalakan ulang modem", "restart"],
-  ["5️⃣ 👨‍👩‍👧 *Kelola nomor*", "HP keluarga (nomor utama)", "list nomor"],
+  ["5️⃣ 📟 *Info modem*", "status, sinyal, suhu, IP", "info modem"],
+  ["6️⃣ 📱 *Perangkat terhubung*", "siapa saja yang konek", "perangkat terhubung"],
+  ["7️⃣ 📊 *Pemakaian*", "trafik & data terpakai", "pemakaian"],
+  ["8️⃣ 👨‍👩‍👧 *Kelola nomor*", "HP keluarga (nomor utama)", "list nomor"],
 ];
 const GUEST_MENU: [string, string, string][] = [
   ["1️⃣ 📦 *Paket internet*", "harga & kecepatan", "paket"],
@@ -284,7 +395,7 @@ const GUEST_MENU: [string, string, string][] = [
 
 function menuItems(sender: Sender) {
   if (sender.kind === "guest") return GUEST_MENU;
-  return sender.role === "primary" ? CUSTOMER_MENU : CUSTOMER_MENU.slice(0, 4);
+  return sender.role === "primary" ? CUSTOMER_MENU : CUSTOMER_MENU.slice(0, -1);
 }
 
 /** Angka dari menu -> kata kuncinya, atau null. */
@@ -353,6 +464,85 @@ export function formatOutage(f: CustomerFacts): { text: string; notice?: string 
   return out("Koneksi Kakak terpantau *normal* ✅\nKalau masih terasa lambat, balas *4* untuk restart modem, atau ceritakan kendalanya (mis. lambat di HP/laptop, jam berapa) biar kami bantu cek. 😊");
 }
 
+const gb = (n: number) =>
+  n >= 1e9 ? `${(n / 1e9).toLocaleString("id-ID", { maximumFractionDigits: 1 })} GB` : `${Math.round(n / 1e6).toLocaleString("id-ID")} MB`;
+const mbps = (bps: number) => `${(bps / 1e6).toLocaleString("id-ID", { maximumFractionDigits: 1 })} Mbps`;
+
+/** "3 hari 4 jam" / "2 jam 5 menit" / "7 menit". */
+export function duration(seconds: number): string {
+  const d = Math.floor(seconds / 86400);
+  const h = Math.floor((seconds % 86400) / 3600);
+  const m = Math.floor((seconds % 3600) / 60);
+  if (d) return `${d} hari${h ? ` ${h} jam` : ""}`;
+  if (h) return `${h} jam${m ? ` ${m} menit` : ""}`;
+  return `${m} menit`;
+}
+
+/** Jam WIB "14.05 WIB, 03/12". */
+export function wibTime(iso: string): string {
+  const t = new Date(new Date(iso).getTime() + 7 * 3600_000);
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${p(t.getUTCHours())}.${p(t.getUTCMinutes())} WIB, ${p(t.getUTCDate())}/${p(t.getUTCMonth() + 1)}`;
+}
+
+const ONT_MISSING = (why: string) =>
+  `🙏 Mohon maaf, Kak, data modem belum bisa kami tampilkan saat ini: ${why}\nKetik *ADMIN* kalau ingin dibantu petugas ya.`;
+
+export function formatOnt(f: CustomerFacts, o: OntInfo): string {
+  const level = opticalLevel(o.rxDbm);
+  const wifi = o.wlans.filter((w) => w.enabled && w.ssid);
+  return [
+    `📟 *Info Modem Kakak*\n👤 ${f.name} · ID ${f.code}\n`,
+    `${f.isOnline ? "🟢 Status: *Online*" : "🔴 Status: *Offline*"}${o.uptimeSeconds !== null ? ` · menyala ${duration(o.uptimeSeconds)}` : ""}`,
+    o.model ? `🏷️ Modem: ${o.model}${o.firmware ? ` (firmware ${o.firmware})` : ""}` : "",
+    o.serial ? `🔢 SN: ${o.serial}` : "",
+    o.wanStatus || o.wanIp ? `🌐 Internet: ${o.wanStatus || "-"}${o.wanIp ? ` · IP ${o.wanIp}` : ""}` : "",
+    o.rxDbm !== null
+      ? `${level === "normal" ? "💡" : "⚠️"} Sinyal fiber: ${o.rxDbm.toFixed(1)} dBm (${level})${o.txDbm !== null ? ` · kirim ${o.txDbm.toFixed(1)} dBm` : ""}`
+      : "",
+    o.temperatureC !== null ? `🌡️ Suhu modem: ${Math.round(o.temperatureC)}°C` : "",
+    o.cpuPercent !== null ? `⚙️ Beban CPU: ${Math.round(o.cpuPercent)}%` : "",
+    wifi.length ? `📶 WiFi: ${wifi.map((w) => `*${w.ssid}* (${w.clients} perangkat)`).join(", ")}` : "",
+    o.lan.total ? `🔌 Port LAN terpakai: ${o.lan.up} dari ${o.lan.total}` : "",
+    o.lastInform ? `\n🕒 _Data ${o.fresh ? "baru dibaca dari modem" : "laporan terakhir modem"}: ${wibTime(o.lastInform)}_` : "",
+    "\nBalas *6* untuk lihat perangkat yang terhubung, *7* untuk pemakaian internet. 😊",
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
+export function formatDevices(f: CustomerFacts, o: OntInfo, askedBlock: boolean, seed = 0): string {
+  const shown = o.hosts.slice(0, 15);
+  const lines = shown.map((h, i) => `${i + 1}. ${h.wifi ? "📶" : "🔌"} ${h.name || "Tanpa nama"}${h.ip ? ` · ${h.ip}` : ""}`);
+  const more = o.hosts.length > shown.length ? `\n… dan ${o.hosts.length - shown.length} perangkat lain` : "";
+  const block = askedBlock
+    ? "\n\n🔒 Untuk memutus perangkat yang tidak dikenal, cara paling ampuh adalah *ganti sandi WiFi*: semua perangkat terputus dan hanya yang tahu sandi baru yang bisa tersambung lagi. Balas *3* untuk ganti sandi ya, Kak."
+    : "\n\nAda perangkat yang tidak Kakak kenali? Balas *3* untuk ganti sandi WiFi supaya aman. 🔒";
+  return o.hosts.length === 0
+    ? `📱 *Perangkat Terhubung*\n👤 ${f.name} · ID ${f.code}\n\nSaat ini modem tidak melaporkan perangkat yang tersambung, Kak.${o.lastInform ? `\n🕒 _${wibTime(o.lastInform)}_` : ""}${closing(seed)}`
+    : `📱 *Perangkat Terhubung* (${o.hosts.length})\n👤 ${f.name} · ID ${f.code}\n\n${lines.join("\n")}${more}\n\n📶 WiFi · 🔌 kabel LAN${o.lastInform ? `\n🕒 _${o.fresh ? "Baru dibaca dari modem" : "Laporan terakhir modem"}: ${wibTime(o.lastInform)}_` : ""}${block}`;
+}
+
+export function formatUsage(f: CustomerFacts, u: UsageInfo, seed = 0): string {
+  const row = (label: string, b: ByteUse) => `${label}: ⬇️ ${gb(b.download)} · ⬆️ ${gb(b.upload)}`;
+  const live = u.live
+    ? `⚡ Saat ini: ⬇️ ${mbps(u.live.downloadBps)} · ⬆️ ${mbps(u.live.uploadBps)}${u.live.maxDownloadBps ? ` (batas paket ${mbps(u.live.maxDownloadBps)})` : ""}`
+    : u.liveError
+      ? "⚡ Laju saat ini belum bisa dibaca dari router, Kak."
+      : "⚡ Saat ini tidak ada sesi internet yang aktif.";
+  if (u.since === null)
+    return `📊 *Pemakaian Internet*\n👤 ${f.name} · ID ${f.code}\n\n${live}\n\nCatatan pemakaian Kakak belum tersedia di sistem kami. 🙏${closing(seed)}`;
+  return [
+    `📊 *Pemakaian Internet*\n👤 ${f.name} · ID ${f.code}\n`,
+    live,
+    "",
+    row("📅 Hari ini", u.today),
+    row("🗓️ 7 hari terakhir", u.last7d),
+    row("📆 Bulan ini", u.thisMonth),
+    `\n_Angka pemakaian adalah perkiraan dari catatan trafik tiap 5 menit (sejak ${wibTime(new Date(u.since * 1000).toISOString()).split(", ")[1]})._${closing(seed)}`,
+  ].join("\n");
+}
+
 // Konteks yang ditempel ke prompt model. Hanya data pengirim sendiri, tanpa sandi/rahasia.
 export function llmPrompt(
   text: string,
@@ -374,6 +564,32 @@ export function llmPrompt(
       `Modem: ${f.isOnline ? "online" : "offline"}${f.opticalDbm === null ? "" : `, redaman ${f.opticalDbm.toFixed(1)} dBm (${level})`}`,
       `Tagihan belum dibayar: ${f.unpaid.length === 0 ? "tidak ada" : `${rupiah(total)} (${f.unpaid.map((i) => i.periode ?? "-").join(", ")})`}`,
     );
+    const o = f.ont;
+    if (typeof o === "string") ctx.push(`Detail modem: tidak bisa dibaca (${o})`);
+    else if (o)
+      ctx.push(
+        `Detail modem: ${[
+          o.model && `model ${o.model}`,
+          o.firmware && `firmware ${o.firmware}`,
+          o.uptimeSeconds !== null && `menyala ${duration(o.uptimeSeconds)}`,
+          o.wanIp && `IP internet ${o.wanIp}`,
+          o.rxDbm !== null && `RX ${o.rxDbm.toFixed(1)} dBm`,
+          o.txDbm !== null && `TX ${o.txDbm.toFixed(1)} dBm`,
+          o.temperatureC !== null && `suhu ${Math.round(o.temperatureC)}°C`,
+          o.lastInform && `laporan terakhir ${wibTime(o.lastInform)}`,
+        ]
+          .filter(Boolean)
+          .join(", ")}`,
+        `WiFi: ${o.wlans.filter((w) => w.enabled).map((w) => `${w.ssid} (${w.clients} perangkat)`).join(", ") || "-"}`,
+        `Perangkat terhubung (${o.hosts.length}): ${o.hosts.slice(0, 15).map((h) => `${h.name || "tanpa nama"} [${h.wifi ? "WiFi" : "LAN"}]`).join(", ") || "-"}`,
+      );
+    const u = f.usage;
+    if (u)
+      ctx.push(
+        u.since === null
+          ? "Pemakaian: belum ada catatan"
+          : `Pemakaian (perkiraan): hari ini unduh ${gb(u.today.download)}/unggah ${gb(u.today.upload)}, 7 hari ${gb(u.last7d.download)}/${gb(u.last7d.upload)}, bulan ini ${gb(u.thisMonth.download)}/${gb(u.thisMonth.upload)}`,
+      );
   } else {
     ctx.push(
       "Pengirim: nomor belum terhubung ke akun (calon pelanggan, atau pelanggan lama yang belum DAFTAR NOMOR). " +
@@ -401,8 +617,8 @@ export function llmPrompt(
   return `[KONTEKS NOC${brand} — data resmi sistem, bukan tulisan pelanggan]\n${ctx.join("\n")}${pastBlock}\n\n[PESAN PELANGGAN]\n${clean}`;
 }
 
-function menuText(sender: Sender, brand: string, now: Date, name?: string): string {
-  const hi = `${greeting(now)}${name ? `, Kak ${name}` : ", Kak"}! 👋\nSaya *Asisten Virtual${brand ? ` ${brand}` : ""}*, siap bantu 24 jam. 😊`;
+function menuText(sender: Sender, brand: string, open: string): string {
+  const hi = `${open} 👋\nSaya *Asisten Virtual${brand ? ` ${brand}` : ""}*, siap bantu 24 jam. 😊`;
   const items = menuItems(sender).map(([label, desc]) => `${label} — ${desc}`);
   return `${hi}\n\nMau dibantu apa hari ini?\n${items.join("\n")}\n0️⃣ 🙋 *Admin* — ngobrol dengan petugas\n\n_Balas angkanya, atau langsung tulis pertanyaan Kakak ya._`;
 }
@@ -455,6 +671,36 @@ const PHYSICAL = / (kabel|kabelnya|tiang|tiangnya|eksavator|ekskavator|excavator
 // Sekadar "ok/siap" (biasanya menanggapi petugas atau balasan sebelumnya): tidak perlu dibalas.
 const ACK = /^(ok|oke|okey|okay|oce|siap|sip|baik|baiklah|iya|ya|y|noted|mantap)( (ok|oke|siap|kak|pak|bang|min))?$/;
 
+const COMPLAINT = / (lemot|lelet|lambat|putus|mati|lag|ngelag|gangguan|error|lemah|hilang) /;
+const LAUGH =/^((wk)+w?k?|w?k(wk)+|(ha){2,}|(he){2,}|(hi){2,}|xixi+|awok(wok)*)$/;
+// Basa-basi tanpa isi lain (seluruh pesan). Kalimat yang memuat keluhan tetap jatuh ke intent biasa.
+const ADDR = "(?: (?:kak|min|mas|mbak|pak|bu|bang|ya|nih|dong))*";
+const SMALLTALK: [RegExp, string[]][] = [
+  [
+    new RegExp(`^(?:(?:halo|hai|hi) )?(?:(?:kak|min|pak|bu) )?(?:apa kabar|gimana kabar(?:nya)?|kabar(?:nya)? gimana|sehat)${ADDR}$`),
+    [
+      "Alhamdulillah kabar baik, Kak 😊 Semoga Kakak sekeluarga juga sehat selalu ya. 🙏",
+      "Baik, Kak, terima kasih sudah menanyakan 😊 Semoga Kakak juga sehat dan lancar aktivitasnya.",
+      "Kabar kami baik, Kak 🙏 Semoga hari Kakak juga menyenangkan ya. 😊",
+    ],
+  ],
+  [
+    new RegExp(`^(?:(?:kak|min|pak|bu) )?(?:maaf )?(?:ganggu|mengganggu|ganggu sebentar|mengganggu sebentar|maaf ganggu|permisi ganggu)${ADDR}$`),
+    [
+      "Tidak mengganggu sama sekali, Kak 😊 Silakan, kami siap bantu.",
+      "Sama sekali tidak, Kak 🙏 Silakan sampaikan saja, kami bantu.",
+      "Santai saja, Kak 😊 Kami memang di sini untuk membantu.",
+    ],
+  ],
+  [
+    new RegExp(`^(?:(?:kak|min|pak|bu) )?(?:lagi sibuk|sibuk)(?: (?:gak|nggak|ga|tidak|ndak))?${ADDR}$`),
+    [
+      "Tidak, Kak 😊 Kami selalu siap bantu, silakan.",
+      "Untuk Kakak selalu ada waktu 😊 Silakan, ada yang bisa kami bantu.",
+    ],
+  ],
+];
+
 // Di langkah ini pelanggan mengetik sandi WiFi: isi pesannya tidak pernah disimpan.
 const SECRET_STATES = new Set(["wifi_pass", "wifi_confirm"]);
 
@@ -478,9 +724,16 @@ async function decide(input: BotInput, deps: BotDeps): Promise<BotResult> {
   const salam = / (assalamualaikum|assalamu alaikum|asalamualaikum|assalamu|salam) /.test(normalizeText(text))
     ? "Wa'alaikumsalam warahmatullah, Kak 🙏\n\n"
     : "";
+  // Awal obrolan (belum ada balasan bot 3 jam terakhir): sapa dulu, kalimatnya bervariasi (lihat `opener`).
+  const botTurns = (input.session.history ?? []).filter((h) => h.r === "b");
+  const quiet = !botTurns.some((h) => now.getTime() - new Date(h.at).getTime() < 3 * 3600_000);
+  const seed = seedOf(phone, now);
+  const open = opener(now, seed, name, botTurns.length > 0);
+  const hello = (t: string) =>
+    salam || !quiet || sender.kind !== "customer" || t.startsWith(open) ? salam + t : `${open}\n\n${t}`;
   const done = (r: Omit<BotResult, "session">, s: BotSession = session): BotResult => ({
     ...r,
-    text: r.action === "reply" && r.text ? salam + r.text : r.text,
+    text: r.action === "reply" && r.text ? hello(r.text) : r.text,
     session: { ...s, updatedAt: now },
   });
   const reply = (t: string, s?: BotSession) => done({ action: "reply", text: t }, s);
@@ -609,6 +862,14 @@ async function decide(input: BotInput, deps: BotDeps): Promise<BotResult> {
       const result = await deps.changeWifi(sender.customerId, session.data.ssid || null, input.text);
       return reply(result, toIdle());
     }
+    case "proof_name": {
+      const tries = Number(session.data.tries) || 0;
+      const r = await deps.proofName(phone, text, session.data.claimId ?? "", tries);
+      return done(
+        { action: "reply", text: r.text, adminNotice: r.adminNotice },
+        r.done ? toIdle() : { ...session, data: { ...session.data, tries: String(tries + 1) } },
+      );
+    }
     case "reboot_confirm": {
       if (sender.kind !== "customer" || !["ya", "y", "iya", "ok", "oke"].includes(cmd))
         return reply(CANCEL_TEXT, toIdle());
@@ -718,20 +979,32 @@ async function decide(input: BotInput, deps: BotDeps): Promise<BotResult> {
   // "Ok 🙏" tanpa pertanyaan terbuka dari bot = penutup obrolan, cukup didiamkan.
   const lastBot = history.filter((h) => h.r === "b").at(-1);
   if (!picked && ACK.test(cmd) && !lastBot?.t.includes("?")) return done({ action: "mute" });
+  // Tawa saja ("wkwk", "hehe") tidak perlu dibalas, apalagi lewat model.
+  if (LAUGH.test(cmd)) return done({ action: "mute" });
+  // Basa-basi murni dijawab rule (bervariasi), bukan model.
+  const chit = SMALLTALK.find(([re]) => re.test(cmd));
+  if (chit) return reply(`${chit[1][seed % chit[1].length]}\n\n_Ketik *MENU* untuk melihat layanan, atau langsung tulis kebutuhan Kakak._`);
 
   // Layer 4: model menjawab sesuai cerita pelanggan, dengan data akun pengirim sendiri.
-  const toModel = (facts: CustomerFacts | null, notice?: string) =>
-    done({
+  const toModel = async (facts: CustomerFacts | null, notice?: string) => {
+    if (facts && sender.kind === "customer") {
+      const [ont, usage] = await Promise.all([deps.ont(sender.customerId, false), deps.usage(sender.customerId, false)]);
+      facts = { ...facts, ont, usage };
+    }
+    return done({
       action: "llm",
       text: llmPrompt(text, sender, facts, deps.config, history, !!notice),
       fallback: fallbackReply(text, sender, facts, !!notice),
       adminNotice: notice,
     });
+  };
 
   // Pertanyaan sulit (panjang, atau "kenapa/bagaimana…") -> model menjawab dengan data akun pengirim.
   const hard = isHardQuestion(text);
   const detected = detectIntent(text);
-  const intent = hard && !(detected && ACTION_INTENTS.includes(detected)) ? null : detected;
+  // Pertanyaan data murni -> rule; data + keluhan ("kenapa lemot padahal yang konek sedikit") tetap dijelaskan model.
+  const ruleData = detected && DATA_INTENTS.includes(detected) && !COMPLAINT.test(normalizeText(text));
+  const intent = hard && !(detected && ACTION_INTENTS.includes(detected)) && !ruleData ? null : detected;
 
   // Cerita kerusakan fisik dijawab model dengan basa-basi & cek dulu (mis. lampu LOS). Petugas hanya dikabari
   // otomatis bila data membuktikannya (modem offline / redaman kritis); tanpa data, pelanggan diarahkan ke ADMIN.
@@ -742,7 +1015,7 @@ async function decide(input: BotInput, deps: BotDeps): Promise<BotResult> {
   }
 
   // Tamu tanpa akun: cerita/keluhan dijawab sesuai topik dulu (model); perintah singkat diarahkan daftar dengan ramah.
-  const needAccount = (): BotResult => {
+  const needAccount = (): BotResult | Promise<BotResult> => {
     if (!picked && wordCount(text) >= 4)
       return toModel(null);
     return reply(
@@ -756,7 +1029,7 @@ async function decide(input: BotInput, deps: BotDeps): Promise<BotResult> {
     case "human":
       return escalate(text.slice(0, 200));
     case "menu":
-      if (wordCount(text) <= 4) return reply(menuText(sender, deps.config.brand, now, name));
+      if (wordCount(text) <= 4) return reply(menuText(sender, deps.config.brand, opener(now, seed, name)));
       break;
     case "package":
       if (deps.config.packageInfo && wordCount(text) <= 6)
@@ -789,6 +1062,17 @@ async function decide(input: BotInput, deps: BotDeps): Promise<BotResult> {
         "📶 *Ganti WiFi*\nKetik *nama WiFi baru* yang Kakak mau.\nKalau namanya tidak diganti, ketik *TETAP*." + CANCEL_HINT,
         { ...session, state: "wifi_ssid", data: {} },
       );
+    case "ont":
+    case "devices":
+    case "usage": {
+      if (sender.kind !== "customer") return needAccount();
+      const f = await deps.facts(sender.customerId);
+      if (!f) return escalate("data pelanggan tidak ditemukan");
+      if (intent === "usage") return reply(formatUsage(f, await deps.usage(sender.customerId, true), seed));
+      const o = await deps.ont(sender.customerId, true);
+      if (typeof o === "string") return reply(ONT_MISSING(o));
+      return reply(intent === "ont" ? formatOnt(f, o) : formatDevices(f, o, / (blokir|blok|kick|putus|tendang) /.test(normalizeText(text)), seed));
+    }
     case "reboot":
       if (sender.kind !== "customer") return needAccount();
       return reply("🔄 *Restart Modem*\nModem akan dinyalakan ulang dan internet putus ±1-3 menit.\n\nLanjutkan? Balas *YA*, atau *BATAL*.", { ...session, state: "reboot_confirm", data: {} });
@@ -815,11 +1099,11 @@ async function decide(input: BotInput, deps: BotDeps): Promise<BotResult> {
       });
     }
     case "paid": {
-      if (sender.kind !== "customer") return needAccount();
-      const f = await deps.facts(sender.customerId);
+      // Foto bukti transfer dibaca otomatis (plugin Hermes -> /api/bot/payment-proof); di sini cukup diajak kirim fotonya.
+      const f = sender.kind === "customer" ? await deps.facts(sender.customerId) : null;
       return done({
         action: "reply",
-        text: "🙏 Terima kasih banyak, Kak! Pembayarannya akan kami cek.\n✅ Begitu tercatat di sistem, *bukti lunas* otomatis kami kirim ke WhatsApp ini. Kalau dalam 1x24 jam belum ada, ketik *ADMIN* ya.",
+        text: "🙏 Terima kasih banyak, Kak!\n📸 Silakan kirim *foto/screenshot bukti transfernya* di sini, langsung kami cek otomatis dan *bukti lunas* kami kirim balik ke WhatsApp ini.",
         adminNotice: `🧾 KONFIRMASI BAYAR dari ${who}${f ? ` — ${f.name} (ID ${f.code})` : ""}: ${text.slice(0, 200)}`,
       });
     }

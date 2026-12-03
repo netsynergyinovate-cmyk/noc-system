@@ -155,12 +155,12 @@ app/backend/postgres/genieacs tidak jalan, disk ≥ 90%, RAM < 300 MB, ≥ 3 pes
 masalah sama maks 1x/3 jam; **laporan pagi** 07.00 WIB ke pemilik & kasir (Senin: rekap 7 hari + CSV). Status di
 `/opt/data/noc_tg_admin.json`.
 
-### Panel inline (`bot-pelanggan/panel.py`)
+### Panel (`bot-pelanggan/panel.py`)
 
-`/menu`, `/start`, `menu`, atau 🏠 Menu membuka **satu panel** (dipasang di atas chat) dengan tombol inline. Menekan tombol
-mengubah isi pesan itu (`editMessageText`), tidak mengirim pesan baru; ketikan yang dibaca menu (cari, balasan, brand…)
-dihapus setelah dibaca. Penangan tombol `adm:*` dipasang ke aplikasi Telegram Hermes seperti `noc:*` milik plugin noc
-(`panel.install`, tiap 30 detik, aman diulang).
+`/menu`, `/start`, `menu`, atau 🏠 Menu membuka panel dengan **tombol di area keyboard** (bawah kotak ketik). Menekan
+tombol mengirim labelnya; bot mengirim layar baru lalu menghapus layar lama dan pesan tombol/ketikan pengguna, jadi chat
+hanya berisi layar terbaru. Tombol inline lama (`adm:*`, penangan dipasang lewat `panel.install`) tetap dilayani dengan
+mengubah pesan itu di tempat.
 
 | Beranda | Isi | Endpoint | Peran |
 |---|---|---|---|

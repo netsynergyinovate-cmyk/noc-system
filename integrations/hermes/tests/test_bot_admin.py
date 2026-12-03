@@ -110,9 +110,15 @@ pn.send = lambda chat, text, rows: sent.append((chat, text, rows))
 tg_calls: list = []
 
 
+_mid = [900]
+
+
 def fake_tg(method, **p):
     tg_calls.append((method, p))
-    return {"message_id": 900 + len(tg_calls)} if method == "sendMessage" else True
+    if method != "sendMessage":
+        return True
+    _mid[0] += 1
+    return {"message_id": _mid[0]}
 
 
 pn.tg = fake_tg
@@ -361,20 +367,26 @@ assert "1–47" in step("100", "99")[0]
 step("100", pn.L_KEEP); step("100", "6")
 assert saved_env["NOC_TG_KEEP_HOURS"] == "6" and pn.keep_hours() == 6
 
-# Tampil: tombol = ubah pesan yang ditekan; perintah ketik /menu = panel baru (pin, hapus panel lama & ketikan)
+# Tampil: tombol inline lama = ubah pesan itu; tombol keyboard / ketikan = layar baru bertombol keyboard, layar lama &
+# pesan pengguna dihapus (chat hanya berisi layar terbaru)
 tg_calls.clear()
 pn.on_callback({"id": "q1", "from": {"id": 100}, "data": "adm:" + pn.L_REFRESH, "message": {"chat": {"id": 100}, "message_id": 50}})
 assert [m for m, _ in tg_calls] == ["answerCallbackQuery", "editMessageText"] and tg_calls[1][1]["message_id"] == 50
-assert tg_calls[1][1]["reply_markup"]["inline_keyboard"][0][0]["callback_data"] == "adm:" + pn.S_INC
 tg_calls.clear()
 pn.on_text("100", "100", "pemilik", "/menu", 77)
-ms = [m for m, _ in tg_calls]
-assert ms[:3] == ["sendMessage", "deleteMessage", "sendMessage"] and "pinChatMessage" in ms, ms
-assert ("deleteMessage", {"chat_id": "100", "message_id": 50}) in tg_calls and ("deleteMessage", {"chat_id": "100", "message_id": 77}) in tg_calls
+assert [m for m, _ in tg_calls] == ["sendMessage", "deleteMessage", "deleteMessage"], tg_calls
+kb = tg_calls[0][1]["reply_markup"]
+assert kb["keyboard"][0] == [{"text": pn.S_INC}, {"text": pn.S_CUS}] and kb["is_persistent"] and "inline_keyboard" not in kb
+assert tg_calls[1][1]["message_id"] == 50 and tg_calls[2][1]["message_id"] == 77
+new = pn._panel["100"]
+tg_calls.clear()
+pn.on_text("100", "100", "pemilik", pn.S_INC, 78)
+assert [m for m, _ in tg_calls] == ["sendMessage", "deleteMessage", "deleteMessage"] and tg_calls[1][1]["message_id"] == new
+assert "alert aktif" in tg_calls[0][1]["text"] and pn._panel["100"] != new
 tg_calls.clear()
 pn.on_callback({"id": "q2", "from": {"id": 999}, "data": "adm:x", "message": {"chat": {"id": 999}, "message_id": 5}})
 assert tg_calls[0][1]["show_alert"] and len(tg_calls) == 1, "orang asing ditolak"
-for x in (pn.S_INC, "3. \U0001f464 Budi", "/menu", "menu"):
+for x in (pn.S_INC, "3. \U0001f464 Budi", "/menu", "menu", bp.LBL_CANCEL):
     assert bp._is_menu_text("100", x), x
 
 # Petugas kebersihan: hapus rentang nomor lama, panel & CSV dilindungi, pesan > 48 jam tidak disentuh

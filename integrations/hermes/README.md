@@ -123,6 +123,12 @@ Aplikasi luar mengirim dan menerima WhatsApp lewat nomor Hermes yang sama. Nyala
   lagi, pelanggan diberi tahu lewat WA) dan **⏸ Ambil alih nomor** (bot diam 60 menit), lewat `GET/POST /api/bot/sessions`.
 - `/nomorbot <ID>` — nomor terhubung ke pelanggan; `/nomorbot tambah <ID> 08xxx` (langsung, tanpa izin nomor utama);
   `/nomorbot hapus 08xxx` (lewat `GET/POST/DELETE /api/bot/phones`).
+- **🧾 Struk terkirim** (⚙️ Pengaturan) — 10 struk Kasir terbaru yang dikirim NOC (nama, ID, nominal, nomor, tautan
+  verifikasi) + tombol **🔁 Kirim ulang** (teks + gambar ke nomor yang sama), lewat `GET/POST /api/bot/receipts`.
+  Butuh API key plugin milik akun ber-izin `billing:manage`. Kirim ulang tanpa alamat/telepon perusahaan (tidak disimpan).
+- **🔎 Verifikasi nomor** (⚙️ Pengaturan) — satu per satu pelanggan tanpa nomor bot yang punya nomor HP di RunsNet
+  (`GET /api/bot/phones/candidates`; Terminate & nomor yang sudah dipakai akun lain dilewati): **✅ Hubungkan**
+  (jadi nomor utama), **⏭ Lewati** (diingat sampai Hermes restart), atau **➕ Tambah nomor ke** (ketik nomor lain).
 
 ## Syarat di bridge WhatsApp
 

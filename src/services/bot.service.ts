@@ -294,3 +294,18 @@ export async function removeBotPhoneAny(customerId: string, phone: string, userI
   await db.insert(auditLog).values({ userId, action: "bot_phone_removed", target: customerId, detail: { phone } });
   return true;
 }
+
+/**
+ * Calon nomor bot untuk diverifikasi pemilik di Telegram: pelanggan yang belum punya nomor bot, dengan nomor HP
+ * dari RunsNet yang belum dipakai akun lain. Pelanggan Terminate dilewati.
+ */
+export async function botPhoneCandidatesAny() {
+  const { rows } = await db.execute<{ code: string; name: string; phone: string; status: string }>(sql`
+    select split_part(c.pppoe_username, '@', 1) as code, c.name, rc.phone, rc.status
+    from customers c
+    join runsnet_customers rc on lower(rc.cust_id) = lower(split_part(c.pppoe_username, '@', 1))
+    where rc.phone ~ '^[0-9]{8,15}$' and rc.status <> 'Terminate'
+      and not exists (select 1 from bot_phones b where b.customer_id = c.id or b.phone = rc.phone)
+    order by c.name`);
+  return rows;
+}

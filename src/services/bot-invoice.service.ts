@@ -26,6 +26,7 @@ import { invoiceToken, verifyInvoiceToken } from "@/lib/bot/invoice-verify";
 import { receiptCaption } from "@/lib/bot/receipt-text";
 import type { WaReceipt } from "@/validators/wa-messages";
 import { appendBotReplyAny } from "./bot.service";
+import { queueWaMessage } from "./wa-messages.service";
 import { listPaymentMethods } from "./payment-methods.service";
 import { refreshRunsnetInvoicesAny } from "./runsnet-billing.service";
 
@@ -325,4 +326,50 @@ async function receiptImage(r: WaReceipt, rn: NoticeInvoice | undefined, package
   };
   const png = await invoiceImage(inv, { ...(await invoiceBranding()), verifyUrl: invoiceVerifyUrl(`${RECEIPT_PREFIX}${id}`) });
   return { code: r.code, base64: Buffer.from(await png.arrayBuffer()).toString("base64") };
+}
+
+// --- Menu Telegram pemilik (route ber-izin billing:manage) ---
+
+/** Struk Kasir yang sudah dikirim lewat WhatsApp, terbaru dulu. */
+export async function listReceiptsAny(limit: number) {
+  const rows = await db
+    .select({
+      id: waReceipts.id,
+      code: waReceipts.code,
+      kind: waReceipts.kind,
+      custName: waReceipts.custName,
+      custId: waReceipts.custId,
+      amount: waReceipts.amount,
+      paidAt: waReceipts.paidAt,
+      phone: waReceipts.phone,
+    })
+    .from(waReceipts)
+    .orderBy(desc(waReceipts.paidAt))
+    .limit(limit);
+  return rows.map((r) => ({ ...r, verifyUrl: invoiceVerifyUrl(`${RECEIPT_PREFIX}${r.id}`) }));
+}
+
+/**
+ * Kirim ulang struk tersimpan ke nomor yang sama (teks + gambar, satu pesan). Null bila kode tidak ada.
+ * shortcut: alamat & telepon perusahaan dari Kasir tidak disimpan, jadi teks kirim ulang tanpa keduanya; simpan
+ * kolom company bila itu dibutuhkan.
+ */
+export async function resendReceiptAny(code: string, userId: string) {
+  const [row] = await db.select().from(waReceipts).where(eq(waReceipts.code, code));
+  if (!row) return null;
+  const r: WaReceipt = {
+    kind: row.kind,
+    code: row.code,
+    custName: row.custName,
+    custId: row.custId ?? undefined,
+    packageName: row.packageName ?? undefined,
+    amount: row.amount,
+    paidAt: row.paidAt.toISOString(),
+    method: row.method ?? undefined,
+    cashier: row.cashier ?? undefined,
+  };
+  const msg = await receiptMessageForWa(r, row.phone, userId);
+  const media = "skip" in msg ? undefined : { base64: msg.base64, mime: "image/png" as const, fileName: `invoice-${row.code.replace(/\//g, "-")}.png` };
+  const queued = await queueWaMessage(userId, { to: row.phone, text: msg.caption, media, ref: row.code });
+  return { ...queued, image: "skip" in msg ? msg.skip : null };
 }

@@ -204,11 +204,15 @@ LBL_OP_ADD, LBL_CANCEL, LBL_HOME = "➕ Tambah operator", "✖️ Batal", "\U000
 LBL_SET = "⚙️ Pengaturan"  # tombol di menu utama plugin noc (aksi ext:set)
 # Label tombol milik plugin noc (dipetakan di sana): notifikasi WA & kelola grup.
 LBL_SES, LBL_SES_TAKE, PFX_SES_CLOSE = "\U0001f4ac Sesi admin", "⏸ Ambil alih nomor", "✅ Tutup sesi "
-SET_ROWS = [[LBL_OP, LBL_NB], [LBL_SES], ["\U0001f514 Notifikasi WA", "\U0001f465 Kelola grup"], [LBL_HOME]]
+LBL_RCPT, PFX_RCPT_RESEND = "\U0001f9fe Struk terkirim", "\U0001f501 Kirim ulang "
+LBL_VER, PFX_VER_OK, PFX_VER_SKIP = "\U0001f50e Verifikasi nomor", "✅ Hubungkan ", "⏭ Lewati "
+SET_ROWS = [[LBL_RCPT, LBL_VER], [LBL_OP, LBL_NB], [LBL_SES], ["\U0001f514 Notifikasi WA", "\U0001f465 Kelola grup"], [LBL_HOME]]
 PFX_OP_DEL, PFX_NB_DEL, PFX_NB_ADD = "➖ Hapus operator ", "➖ Lepas nomor ", "➕ Tambah nomor ke "
 RESUMED_TEXT = ("🤖 Sesi dengan petugas sudah selesai, terima kasih sudah menunggu, Kak! 🙏\n"
                 "Asisten otomatis aktif kembali. Ketik *MENU* kalau butuh bantuan lagi ya. 😊")
 _wa_adapter: dict[str, Any] = {}  # adapter WhatsApp, untuk memberi tahu pelanggan saat sesi admin ditutup
+# shortcut: calon nomor yang dilewati hanya diingat sampai Hermes restart; simpan di NOC bila perlu permanen.
+_ver_skip: set[str] = set()
 _tg_await: dict[str, tuple[str, str, float]] = {}  # chat -> (jenis input yang ditunggu, argumen, waktu)
 TG_AWAIT_TTL_S = 600
 
@@ -245,6 +249,59 @@ def _wib(iso: str) -> str:
     return t.strftime("%H:%M")
 
 
+def _noc_err(exc: Exception) -> str:
+    if isinstance(exc, urllib.error.HTTPError):
+        try:
+            return "❌ " + json.loads(exc.read().decode("utf-8"))["error"]["message"]
+        except Exception:  # noqa: BLE001
+            return f"❌ NOC membalas HTTP {exc.code}."
+    return f"❌ NOC tidak terjangkau: {exc}"
+
+
+def _rp(n: int) -> str:
+    return "Rp " + f"{int(n):,}".replace(",", ".")
+
+
+def _wib_dt(iso: str) -> str:
+    from datetime import datetime, timedelta, timezone
+    return datetime.fromisoformat(iso.replace("Z", "+00:00")).astimezone(timezone(timedelta(hours=7))).strftime("%d/%m %H.%M")
+
+
+def _rcpt_view(note: str = "") -> tuple[str, list[list[str]]]:
+    try:
+        rows = _noc_request("GET", "/api/bot/receipts?limit=10")["data"]
+    except (urllib.error.URLError, OSError, ValueError) as exc:
+        return _noc_err(exc), [[LBL_SET, LBL_HOME]]
+    lines = [f"• {_wib_dt(r['paidAt'])} {r['custName']} ({r.get('custId') or '-'}) {_rp(r['amount'])} → {r['phone']}\n"
+             f"  {r['code']} · cek: {r['verifyUrl']}" for r in rows]
+    body = ("\U0001f9fe Struk Kasir terkirim (10 terbaru):\n" + "\n".join(lines)) if lines else "\U0001f9fe Belum ada struk Kasir yang dikirim."
+    return ((note + "\n\n") if note else "") + body, [*([PFX_RCPT_RESEND + r["code"]] for r in rows), [LBL_SET, LBL_HOME]]
+
+
+def _rcpt_resend(code: str) -> str:
+    try:
+        d = _noc_request("POST", "/api/bot/receipts", {"code": code})["data"]
+    except (urllib.error.URLError, OSError, ValueError) as exc:
+        return _noc_err(exc)
+    return f"\U0001f501 Struk {code} diantre ulang ke {d['to']}" + (f" (tanpa gambar: {d['image']})" if d.get("image") else " (teks + gambar).")
+
+
+def _ver_view(note: str = "") -> tuple[str, list[list[str]]]:
+    try:
+        rows = [r for r in _noc_request("GET", "/api/bot/phones/candidates")["data"] if r["code"] not in _ver_skip]
+    except (urllib.error.URLError, OSError, ValueError) as exc:
+        return _noc_err(exc), [[LBL_SET, LBL_HOME]]
+    head = (note + "\n\n") if note else ""
+    if not rows:
+        return head + ("\U0001f50e Tidak ada calon nomor lagi: pelanggan dengan nomor HP di RunsNet sudah terhubung"
+                       + (f" atau dilewati ({len(_ver_skip)})." if _ver_skip else ".")), [[LBL_SET, LBL_HOME]]
+    c = rows[0]
+    return (head + f"\U0001f50e Verifikasi nomor bot ({len(rows)} calon)\nPelanggan: {c['name']}\nID: {c['code']}\n"
+            f"Status RunsNet: {c['status']}\nNomor HP RunsNet: {c['phone']}\n\n"
+            "Hubungkan nomor ini sebagai nomor utama bot pelanggan?"), \
+        [[f"{PFX_VER_OK}{c['code']} {c['phone']}"], [PFX_VER_SKIP + c["code"], PFX_NB_ADD + c["code"]], [LBL_SET, LBL_HOME]]
+
+
 def _ses_view(note: str = "") -> tuple[str, list[list[str]]]:
     try:
         rows = _noc_request("GET", "/api/bot/sessions")["data"]
@@ -278,6 +335,20 @@ def _tg_menu_step(chat: str, text: str):
         if err:
             return _ses_view(err)
         return (*_ses_view(f"✅ Sesi {phone} ditutup: asisten otomatis aktif lagi dan pelanggan diberi tahu."), [(phone, RESUMED_TEXT)])
+    if text == LBL_RCPT:
+        _tg_await.pop(chat, None)
+        return _rcpt_view()
+    if text.startswith(PFX_RCPT_RESEND):
+        return _rcpt_view(_rcpt_resend(text[len(PFX_RCPT_RESEND):].strip()))
+    if text == LBL_VER:
+        _tg_await.pop(chat, None)
+        return _ver_view()
+    if text.startswith(PFX_VER_OK):
+        parts = text[len(PFX_VER_OK):].split()
+        return _ver_view(_cmd_nomorbot(["tambah", *parts]) if len(parts) == 2 else "❌ Tombol tidak valid.")
+    if text.startswith(PFX_VER_SKIP):
+        _ver_skip.add(text[len(PFX_VER_SKIP):].strip())
+        return _ver_view()
     if text == LBL_SES_TAKE:
         _tg_await[chat] = ("ses_take", "", time.time())
         return "Ketik nomor WhatsApp pelanggan yang mau diambil alih (mis. 0812xxxx):", [[LBL_CANCEL]]
@@ -291,7 +362,8 @@ def _tg_menu_step(chat: str, text: str):
         return _cmd_nomorbot(args), (_nb_rows(code) if code else [[LBL_NB, LBL_HOME]])
     if text == LBL_SET:
         _tg_await.pop(chat, None)
-        return ("⚙️ Pengaturan\n• Operator WA: nomor yang dilayani asisten operator\n"
+        return ("⚙️ Pengaturan\n• Struk terkirim: bukti bayar Kasir yang dikirim NOC, bisa dikirim ulang\n"
+                "• Verifikasi nomor: hubungkan nomor HP RunsNet ke bot pelanggan satu per satu\n• Operator WA: nomor yang dilayani asisten operator\n"
                 "• Nomor bot pelanggan: nomor WA yang terhubung ke akun pelanggan\n"
                 "• Notifikasi WA & Kelola grup: penerima notifikasi gangguan"), SET_ROWS
     if text == LBL_OP:
@@ -354,8 +426,8 @@ async def _tg_reply(chat: str, text: str) -> None:
 
 def _is_menu_text(chat: str, text: str) -> bool:
     cmd = text.split()[0].lower().split("@", 1)[0] if text.split() else ""
-    return (cmd in ("/operator", "/nomorbot") or text in (LBL_SET, LBL_OP, LBL_NB, LBL_OP_ADD, LBL_SES, LBL_SES_TAKE)
-            or text.startswith((PFX_OP_DEL, PFX_NB_DEL, PFX_NB_ADD, PFX_SES_CLOSE))
+    return (cmd in ("/operator", "/nomorbot") or text in (LBL_SET, LBL_OP, LBL_NB, LBL_OP_ADD, LBL_SES, LBL_SES_TAKE, LBL_RCPT, LBL_VER)
+            or text.startswith((PFX_OP_DEL, PFX_NB_DEL, PFX_NB_ADD, PFX_SES_CLOSE, PFX_RCPT_RESEND, PFX_VER_OK, PFX_VER_SKIP))
             or (chat in _tg_await and time.time() - _tg_await[chat][2] <= TG_AWAIT_TTL_S and not text.startswith("/")))
 
 

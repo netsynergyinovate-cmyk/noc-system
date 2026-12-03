@@ -30,6 +30,21 @@ export interface NoticeInvoice {
   phones: string[]; // mentah: kontak RunsNet + nomor DAFTAR NOMOR
 }
 
+// Cara bayar dari tabel payment_methods (dikelola di halaman Billing). Label dipakai UI dan gambar invoice.
+export const PAYMENT_KIND_LABEL = { bank: "Transfer Rekening", tunai: "Tunai" } as const;
+export interface PaymentMethod {
+  kind: keyof typeof PAYMENT_KIND_LABEL;
+  name: string;
+  accountNumber: string | null;
+  accountName: string | null;
+}
+
+/** Cara bayar sebagai teks chat (jawaban "TAGIHAN"/cara bayar bot), sumbernya sama dengan tabel di gambar invoice. */
+export const paymentMethodsText = (methods: PaymentMethod[]) =>
+  methods
+    .map((m) => `• ${m.name} (${PAYMENT_KIND_LABEL[m.kind]})${m.accountNumber ? ` ${m.accountNumber}` : ""}${m.accountName ? ` a.n. ${m.accountName}` : ""}`)
+    .join("\n");
+
 export interface InvoiceNotice {
   invoiceCode: string;
   kind: NoticeKind;
@@ -129,7 +144,9 @@ export function noticeCaption(inv: NoticeInvoice, kind: NoticeKind, hasPaymentIn
   if (kind === "paid")
     return (
       `✅ *Pembayaran Diterima*\n${hi}, terima kasih! 🙏 Tagihan internet periode *${periodLabel(inv)}* ` +
-      `sebesar *${rupiah(inv.amount)}* sudah *LUNAS*.\nBukti lunasnya ada di gambar ya. 😊`
+      `sebesar *${rupiah(inv.amount)}* sudah *LUNAS*` +
+      (inv.payMethod ? ` (dibayar ${dateLabel(inv.payDate)} via *${inv.payMethod}*)` : "") +
+      ".\nBukti lunasnya ada di gambar ya. 😊"
     );
   return (
     `🧾 *Pengingat Tagihan*\n${hi}, tagihan internet periode *${periodLabel(inv)}* sebesar *${rupiah(inv.remainingAmount)}* ` +

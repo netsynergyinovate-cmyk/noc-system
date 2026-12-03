@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { ImageResponse } from "next/og";
 import { renderSVG } from "uqr";
-import { dateLabel, monthLabel, rupiah, type NoticeInvoice } from "./invoice.ts";
+import { dateLabel, monthLabel, PAYMENT_KIND_LABEL, rupiah, type NoticeInvoice, type PaymentMethod } from "./invoice.ts";
 
 // Warna dari logo Net Synergy Inovate.
 const NAVY = "#0d1b4c";
@@ -54,9 +54,54 @@ function Money({ label, value, big, color = INK, bg }: { label: string; value: s
   );
 }
 
+const COLS = [230, 250]; // lebar kolom METODE & NOMOR; ATAS NAMA mengisi sisanya
+
+// Bukti lunas: metode bayar dari catatan pembayaran RunsNet (mis. "Pembayaran Tunai", "Transfer ke Bank BRI").
+function PaidTable({ date, method, amount }: { date: string; method: string; amount: string }) {
+  return (
+    <div style={{ display: "flex", flexDirection: "column", marginTop: 10, border: `1px solid ${LINE}`, borderRadius: 10, overflow: "hidden" }}>
+      <div style={{ display: "flex", background: "#f1f5f9", padding: "8px 14px", fontSize: 14, fontWeight: 700, color: MUTED, letterSpacing: 1 }}>
+        <span style={{ width: COLS[0] }}>TANGGAL BAYAR</span>
+        <span style={{ flex: 1 }}>METODE PEMBAYARAN</span>
+        <span style={{ width: 170, textAlign: "right" }}>DITERIMA</span>
+      </div>
+      <div style={{ display: "flex", alignItems: "center", padding: "11px 14px", fontSize: 18, borderTop: `1px solid ${LINE}` }}>
+        <span style={{ width: COLS[0] }}>{date}</span>
+        <span style={{ flex: 1, fontWeight: 700, paddingRight: 12, ...oneLine }}>{method}</span>
+        <span style={{ width: 170, textAlign: "right", fontWeight: 700, color: GREEN }}>{amount}</span>
+      </div>
+      <span style={{ padding: "8px 14px", fontSize: 15, color: MUTED, borderTop: `1px solid ${LINE}` }}>Terima kasih atas pembayaran Anda.</span>
+    </div>
+  );
+}
+
+function PayTable({ methods }: { methods: PaymentMethod[] }) {
+  if (!methods.length)
+    return <span style={{ fontSize: 18, marginTop: 8, color: "#334155" }}>Ketik ADMIN di WhatsApp ini untuk cara pembayaran.</span>;
+  return (
+    <div style={{ display: "flex", flexDirection: "column", marginTop: 10, border: `1px solid ${LINE}`, borderRadius: 10, overflow: "hidden" }}>
+      <div style={{ display: "flex", background: "#f1f5f9", padding: "8px 14px", fontSize: 14, fontWeight: 700, color: MUTED, letterSpacing: 1 }}>
+        <span style={{ width: COLS[0] }}>METODE</span>
+        <span style={{ width: COLS[1] }}>NOMOR / AKUN</span>
+        <span style={{ flex: 1 }}>ATAS NAMA</span>
+      </div>
+      {methods.map((m, i) => (
+        <div key={i} style={{ display: "flex", alignItems: "center", padding: "9px 14px", fontSize: 18, borderTop: `1px solid ${LINE}` }}>
+          <div style={{ display: "flex", flexDirection: "column", width: COLS[0], paddingRight: 12 }}>
+            <span style={{ fontWeight: 700, ...oneLine }}>{m.name}</span>
+            <span style={{ fontSize: 13, color: MUTED }}>{PAYMENT_KIND_LABEL[m.kind]}</span>
+          </div>
+          <span style={{ width: COLS[1], paddingRight: 12, fontWeight: 700, letterSpacing: 0.5, ...oneLine }}>{m.accountNumber || "-"}</span>
+          <span style={{ flex: 1, color: "#334155", ...oneLine }}>{m.accountName || "-"}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export interface InvoiceImageOptions {
   brand: string;
-  paymentInfo: string;
+  paymentMethods: PaymentMethod[]; // tabel payment_methods; kosong = "ketik ADMIN"
   verifyUrl: string; // isi QR tanda tangan CS
 }
 
@@ -64,7 +109,7 @@ export interface InvoiceImageOptions {
  * PNG invoice: belum lunas = pengingat (kotak tanda tangan pelanggan kosong "BELUM LUNAS"),
  * lunas = bukti lunas (kotak pelanggan terisi cap LUNAS + tanggal bayar). Tanpa emoji (emoji next/og dari CDN).
  */
-export async function invoiceImage(inv: NoticeInvoice, { brand, paymentInfo, verifyUrl }: InvoiceImageOptions) {
+export async function invoiceImage(inv: NoticeInvoice, { brand, paymentMethods, verifyUrl }: InvoiceImageOptions) {
   const { logo, regular, bold } = await loadAssets();
   const paid = inv.status === "paid";
   const accent = paid ? GREEN : RED;
@@ -72,7 +117,7 @@ export async function invoiceImage(inv: NoticeInvoice, { brand, paymentInfo, ver
   const company = brand || "Net Synergy Inovate";
   const qr = svgUri(renderSVG(verifyUrl, { ecc: "M", border: 0, pixelSize: 6, blackColor: NAVY }));
   const already = Math.max(0, inv.amount - inv.remainingAmount);
-  const payLines = (paymentInfo || "Ketik ADMIN di WhatsApp ini untuk cara pembayaran.").split("\n").slice(0, 5);
+  const methods = paymentMethods.slice(0, 5); // lebih dari 5 tidak muat di gambar
 
   return new ImageResponse(
     (
@@ -106,6 +151,7 @@ export async function invoiceImage(inv: NoticeInvoice, { brand, paymentInfo, ver
             {inv.activeDate && <Pair label="Aktif sejak" value={dateLabel(inv.activeDate)} />}
             <Pair label="Jatuh tempo" value={dateLabel(inv.dueDate)} strong />
             {paid && <Pair label="Tanggal bayar" value={dateLabel(inv.payDate)} strong />}
+            {paid && <Pair label="Metode bayar" value={inv.payMethod || "-"} strong />}
           </div>
         </div>
 
@@ -136,15 +182,11 @@ export async function invoiceImage(inv: NoticeInvoice, { brand, paymentInfo, ver
 
         {/* Cara bayar (pengingat) / catatan pembayaran (lunas) */}
         <div style={{ display: "flex", flexDirection: "column", margin: "20px 48px 0", padding: "16px 20px", borderRadius: 14, background: "white", borderLeft: `5px solid ${accent}` }}>
-          <Label>{paid ? "CATATAN PEMBAYARAN" : "CARA PEMBAYARAN"}</Label>
+          <Label>{paid ? "RINCIAN PEMBAYARAN" : "CARA PEMBAYARAN"}</Label>
           {paid ? (
-            <span style={{ fontSize: 18, marginTop: 8, color: "#334155" }}>
-              {`Diterima ${dateLabel(inv.payDate)}${inv.payMethod ? ` melalui ${inv.payMethod}` : ""}. Terima kasih atas pembayaran Anda.`}
-            </span>
+            <PaidTable date={dateLabel(inv.payDate)} method={inv.payMethod || "-"} amount={rupiah(already || inv.amount)} />
           ) : (
-            payLines.map((line, i) => (
-              <span key={i} style={{ fontSize: 18, marginTop: i ? 3 : 8, color: "#334155" }}>{line}</span>
-            ))
+            <PayTable methods={methods} />
           )}
         </div>
 
@@ -196,7 +238,8 @@ export async function invoiceImage(inv: NoticeInvoice, { brand, paymentInfo, ver
     ),
     {
       width: 900,
-      height: 1120,
+      // Tabel cara bayar menambah ±56 px per baris; kanvas ikut tumbuh supaya tanda tangan & footer tidak terpotong.
+      height: paid || !methods.length ? 1120 : Math.max(1120, 1010 + methods.length * 56),
       fonts: [
         { name: "Geist", data: regular, weight: 400, style: "normal" },
         { name: "Geist", data: bold, weight: 700, style: "normal" },

@@ -6,7 +6,9 @@ import {
   dateLabel,
   monthLabel,
   noticeKey,
+  noticeCaption,
   noticeKind,
+  paymentMethodsText,
   periodLabel,
   planNotices,
 } from "../src/lib/bot/invoice.ts";
@@ -101,4 +103,21 @@ test("siklus tagihan dari hari aktif: aktif 12 Jan -> bayar 12 Feb untuk 12 Jan 
   assert.equal(billingCycle("Tanggal 20", "2026-12-01"), null, "format asing: tidak ditebak");
   assert.equal(periodLabel({ periode: "2026-12-20", periodEnd: "2027-01-19" }), "20 Des 2026 – 19 Jan 2027");
   assert.equal(periodLabel({ periode: "2026-12-01", periodEnd: null }), "Desember 2026");
+});
+
+test("cara bayar jadi teks chat dari tabel yang sama dengan invoice", () => {
+  assert.equal(
+    paymentMethodsText([
+      { kind: "bank", name: "BCA", accountNumber: "1234567890", accountName: "Net Synergy Inovate" },
+      { kind: "tunai", name: "Kantor", accountNumber: null, accountName: null },
+    ]),
+    "• BCA (Transfer Rekening) 1234567890 a.n. Net Synergy Inovate\n• Kantor (Tunai)",
+  );
+  assert.equal(paymentMethodsText([]), "");
+});
+
+test("bukti lunas menyebut metode pembayaran dari RunsNet", () => {
+  const c = noticeCaption(inv({ status: "paid", remainingAmount: 0, payDate: "2026-12-16", payMethod: "Transfer ke Bank BRI" }), "paid", true);
+  assert.match(c, /dibayar 16 Desember 2026 via \*Transfer ke Bank BRI\*/);
+  assert.doesNotMatch(noticeCaption(inv({ status: "paid", payMethod: null }), "paid", true), /via/);
 });

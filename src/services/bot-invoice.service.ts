@@ -22,12 +22,14 @@ import {
 } from "@/lib/bot/invoice";
 import { invoiceToken, verifyInvoiceToken } from "@/lib/bot/invoice-verify";
 import { appendBotReplyAny } from "./bot.service";
+import { listPaymentMethods } from "./payment-methods.service";
 
 const env = (k: string) => (process.env[k] ?? "").replace(/\\n/g, "\n").trim();
 // Rahasia tanda tangan QR: diturunkan dari rahasia auth (selalu ada di produksi), dipisah domainnya di invoice-verify.
 const verifySecret = () => env("BETTER_AUTH_SECRET");
 
-export const invoiceBranding = () => ({ brand: env("BOT_BRAND"), paymentInfo: env("BOT_PAYMENT_INFO") });
+// Cara bayar dibaca dari tabel payment_methods (halaman Billing), bukan env/RunsNet.
+export const invoiceBranding = async () => ({ brand: env("BOT_BRAND"), paymentMethods: await listPaymentMethods() });
 
 /** Alamat verifikasi untuk QR. INVOICE_PUBLIC_URL = domain yang bisa dibuka pelanggan dari HP. */
 export function invoiceVerifyUrl(invoiceCode: string) {
@@ -55,7 +57,7 @@ export async function verifyInvoiceAny(token: string) {
     remainingAmount: inv.remainingAmount,
     paid: inv.status === "paid",
     payDate: inv.payDate,
-    brand: invoiceBranding().brand,
+    brand: env("BOT_BRAND"),
   };
 }
 
@@ -129,7 +131,8 @@ export async function pendingInvoiceNoticesAny(now = new Date()): Promise<Invoic
     .select({ code: botInvoiceNotices.invoiceCode, kind: botInvoiceNotices.kind, phone: botInvoiceNotices.phone })
     .from(botInvoiceNotices)
     .where(inArray(botInvoiceNotices.invoiceCode, invoices.map((i) => i.invoiceCode)));
-  return planNotices(invoices, new Set(sent.map((s) => noticeKey(s.code, s.kind, s.phone))), now, !!invoiceBranding().paymentInfo);
+  const { paymentMethods } = await invoiceBranding();
+  return planNotices(invoices, new Set(sent.map((s) => noticeKey(s.code, s.kind, s.phone))), now, paymentMethods.length > 0);
 }
 
 /** Catat invoice terkirim (sekali saja) dan masukkan keterangannya ke riwayat chat agar balasan pelanggan nyambung. */
@@ -146,3 +149,19 @@ export async function invoiceForImageAny(invoiceCode: string) {
   const [inv] = await loadInvoices(new Date(), [invoiceCode]);
   return inv ? { ...inv, phones: [] } : null;
 }
+
+/** Invoice WhatsApp yang sudah terkirim (terbaru dulu), untuk halaman Billing > Invoice WhatsApp. */
+export const invoiceNoticeLogAny = (limit = 200) =>
+  db
+    .select({
+      invoiceCode: botInvoiceNotices.invoiceCode,
+      kind: botInvoiceNotices.kind,
+      phone: botInvoiceNotices.phone,
+      sentAt: botInvoiceNotices.sentAt,
+      custName: runsnetInvoices.custName,
+      amount: runsnetInvoices.amount,
+    })
+    .from(botInvoiceNotices)
+    .leftJoin(runsnetInvoices, eq(runsnetInvoices.invoiceCode, botInvoiceNotices.invoiceCode))
+    .orderBy(desc(botInvoiceNotices.sentAt))
+    .limit(limit);

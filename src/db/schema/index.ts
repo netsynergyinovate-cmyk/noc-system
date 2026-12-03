@@ -56,3 +56,5 @@ export * from "./ssh-credentials";
 export * from "./feature-markers";
 // Bot WhatsApp pelanggan (Hermes).
 export * from "./bot";
+// Cara bayar di invoice WhatsApp pelanggan.
+export * from "./payment-methods";

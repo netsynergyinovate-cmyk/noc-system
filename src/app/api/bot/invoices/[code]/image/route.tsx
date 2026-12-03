@@ -12,6 +12,6 @@ export function GET(request: Request, context: Context) {
     const code = invoiceCodeSchema.parse((await context.params).code);
     const inv = await invoiceForImageAny(code);
     if (!inv) return Response.json({ error: "not_found", message: "Invoice tidak ditemukan." }, { status: 404 });
-    return invoiceImage(inv, { ...invoiceBranding(), verifyUrl: invoiceVerifyUrl(code) });
+    return invoiceImage(inv, { ...(await invoiceBranding()), verifyUrl: invoiceVerifyUrl(code) });
   });
 }

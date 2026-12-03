@@ -382,21 +382,25 @@ test("gangguan: modem offline + redaman kritis → lapor teknisi", () => {
   assert.match(iso.text, /terisolir/);
 });
 
-test("keluhan langsung tanpa template: kabel kena eksavator dijawab sesuai topik, petugas diberi tahu", async () => {
+test("keluhan langsung tanpa template: kabel kena eksavator dijawab sesuai topik; petugas dikabari hanya bila data membuktikan", async () => {
   const { deps } = makeDeps();
   const msg = "Pak kabelnya wifi nya kenak eksavator. .";
   assert.equal(detectIntent(msg), "outage");
   const g = await chat(deps, guest, [msg]);
   assert.equal(g.out[0].action, "llm", "tamu tidak langsung disuruh daftar");
-  assert.match(g.out[0].adminNotice, /KERUSAKAN FISIK.*belum terdaftar.*eksavator/);
-  assert.match(g.out[0].text, /SUDAH diteruskan/);
+  assert.equal(g.out[0].adminNotice, undefined, "tanpa data, tidak langsung ke petugas");
+  assert.match(g.out[0].text, /BELUM diteruskan/);
   const c = await chat(deps, customer, [msg]);
   assert.equal(c.out[0].action, "llm");
-  assert.match(c.out[0].adminNotice, /Budi \(ID budi01\), modem online/);
+  assert.equal(c.out[0].adminNotice, undefined, "modem online & sinyal normal: data tidak membuktikan kerusakan");
+  const off = makeDeps({ facts: async () => ({ ...(await deps.facts()), isOnline: false }) });
+  const co = await chat(off.deps, customer, [msg]);
+  assert.match(co.out[0].adminNotice, /KERUSAKAN FISIK.*Budi \(ID budi01\), modem OFFLINE/);
+  assert.match(co.out[0].text, /SUDAH diteruskan/);
   // Cerita tamu lain (>= 4 kata) juga ke model; perintah singkat tetap diarahkan daftar dengan ramah.
   const story = await chat(deps, guest, ["internet di rumah saya mati dari pagi"]);
   assert.equal(story.out[0].action, "llm");
-  assert.match(story.out[0].adminNotice, /Keluhan dari/);
+  assert.equal(story.out[0].adminNotice, undefined);
   const short = await chat(deps, guest, ["restart modem"]);
   assert.match(short.out[0].text, /DAFTAR NOMOR/);
 });
@@ -416,4 +420,10 @@ test("paket: info belum diisi -> jawaban ramah, model tidak menebak harga", asyn
   const { out } = await chat(deps, guest, ["1"]);
   assert.equal(out[0].action, "reply");
   assert.match(out[0].text, /Paket Internet[\s\S]*ADMIN/);
+});
+
+test("kabel kena ranting/pohon = kerusakan fisik, bukan pasang baru", () => {
+  assert.equal(detectIntent("Kabel saya terkena ranting putus"), "outage");
+  assert.equal(detectIntent("pohon tumbang kena kabel"), "outage");
+  assert.equal(detectIntent("mau pasang baru dekat pohon"), "register");
 });

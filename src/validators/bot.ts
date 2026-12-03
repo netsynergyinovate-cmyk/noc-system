@@ -25,3 +25,25 @@ export const botInvoiceSentSchema = z
   .object({ invoiceCode: invoiceCodeSchema, kind: z.enum(["reminder", "paid"]), phone, caption: z.string().min(1).max(2000) })
   .strict();
 export const botSessionActionSchema = z.object({ phone, action: z.enum(["pause", "resume"]) }).strict();
+
+// Bukti transfer: isi struk dibaca model vision di Hermes. Field tak terbaca = "" / null, bukan tebakan.
+const short = (max: number) => z.string().trim().max(max).default("");
+export const botPaymentProofSchema = z
+  .object({
+    phone,
+    name: z.string().max(100).optional(),
+    imageHash: z.string().regex(/^[a-f0-9]{64}$/, "Sidik gambar harus sha256 hex"),
+    read: z
+      .object({
+        success: z.boolean(),
+        amount: z.number().int().min(0).max(100_000_000).nullable(),
+        recipientName: short(80),
+        recipientAccount: short(40),
+        senderName: short(80),
+        bank: short(40),
+        reference: short(80),
+        paidAt: z.string().regex(/^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2})?$/).nullable(),
+      })
+      .strict(),
+  })
+  .strict();

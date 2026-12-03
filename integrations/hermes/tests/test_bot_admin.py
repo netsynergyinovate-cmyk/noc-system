@@ -117,7 +117,7 @@ def fake_tg(method, **p):
 
 pn.tg = fake_tg
 ALERTS = [{"id": f"a{i}", "type": "offline", "severity": "critical", "title": f"Pelanggan {i} offline", "message": "PPPoE putus",
-           "startedAt": 1764729600000, "customerId": "c-1" if i == 1 else None, "routerId": "r-1" if i == 2 else None}
+           "startedAt": 1764729600, "customerId": "c-1" if i == 1 else None, "routerId": "r-1" if i == 2 else None}
           for i in range(1, 8)]
 wa_sent: list = []
 bp._bridge = lambda path, body: wa_sent.append((path, body))
@@ -293,7 +293,7 @@ assert "7 alert aktif" in t and flat(rows)[:5] == [f"{i}. \U0001f6a8 Pelanggan {
 t, rows = step("200", pn.L_NEXT)
 assert "6. [critical] Pelanggan 6" in t and pn.L_PREV in flat(rows) and pn.L_NEXT not in flat(rows)
 t, rows = step("200", "6. \U0001f6a8 Pelanggan 6 offline")
-assert "PPPoE putus" in t and flat(rows)[0] == pn.L_HANDLE and pn.L_ANN not in flat(rows)
+assert "PPPoE putus" in t and "Sejak: 03/12 09.40 WIB" in t and flat(rows)[0] == pn.L_HANDLE and pn.L_ANN not in flat(rows)
 t, rows = step("200", pn.L_HANDLE)
 assert t.startswith("⚠️ Yakin tandai alert ditangani")
 calls.clear()

@@ -337,11 +337,11 @@ def wa_send(phone: str, text: str) -> Optional[str]:
         return f"bridge WhatsApp gagal: {exc}"[:200]
 
 
-def _wib(ms_or_iso: Any) -> str:
+def _wib(ms_or_iso: Any) -> str:  # angka = detik epoch, teks = ISO
     from datetime import timedelta, timezone
     wib = timezone(timedelta(hours=7))
     if isinstance(ms_or_iso, (int, float)):
-        t = datetime.fromtimestamp(ms_or_iso / 1000, wib)
+        t = datetime.fromtimestamp(ms_or_iso, wib)  # alert API: detik epoch
     else:
         t = datetime.fromisoformat(str(ms_or_iso).replace("Z", "+00:00")).astimezone(wib)
     return t.strftime("%d/%m %H.%M")

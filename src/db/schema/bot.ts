@@ -5,6 +5,7 @@ import {
   integer,
   jsonb,
   pgTable,
+  primaryKey,
   text,
   timestamp,
   uuid,
@@ -29,6 +30,21 @@ export const botPhones = pgTable(
   (table) => [
     index("bot_phones_customer_idx").on(table.customerId),
     check("bot_phones_role_check", sql`${table.role} in ('primary', 'member')`),
+  ],
+);
+
+// Invoice WhatsApp yang sudah terkirim (pengingat H-3 / bukti lunas): satu kali per invoice, jenis, dan nomor.
+export const botInvoiceNotices = pgTable(
+  "bot_invoice_notices",
+  {
+    invoiceCode: text("invoice_code").notNull(),
+    kind: text("kind").$type<"reminder" | "paid">().notNull(),
+    phone: text("phone").notNull(),
+    sentAt: timestamp("sent_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.invoiceCode, table.kind, table.phone] }),
+    check("bot_invoice_notices_kind_check", sql`${table.kind} in ('reminder', 'paid')`),
   ],
 );
 

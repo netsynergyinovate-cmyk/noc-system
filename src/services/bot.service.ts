@@ -1,4 +1,6 @@
 import "server-only";
+import { paymentMethodsText } from "@/lib/bot/invoice";
+import { listPaymentMethods } from "./payment-methods.service";
 import { createHash } from "node:crypto";
 import { and, asc, count, eq, gt, ne, sql } from "drizzle-orm";
 import { db } from "@/db";
@@ -72,7 +74,7 @@ async function addPhone(customerId: string, phone: string): Promise<PhoneChange>
   });
 }
 
-function deps(userId: string): BotDeps {
+function deps(userId: string, paymentInfo: string): BotDeps {
   return {
     async facts(customerId) {
       const [c] = await db
@@ -190,7 +192,7 @@ function deps(userId: string): BotDeps {
     hash: (v) => createHash("sha256").update(v).digest("hex"),
     config: {
       brand: env("BOT_BRAND"),
-      paymentInfo: env("BOT_PAYMENT_INFO"),
+      paymentInfo, // tabel payment_methods (halaman Billing), sama dengan invoice WhatsApp
       packageInfo: env("BOT_PACKAGE_INFO"),
     },
   };
@@ -209,7 +211,7 @@ export async function handleInbound(
   const [row] = await db.select().from(botSessions).where(eq(botSessions.phone, input.phone));
   const session: BotSession = row ?? idleSession(now);
 
-  const { session: next, ...result } = await runBot({ ...input, sender, session, now }, deps(userId));
+  const { session: next, ...result } = await runBot({ ...input, sender, session, now }, deps(userId, paymentMethodsText(await listPaymentMethods())));
   const values = { ...next, phone: input.phone };
   await db
     .insert(botSessions)

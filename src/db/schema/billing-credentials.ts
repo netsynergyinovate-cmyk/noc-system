@@ -17,6 +17,8 @@ export const billingCredentials = pgTable("billing_credentials", {
   id: uuid("id").defaultRandom().primaryKey(),
   url: text("url").notNull(),
   username: text("username").notNull(),
+  // RunsNet: ID akun/cabang di query (`target=`), mis. ID00000000024. Kosong = env RUNSNET_TARGET.
+  target: text("target"),
   passwordEnc: text("password_enc").notNull(),
   cookiesEnc: text("cookies_enc"),
   csrfToken: text("csrf_token"),

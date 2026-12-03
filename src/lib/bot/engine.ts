@@ -819,7 +819,7 @@ async function decide(input: BotInput, deps: BotDeps): Promise<BotResult> {
       const f = await deps.facts(sender.customerId);
       return done({
         action: "reply",
-        text: "🙏 Terima kasih banyak, Kak! Pembayarannya akan kami cek.\n✅ Status tagihan diperbarui otomatis setelah tercatat di sistem. Kalau dalam 1x24 jam belum berubah, ketik *ADMIN* ya.",
+        text: "🙏 Terima kasih banyak, Kak! Pembayarannya akan kami cek.\n✅ Begitu tercatat di sistem, *bukti lunas* otomatis kami kirim ke WhatsApp ini. Kalau dalam 1x24 jam belum ada, ketik *ADMIN* ya.",
         adminNotice: `🧾 KONFIRMASI BAYAR dari ${who}${f ? ` — ${f.name} (ID ${f.code})` : ""}: ${text.slice(0, 200)}`,
       });
     }

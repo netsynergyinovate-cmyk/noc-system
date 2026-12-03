@@ -19,6 +19,8 @@ import json
 import logging
 import os
 import re
+import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -89,6 +91,10 @@ def _jid(target: str) -> str:
 
 
 def _noc_request(method: str, path: str, body: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+    return json.loads(_noc_raw(method, path, body).decode("utf-8"))
+
+
+def _noc_raw(method: str, path: str, body: Optional[dict[str, Any]] = None) -> bytes:
     base = _env("NOC_BOT_URL") or _env("NOC_API_URL")
     req = urllib.request.Request(
         f"{base.rstrip('/')}{path}",
@@ -101,7 +107,7 @@ def _noc_request(method: str, path: str, body: Optional[dict[str, Any]] = None) 
         },
     )
     with urllib.request.urlopen(req, timeout=NOC_TIMEOUT_S) as res:
-        return json.loads(res.read().decode("utf-8"))
+        return res.read()
 
 
 def _post_noc(payload: dict[str, Any]) -> dict[str, Any]:
@@ -511,5 +517,59 @@ def _on_whatsapp_dm(event: Any, gateway: Any, src: Any) -> Optional[dict[str, An
     return {"action": "skip", "reason": "bot-pelanggan"}
 
 
+INVOICE_EVERY_S = 600  # NOC memutuskan apa yang dikirim (H-3 / lunas, jam 08-20 WIB); plugin hanya mengantar
+INVOICE_GAP_S = 8  # jeda antar-pesan: kiriman massal beruntun berisiko nomor bot diblokir WhatsApp
+INVOICE_MAX_PER_CYCLE = 40
+
+
+def _invoice_cycle() -> int:
+    """Kirim invoice PNG yang diminta NOC lewat bridge, lalu tandai terkirim. Jumlah terkirim."""
+    sent = 0
+    for n in _noc_request("GET", "/api/bot/invoices/notices")["data"][:INVOICE_MAX_PER_CYCLE]:
+        path = f"/tmp/invoice-{n['invoiceCode']}-{n['kind']}-{n['phone']}.png"
+        try:
+            Path(path).write_bytes(_noc_raw("GET", f"/api/bot/invoices/{urllib.parse.quote(n['invoiceCode'])}/image"))
+            req = urllib.request.Request(
+                f"http://127.0.0.1:{_env('WHATSAPP_BRIDGE_PORT', '3000')}/send-media",
+                data=json.dumps({"chatId": _jid(n["phone"]), "filePath": path, "mediaType": "image", "caption": n["caption"]}).encode(),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            urllib.request.urlopen(req, timeout=60).read()
+            # Ditandai SETELAH terkirim: gagal kirim = dicoba lagi siklus berikutnya.
+            _noc_request("POST", "/api/bot/invoices/notices", {k: n[k] for k in ("invoiceCode", "kind", "phone", "caption")})
+            logger.info("bot-pelanggan: invoice %s (%s) terkirim ke %s", n["invoiceCode"], n["kind"], n["phone"])
+            sent += 1
+        except (urllib.error.URLError, OSError, ValueError) as exc:  # satu nomor gagal tidak menahan antrean
+            logger.error("bot-pelanggan: invoice %s ke %s gagal: %s", n["invoiceCode"], n["phone"], exc)
+        finally:
+            Path(path).unlink(missing_ok=True)
+        time.sleep(INVOICE_GAP_S)
+    return sent
+
+
+def _invoice_loop() -> None:
+    import fcntl
+
+    fd = os.open("/tmp/bot-pelanggan-invoice.lock", os.O_CREAT | os.O_RDWR)
+    while True:  # satu pengirim saja walau ada proses Hermes lain yang memuat plugin
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            break
+        except OSError:
+            time.sleep(60)
+    time.sleep(90)  # beri waktu bridge WhatsApp tersambung setelah startup
+    logger.warning("bot-pelanggan: pengirim invoice WhatsApp aktif")
+    while True:
+        try:
+            _invoice_cycle()
+        except Exception:  # noqa: BLE001 - satu siklus gagal (NOC/bridge mati) tidak boleh menghentikan loop
+            logger.exception("bot-pelanggan: siklus invoice gagal")
+        time.sleep(INVOICE_EVERY_S)
+
+
 def register(ctx: Any) -> None:
     ctx.register_hook("pre_gateway_dispatch", on_inbound)
+    # Mengirim ke pelanggan sungguhan: hanya bila diaktifkan, dan hanya di proses gateway.
+    if _env("NOC_BOT_INVOICE") == "on" and "gateway" in " ".join(sys.argv):
+        threading.Thread(target=_invoice_loop, name="bot-invoice", daemon=True).start()

@@ -1,5 +1,6 @@
 import "server-only";
 import { db } from "@/db";
+import { contactPhoneFromDetail, detailLabels } from "@/lib/bot/invoice";
 import { effectiveBillingStatus } from "@/lib/effective-billing";
 import { env } from "@/lib/env";
 import {
@@ -9,14 +10,12 @@ import {
   runsnetSyncLogs,
   customers,
 } from "@/db/schema";
-import { desc, eq, sql } from "drizzle-orm";
+import { desc, eq, getTableColumns, sql } from "drizzle-orm";
+import { resolveRunsnetConfig, runsnetEnvConfig, type RunsnetConfig } from "./runsnet-settings.service";
 
-const RUNSNET_URL = process.env.RUNSNET_URL || "https://app.runsnet.id";
-const RUNSNET_USERNAME =
-  process.env.RUNSNET_USERNAME || "netsynergyinovate@yahoo.com";
-const RUNSNET_PASSWORD =
-  process.env.RUNSNET_PASSWORD || "netsynergyinovate@yahoo.com";
-const RUNSNET_TARGET = process.env.RUNSNET_TARGET || "ID00000000024";
+// Akun RunsNet dari Pengaturan (billing_credentials) atau env; dibaca ulang tiap login supaya perubahan di
+// halaman Billing langsung dipakai. Semua request scraper memakai `cfg` milik login terakhir.
+let cfg: RunsnetConfig = runsnetEnvConfig();
 // Batas waktu pengambilan IP/MAC saat sinkron; sisanya dilewati supaya total sinkron tetap di bawah batas proxy.
 const SESSION_ENRICH_BUDGET_MS = 25_000;
 
@@ -116,7 +115,8 @@ function paymentTo(): string {
  * Autentikasi ke RunsNet dan dapatkan session cookie aktif.
  */
 export async function loginRunsnet(): Promise<string> {
-  const getLogin = await rfetch(`${RUNSNET_URL}/login.php`, {
+  cfg = await resolveRunsnetConfig();
+  const getLogin = await rfetch(`${cfg.url}/login.php`, {
     headers: {
       "User-Agent":
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
@@ -127,18 +127,18 @@ export async function loginRunsnet(): Promise<string> {
   const phpsessid = (cookies.match(/PHPSESSID=([^;]+)/) || [])[1] || "";
 
   const loginParams = new URLSearchParams();
-  loginParams.append("username", RUNSNET_USERNAME);
-  loginParams.append("password", RUNSNET_PASSWORD);
+  loginParams.append("username", cfg.username);
+  loginParams.append("password", cfg.password);
   loginParams.append("simpan", "");
 
   const postLogin = await rfetch(
-    `${RUNSNET_URL}/view/control/bagan_login.php`,
+    `${cfg.url}/view/control/bagan_login.php`,
     {
       method: "POST",
       headers: {
         "Content-Type": "application/x-www-form-urlencoded",
         Cookie: `PHPSESSID=${phpsessid}`,
-        Referer: `${RUNSNET_URL}/login.php`,
+        Referer: `${cfg.url}/login.php`,
         "User-Agent":
           "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
       },
@@ -208,7 +208,7 @@ export async function scrapeRunsnetCustomers(
   let total = Infinity;
 
   while (start < total) {
-    const url = `${RUNSNET_URL}/view/model/previewc/query/pelanggan.php?data1=&data2=&data3=&data4=&target=${RUNSNET_TARGET}&data6=`;
+    const url = `${cfg.url}/view/model/previewc/query/pelanggan.php?data1=&data2=&data3=&data4=&target=${cfg.target}&data6=`;
     const res = await rfetch(url, {
       method: "POST",
       headers: {
@@ -282,7 +282,7 @@ export async function scrapeRunsnetInvoices(
 
   while (start < total && pageCount < maxPages) {
     pageCount++;
-    const url = `${RUNSNET_URL}/view/model/previewc/query/invoice.php?data1=&data2=&data3=&data4=&data5=&target=${RUNSNET_TARGET}`;
+    const url = `${cfg.url}/view/model/previewc/query/invoice.php?data1=&data2=&data3=&data4=&data5=&target=${cfg.target}`;
     const res = await rfetch(url, {
       method: "POST",
       headers: {
@@ -364,7 +364,7 @@ export async function scrapeRunsnetPayments(
 
   while (start < total && pageCount < maxPages) {
     pageCount++;
-    const url = `${RUNSNET_URL}/view/model/previewc/query/payment.php?data1=${PAYMENT_FROM}&data2=${paymentTo()}&data4=&target=${RUNSNET_TARGET}`;
+    const url = `${cfg.url}/view/model/previewc/query/payment.php?data1=${PAYMENT_FROM}&data2=${paymentTo()}&data4=&target=${cfg.target}`;
     const res = await rfetch(url, {
       method: "POST",
       headers: {
@@ -588,6 +588,8 @@ async function runRunsnetSyncOnce() {
     // Dibatasi waktu (reverse proxy biasanya memutus permintaan sekitar 60 dtk): yang terhubung didahulukan, dan
     // batch baru tidak dimulai setelah batas habis; sisanya tetap memakai nilai lama dan dihitung di "n dari m".
     let sessionRead = 0;
+    let phonesRead = 0;
+    let sampleLabels: string[] = [];
     const ordered = [...customersData].sort(
       (a, b) =>
         Number(b.connectivity.toLowerCase() === "terhubung") -
@@ -598,17 +600,21 @@ async function runRunsnetSyncOnce() {
       await Promise.all(
         ordered.slice(i, i + 6).map(async (c) => {
           try {
-            const live = await fetchLiveWith(session, c.custId);
-            if (live === null || live === "expired") return;
+            const got = await fetchLiveWith(session, c.custId);
+            if (got === null || got === "expired") return;
             await db
               .update(runsnetCustomers)
               .set({
-                ipAddress: live.ipAddress,
-                macAddress: live.macAddress,
+                ipAddress: got.live.ipAddress,
+                macAddress: got.live.macAddress,
                 ipSyncedAt: new Date(),
+                // Nomor lama dipertahankan bila detail kali ini tidak memuat nomor.
+                ...(got.phone ? { phone: got.phone } : {}),
               })
               .where(eq(runsnetCustomers.custId, c.custId));
             sessionRead++;
+            if (got.phone) phonesRead++;
+            else if (!sampleLabels.length) sampleLabels = got.labels;
           } catch (err) {
             console.warn(
               "[RUNSNET SYNC] IP/MAC gagal diambil",
@@ -619,6 +625,9 @@ async function runRunsnetSyncOnce() {
         }),
       );
     }
+    // Label saja (tanpa nilai) supaya label kontak RunsNet yang belum dikenali bisa ditambahkan ke CONTACT_LABEL.
+    if (sessionRead > 0 && phonesRead === 0)
+      console.warn("[RUNSNET SYNC] nomor HP tidak terbaca di detail mana pun; label:", sampleLabels.join(" | "));
     // Update log sukses
     await db
       .update(runsnetSyncLogs)
@@ -858,10 +867,10 @@ const LIVE_SESSION_MS = 10 * 60_000;
 async function fetchLiveWith(
   session: string,
   custId: string,
-): Promise<RunsnetCustomerLive | null | "expired"> {
+): Promise<{ live: RunsnetCustomerLive; phone: string | null; labels: string[] } | null | "expired"> {
   try {
     const res = await fetch(
-      `${RUNSNET_URL}/view/model/previewc/fungsi/pelanggan_detail.php?data1=${encodeURIComponent(custId)}`,
+      `${cfg.url}/view/model/previewc/fungsi/pelanggan_detail.php?data1=${encodeURIComponent(custId)}`,
       {
         method: "POST",
         headers: {
@@ -878,8 +887,9 @@ async function fetchLiveWith(
       .json()
       .catch(() => null);
     const html = json?.data?.data_a;
+    // phone = tujuan invoice WhatsApp (hanya disimpan saat sinkron, tidak pernah ke browser).
     return typeof html === "string" && html.includes("IP Address")
-      ? parseCustomerLive(html)
+      ? { live: parseCustomerLive(html), phone: contactPhoneFromDetail(html), labels: detailLabels(html) }
       : "expired";
   } catch {
     return null;
@@ -910,8 +920,8 @@ export async function getRunsnetCustomerLive(
     ) {
       liveSession = { id: await loginRunsnet(), at: Date.now() };
     }
-    const live = await fetchLiveWith(liveSession.id, custId);
-    if (live !== "expired") return live;
+    const got = await fetchLiveWith(liveSession.id, custId);
+    if (got !== "expired") return got?.live ?? null;
     // Jawaban tanpa isi detail: kemungkinan sesi kedaluwarsa; coba sekali lagi dengan login baru.
   }
   return null;
@@ -920,9 +930,13 @@ export async function getRunsnetCustomerLive(
 /**
  * Mengambil detail lengkap satu pelanggan (profil, invoice, dan riwayat bayar).
  */
+// Kolom yang boleh sampai ke browser: nomor HP pelanggan hanya untuk kirim invoice dari server.
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
+const { phone: _phone, ...publicCustomerColumns } = getTableColumns(runsnetCustomers);
+
 export async function getRunsnetCustomerDetail(custId: string) {
   const [customer] = await db
-    .select()
+    .select(publicCustomerColumns)
     .from(runsnetCustomers)
     .where(eq(runsnetCustomers.custId, custId));
 
@@ -953,7 +967,7 @@ export async function getRunsnetCustomers(
   offset = 0,
   statusFilter?: string,
 ) {
-  const query = db.select().from(runsnetCustomers);
+  const query = db.select(publicCustomerColumns).from(runsnetCustomers);
   if (statusFilter && statusFilter !== "all") {
     query.where(eq(runsnetCustomers.status, statusFilter));
   }
@@ -1198,4 +1212,32 @@ export function startRunsnetSync() {
   timer.unref();
   runsnetSyncState.nocRunsnetSyncTimer = timer;
   setTimeout(() => void tick(), 60_000).unref();
+}
+
+/** Riwayat sinkron RunsNet terbaru (halaman Billing > Riwayat Sinkron). */
+export const getRunsnetSyncLogs = (limit = 50) =>
+  db.select().from(runsnetSyncLogs).orderBy(desc(runsnetSyncLogs.startedAt)).limit(limit);
+
+/**
+ * Uji akun RunsNet: login lalu baca 1 baris menu Invoice. Login RunsNet selalu memberi cookie walau sandi salah,
+ * jadi yang membuktikan hanyalah jawaban JSON dari menu Invoice.
+ */
+export async function testRunsnetConnection(): Promise<{ invoices: number; target: string }> {
+  const session = await loginRunsnet();
+  const res = await rfetch(
+    `${cfg.url}/view/model/previewc/query/invoice.php?data1=&data2=&data3=&data4=&data5=&target=${cfg.target}`,
+    {
+      method: "POST",
+      headers: {
+        Cookie: `PHPSESSID=${session}`,
+        "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
+        "X-Requested-With": "XMLHttpRequest",
+      },
+      body: buildDtParams(0, 1).toString(),
+    },
+  );
+  if (!res.ok) throw new Error(`RunsNet menolak (HTTP ${res.status}); periksa akun & ID target.`);
+  const json = (await res.json().catch(() => null)) as { recordsFiltered?: number } | null;
+  if (typeof json?.recordsFiltered !== "number") throw new Error("Jawaban RunsNet bukan data invoice; kemungkinan login gagal.");
+  return { invoices: json.recordsFiltered, target: cfg.target };
 }

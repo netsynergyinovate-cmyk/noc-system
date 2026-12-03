@@ -1,0 +1,167 @@
+import "server-only";
+import { and, desc, eq, gte, inArray, ne, or, sql } from "drizzle-orm";
+import { db } from "@/db";
+import {
+  botInvoiceNotices,
+  botPhones,
+  botSessions,
+  customers,
+  runsnetCustomers,
+  runsnetInvoices,
+  runsnetPayments,
+} from "@/db/schema";
+import {
+  billingCycle,
+  noticeKey,
+  PAID_LOOKBACK_DAYS,
+  planNotices,
+  wibDate,
+  type InvoiceNotice,
+  type NoticeInvoice,
+  type NoticeKind,
+} from "@/lib/bot/invoice";
+import { invoiceToken, verifyInvoiceToken } from "@/lib/bot/invoice-verify";
+import { appendBotReplyAny } from "./bot.service";
+import { listPaymentMethods } from "./payment-methods.service";
+
+const env = (k: string) => (process.env[k] ?? "").replace(/\\n/g, "\n").trim();
+// Rahasia tanda tangan QR: diturunkan dari rahasia auth (selalu ada di produksi), dipisah domainnya di invoice-verify.
+const verifySecret = () => env("BETTER_AUTH_SECRET");
+
+// Cara bayar dibaca dari tabel payment_methods (halaman Billing), bukan env/RunsNet.
+export const invoiceBranding = async () => ({ brand: env("BOT_BRAND"), paymentMethods: await listPaymentMethods() });
+
+/** Alamat verifikasi untuk QR. INVOICE_PUBLIC_URL = domain yang bisa dibuka pelanggan dari HP. */
+export function invoiceVerifyUrl(invoiceCode: string) {
+  const base = env("INVOICE_PUBLIC_URL") || env("BETTER_AUTH_URL");
+  return `${base.replace(/\/+$/, "")}/verifikasi/${invoiceToken(invoiceCode, verifySecret())}`;
+}
+
+/**
+ * Data invoice untuk halaman verifikasi publik, atau null bila tanda tangan tidak cocok / invoice tidak ada.
+ * Status dibaca saat dipindai (bukan saat gambar dibuat), nama disamarkan karena halaman tanpa login.
+ */
+export async function verifyInvoiceAny(token: string) {
+  const code = verifyInvoiceToken(token, verifySecret());
+  if (!code) return null;
+  const [inv] = await loadInvoices(new Date(), [code]);
+  if (!inv) return null;
+  const words = inv.custName.trim().split(/\s+/);
+  return {
+    invoiceCode: inv.invoiceCode,
+    custName: [words[0], ...words.slice(1).map((w) => `${w[0]}.`)].join(" "),
+    periode: inv.periode,
+    periodEnd: inv.periodEnd ?? null,
+    dueDate: inv.dueDate,
+    amount: inv.amount,
+    remainingAmount: inv.remainingAmount,
+    paid: inv.status === "paid",
+    payDate: inv.payDate,
+    brand: env("BOT_BRAND"),
+  };
+}
+
+/** Invoice beserta kontak & pembayaran terbaru. `codes` = invoice tertentu, selain itu kandidat kirim hari ini. */
+async function loadInvoices(now: Date, codes?: string[]): Promise<NoticeInvoice[]> {
+  const recentPaid = db
+    .select({ code: runsnetPayments.invoiceCode })
+    .from(runsnetPayments)
+    .where(gte(runsnetPayments.payDate, wibDate(now, -PAID_LOOKBACK_DAYS)));
+  const rows = await db
+    .select({
+      invoiceCode: runsnetInvoices.invoiceCode,
+      custId: runsnetInvoices.custId,
+      custName: runsnetInvoices.custName,
+      periode: runsnetInvoices.periode,
+      dueDate: runsnetInvoices.dueDate,
+      amount: runsnetInvoices.amount,
+      remainingAmount: runsnetInvoices.remainingAmount,
+      status: runsnetInvoices.status,
+      customerStatus: runsnetCustomers.status,
+      serviceProfile: runsnetCustomers.serviceProfile,
+      activeDate: runsnetCustomers.activeDate,
+      runsnetPhone: runsnetCustomers.phone,
+    })
+    .from(runsnetInvoices)
+    .leftJoin(runsnetCustomers, eq(runsnetCustomers.custId, runsnetInvoices.custId))
+    .where(
+      codes
+        ? inArray(runsnetInvoices.invoiceCode, codes)
+        : or(
+            // Jatuh tempo dihitung dari hari aktif (billingCycle), jadi saring di noticeKind; 45 hari cukup untuk satu siklus.
+            and(ne(runsnetInvoices.status, "paid"), gte(runsnetInvoices.periode, wibDate(now, -45))),
+            and(eq(runsnetInvoices.status, "paid"), inArray(runsnetInvoices.invoiceCode, recentPaid)),
+          ),
+    );
+  if (!rows.length) return [];
+
+  const custIds = [...new Set(rows.map((r) => r.custId.toLowerCase()))];
+  // Nomor DAFTAR NOMOR: pelanggan NOC yang username PPPoE-nya (tanpa @domain) = ID RunsNet.
+  const linked = await db
+    .select({ custId: sql<string>`lower(split_part(${customers.pppoeUsername}, '@', 1))`, phone: botPhones.phone })
+    .from(botPhones)
+    .innerJoin(customers, eq(customers.id, botPhones.customerId))
+    .where(inArray(sql`lower(split_part(${customers.pppoeUsername}, '@', 1))`, custIds));
+  const pays = await db
+    .select({ code: runsnetPayments.invoiceCode, payDate: runsnetPayments.payDate, method: runsnetPayments.method })
+    .from(runsnetPayments)
+    .where(inArray(runsnetPayments.invoiceCode, rows.map((r) => r.invoiceCode)))
+    .orderBy(desc(runsnetPayments.payDate));
+
+  return rows.map((r) => {
+    const pay = pays.find((p) => p.code === r.invoiceCode);
+    const cycle = billingCycle(r.activeDate, r.periode);
+    return {
+      ...r,
+      periode: cycle?.start ?? r.periode,
+      periodEnd: cycle?.end ?? null,
+      dueDate: cycle?.due ?? r.dueDate,
+      payDate: pay?.payDate ?? null,
+      payMethod: pay?.method ?? null,
+      phones: [r.runsnetPhone ?? "", ...linked.filter((l) => l.custId === r.custId.toLowerCase()).map((l) => l.phone)],
+    };
+  });
+}
+
+/** Invoice WhatsApp yang harus dikirim sekarang (pengingat H-3 / bukti lunas), belum termasuk yang sudah terkirim. */
+export async function pendingInvoiceNoticesAny(now = new Date()): Promise<InvoiceNotice[]> {
+  const invoices = await loadInvoices(now);
+  if (!invoices.length) return [];
+  const sent = await db
+    .select({ code: botInvoiceNotices.invoiceCode, kind: botInvoiceNotices.kind, phone: botInvoiceNotices.phone })
+    .from(botInvoiceNotices)
+    .where(inArray(botInvoiceNotices.invoiceCode, invoices.map((i) => i.invoiceCode)));
+  const { paymentMethods } = await invoiceBranding();
+  return planNotices(invoices, new Set(sent.map((s) => noticeKey(s.code, s.kind, s.phone))), now, paymentMethods.length > 0);
+}
+
+/** Catat invoice terkirim (sekali saja) dan masukkan keterangannya ke riwayat chat agar balasan pelanggan nyambung. */
+export async function markInvoiceNoticeSentAny(invoiceCode: string, kind: NoticeKind, phone: string, caption: string) {
+  const [row] = await db.insert(botInvoiceNotices).values({ invoiceCode, kind, phone }).onConflictDoNothing().returning();
+  if (!row) return false;
+  await db.insert(botSessions).values({ phone }).onConflictDoNothing();
+  await appendBotReplyAny(phone, caption);
+  return true;
+}
+
+/** Data satu invoice untuk digambar, atau null. */
+export async function invoiceForImageAny(invoiceCode: string) {
+  const [inv] = await loadInvoices(new Date(), [invoiceCode]);
+  return inv ? { ...inv, phones: [] } : null;
+}
+
+/** Invoice WhatsApp yang sudah terkirim (terbaru dulu), untuk halaman Billing > Invoice WhatsApp. */
+export const invoiceNoticeLogAny = (limit = 200) =>
+  db
+    .select({
+      invoiceCode: botInvoiceNotices.invoiceCode,
+      kind: botInvoiceNotices.kind,
+      phone: botInvoiceNotices.phone,
+      sentAt: botInvoiceNotices.sentAt,
+      custName: runsnetInvoices.custName,
+      amount: runsnetInvoices.amount,
+    })
+    .from(botInvoiceNotices)
+    .leftJoin(runsnetInvoices, eq(runsnetInvoices.invoiceCode, botInvoiceNotices.invoiceCode))
+    .orderBy(desc(botInvoiceNotices.sentAt))
+    .limit(limit);

@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { BillingOpsBoard } from "@/components/dashboard/billing-ops-board";
 import { RunsnetBillingBoard } from "@/components/dashboard/runsnet-billing-board";
 import { requireSession } from "@/lib/session";
 
@@ -12,6 +13,7 @@ export default async function BillingPage() {
         Billing
       </h1>
       <RunsnetBillingBoard />
+      <BillingOpsBoard />
     </div>
   );
 }

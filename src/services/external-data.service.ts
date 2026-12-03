@@ -29,7 +29,7 @@ const datasets: Record<string, { table: PgTable; omit?: readonly string[] }> = {
   "billing-status": { table: schema.billingStatus },
   "billing-mismatches": { table: schema.billingMismatches },
   "billing-sync-runs": { table: schema.billingSyncRuns },
-  "runsnet-customers": { table: schema.runsnetCustomers },
+  "runsnet-customers": { table: schema.runsnetCustomers, omit: ["phone"] },
   "runsnet-invoices": { table: schema.runsnetInvoices },
   "runsnet-payments": { table: schema.runsnetPayments },
   "runsnet-sync-logs": { table: schema.runsnetSyncLogs },

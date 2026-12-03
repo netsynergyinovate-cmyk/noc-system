@@ -22,7 +22,8 @@ export function GET(request: Request) {
         (url.searchParams.get("status") as
           "all" | "unpaid" | "paid" | undefined) || undefined;
       const custId = url.searchParams.get("custId") || undefined;
-      const limit = Math.min(Number(url.searchParams.get("limit") || 100), 500);
+      // 5000: cukup untuk seluruh invoice/payment RunsNet (±1.200 per Des 2026) saat "Semua periode".
+      const limit = Math.min(Number(url.searchParams.get("limit") || 100), 5000);
       const offset = Math.max(Number(url.searchParams.get("offset") || 0), 0);
 
       if (tab === "customers") {

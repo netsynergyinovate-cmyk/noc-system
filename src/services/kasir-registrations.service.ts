@@ -4,7 +4,7 @@ import { db } from "@/db";
 import { customers, kasirRegistrations } from "@/db/schema";
 import type { KasirCustomerInput } from "@/validators/kasir-registrations";
 
-const samePppoe = sql`lower(${customers.pppoeUsername}) = lower(${kasirRegistrations.pppoeUsername})`;
+const samePppoe = sql`lower(split_part(${customers.pppoeUsername}, '@', 1)) = lower(${kasirRegistrations.pppoeUsername})`;
 
 // Simpan/perbarui pelanggan dari Kasir, lalu isi titik & alamat pelanggan router yang MASIH KOSONG.
 // Data NOC yang sudah ada tidak pernah ditimpa: peta NOC adalah sumber titik.
@@ -34,12 +34,12 @@ export async function upsertKasirCustomers(rows: KasirCustomerInput[]) {
       update ${customers} c set latitude = r.latitude, longitude = r.longitude, last_updated_at = now()
       from ${kasirRegistrations} r
       where r.kasir_id in (${ids}) and r.latitude is not null and r.longitude is not null
-        and c.latitude is null and lower(c.pppoe_username) = lower(r.pppoe_username)`);
+        and c.latitude is null and lower(split_part(c.pppoe_username, '@', 1)) = lower(r.pppoe_username)`);
     const address = await tx.execute(sql`
       update ${customers} c set address = r.address, last_updated_at = now()
       from ${kasirRegistrations} r
       where r.kasir_id in (${ids}) and coalesce(btrim(r.address), '') <> ''
-        and coalesce(btrim(c.address), '') = '' and lower(c.pppoe_username) = lower(r.pppoe_username)`);
+        and coalesce(btrim(c.address), '') = '' and lower(split_part(c.pppoe_username, '@', 1)) = lower(r.pppoe_username)`);
     return { received: rows.length, filledLocation: location.rowCount ?? 0, filledAddress: address.rowCount ?? 0 };
   });
 }

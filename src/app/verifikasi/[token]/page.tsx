@@ -1,0 +1,78 @@
+import type { Metadata } from "next";
+import Image from "next/image";
+import { CircleCheck, CircleX, Clock } from "lucide-react";
+import logo from "@/lib/bot/assets/logo.png";
+import { dateLabel, periodLabel, rupiah } from "@/lib/bot/invoice";
+import { verifyInvoiceAny } from "@/services/bot-invoice.service";
+
+// Halaman publik (tanpa login) yang dibuka dari QR tanda tangan CS di gambar invoice WhatsApp.
+// Keaslian = tanda tangan HMAC di token; status dibaca saat dipindai, nama pelanggan disamarkan.
+export const dynamic = "force-dynamic";
+export const metadata: Metadata = { title: "Verifikasi Invoice", robots: { index: false, follow: false } };
+
+type Props = { params: Promise<{ token: string }> };
+
+function Row({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="flex justify-between gap-4 py-2 text-sm">
+      <dt className="text-muted-foreground">{label}</dt>
+      <dd className="text-right font-medium">{value}</dd>
+    </div>
+  );
+}
+
+export default async function VerifyInvoicePage({ params }: Props) {
+  const inv = await verifyInvoiceAny((await params).token);
+  const company = inv?.brand || "Net Synergy Inovate";
+
+  return (
+    <main id="main-content" className="mx-auto flex min-h-dvh max-w-md flex-col gap-6 px-4 py-10">
+      <Image src={logo} alt={company} priority className="mx-auto h-auto w-48" />
+      {inv ? (
+        <section className="rounded-xl border bg-card p-5 shadow-sm">
+          <div className="flex items-center gap-3 text-emerald-600">
+            <CircleCheck className="size-7 shrink-0" aria-hidden />
+            <div>
+              <h1 className="text-lg font-semibold">Invoice asli</h1>
+              <p className="text-sm text-muted-foreground">Ditandatangani secara digital oleh Customer Service {company}.</p>
+            </div>
+          </div>
+          <dl className="mt-4 divide-y">
+            <Row label="No. invoice" value={inv.invoiceCode} />
+            <Row label="Pelanggan" value={inv.custName} />
+            <Row label="Periode layanan" value={periodLabel(inv)} />
+            <Row label="Total" value={rupiah(inv.amount)} />
+            {inv.paid ? (
+              <Row label="Tanggal bayar" value={dateLabel(inv.payDate)} />
+            ) : (
+              <>
+                <Row label="Sisa tagihan" value={rupiah(inv.remainingAmount)} />
+                <Row label="Jatuh tempo" value={dateLabel(inv.dueDate)} />
+              </>
+            )}
+          </dl>
+          <p
+            className={`mt-4 flex items-center justify-center gap-2 rounded-lg py-2 text-sm font-bold tracking-wide ${
+              inv.paid ? "bg-emerald-600/10 text-emerald-700" : "bg-amber-500/10 text-amber-700"
+            }`}
+          >
+            {inv.paid ? <CircleCheck className="size-4" aria-hidden /> : <Clock className="size-4" aria-hidden />}
+            {inv.paid ? "LUNAS" : "BELUM LUNAS"}
+          </p>
+          <p className="mt-3 text-center text-xs text-muted-foreground">Status dibaca langsung dari sistem billing saat halaman ini dibuka.</p>
+        </section>
+      ) : (
+        <section className="rounded-xl border border-destructive/40 bg-card p-5 shadow-sm">
+          <div className="flex items-center gap-3 text-destructive">
+            <CircleX className="size-7 shrink-0" aria-hidden />
+            <h1 className="text-lg font-semibold">Invoice tidak dikenali</h1>
+          </div>
+          <p className="mt-3 text-sm text-muted-foreground">
+            Kode QR ini tidak cocok dengan invoice resmi {company}. Jangan lakukan pembayaran berdasarkan dokumen ini, dan hubungi Customer Service
+            kami lewat WhatsApp resmi.
+          </p>
+        </section>
+      )}
+    </main>
+  );
+}

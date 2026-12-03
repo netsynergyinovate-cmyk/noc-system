@@ -1,5 +1,5 @@
 import "server-only";
-import { and, desc, eq, gte, inArray, lte, ne, or, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, ne, or, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
   botInvoiceNotices,
@@ -11,24 +11,56 @@ import {
   runsnetPayments,
 } from "@/db/schema";
 import {
+  billingCycle,
   noticeKey,
   PAID_LOOKBACK_DAYS,
   planNotices,
-  REMINDER_DAYS,
   wibDate,
   type InvoiceNotice,
   type NoticeInvoice,
   type NoticeKind,
 } from "@/lib/bot/invoice";
+import { invoiceToken, verifyInvoiceToken } from "@/lib/bot/invoice-verify";
 import { appendBotReplyAny } from "./bot.service";
 
 const env = (k: string) => (process.env[k] ?? "").replace(/\\n/g, "\n").trim();
+// Rahasia tanda tangan QR: diturunkan dari rahasia auth (selalu ada di produksi), dipisah domainnya di invoice-verify.
+const verifySecret = () => env("BETTER_AUTH_SECRET");
 
 export const invoiceBranding = () => ({ brand: env("BOT_BRAND"), paymentInfo: env("BOT_PAYMENT_INFO") });
 
+/** Alamat verifikasi untuk QR. INVOICE_PUBLIC_URL = domain yang bisa dibuka pelanggan dari HP. */
+export function invoiceVerifyUrl(invoiceCode: string) {
+  const base = env("INVOICE_PUBLIC_URL") || env("BETTER_AUTH_URL");
+  return `${base.replace(/\/+$/, "")}/verifikasi/${invoiceToken(invoiceCode, verifySecret())}`;
+}
+
+/**
+ * Data invoice untuk halaman verifikasi publik, atau null bila tanda tangan tidak cocok / invoice tidak ada.
+ * Status dibaca saat dipindai (bukan saat gambar dibuat), nama disamarkan karena halaman tanpa login.
+ */
+export async function verifyInvoiceAny(token: string) {
+  const code = verifyInvoiceToken(token, verifySecret());
+  if (!code) return null;
+  const [inv] = await loadInvoices(new Date(), [code]);
+  if (!inv) return null;
+  const words = inv.custName.trim().split(/\s+/);
+  return {
+    invoiceCode: inv.invoiceCode,
+    custName: [words[0], ...words.slice(1).map((w) => `${w[0]}.`)].join(" "),
+    periode: inv.periode,
+    periodEnd: inv.periodEnd ?? null,
+    dueDate: inv.dueDate,
+    amount: inv.amount,
+    remainingAmount: inv.remainingAmount,
+    paid: inv.status === "paid",
+    payDate: inv.payDate,
+    brand: invoiceBranding().brand,
+  };
+}
+
 /** Invoice beserta kontak & pembayaran terbaru. `codes` = invoice tertentu, selain itu kandidat kirim hari ini. */
 async function loadInvoices(now: Date, codes?: string[]): Promise<NoticeInvoice[]> {
-  const today = wibDate(now);
   const recentPaid = db
     .select({ code: runsnetPayments.invoiceCode })
     .from(runsnetPayments)
@@ -44,6 +76,8 @@ async function loadInvoices(now: Date, codes?: string[]): Promise<NoticeInvoice[
       remainingAmount: runsnetInvoices.remainingAmount,
       status: runsnetInvoices.status,
       customerStatus: runsnetCustomers.status,
+      serviceProfile: runsnetCustomers.serviceProfile,
+      activeDate: runsnetCustomers.activeDate,
       runsnetPhone: runsnetCustomers.phone,
     })
     .from(runsnetInvoices)
@@ -52,7 +86,8 @@ async function loadInvoices(now: Date, codes?: string[]): Promise<NoticeInvoice[
       codes
         ? inArray(runsnetInvoices.invoiceCode, codes)
         : or(
-            and(ne(runsnetInvoices.status, "paid"), gte(runsnetInvoices.dueDate, today), lte(runsnetInvoices.dueDate, wibDate(now, REMINDER_DAYS))),
+            // Jatuh tempo dihitung dari hari aktif (billingCycle), jadi saring di noticeKind; 45 hari cukup untuk satu siklus.
+            and(ne(runsnetInvoices.status, "paid"), gte(runsnetInvoices.periode, wibDate(now, -45))),
             and(eq(runsnetInvoices.status, "paid"), inArray(runsnetInvoices.invoiceCode, recentPaid)),
           ),
     );
@@ -73,8 +108,12 @@ async function loadInvoices(now: Date, codes?: string[]): Promise<NoticeInvoice[
 
   return rows.map((r) => {
     const pay = pays.find((p) => p.code === r.invoiceCode);
+    const cycle = billingCycle(r.activeDate, r.periode);
     return {
       ...r,
+      periode: cycle?.start ?? r.periode,
+      periodEnd: cycle?.end ?? null,
+      dueDate: cycle?.due ?? r.dueDate,
       payDate: pay?.payDate ?? null,
       payMethod: pay?.method ?? null,
       phones: [r.runsnetPhone ?? "", ...linked.filter((l) => l.custId === r.custId.toLowerCase()).map((l) => l.phone)],

@@ -75,8 +75,14 @@ Persona model pelanggan ada di `bot-pelanggan/soul.md` (bukan `/opt/data/SOUL.md
     *SUDAH BAYAR* tetap diteruskan ke petugas, bukti lunas terkirim setelah petugas mencatat pembayaran di RunsNet.
   - Hanya jam 08.00–20.00 WIB. Sekali per (invoice, jenis, nomor), dicatat di `bot_invoice_notices`.
 - Tujuan: nomor kontak dari detail RunsNet (`runsnet_customers.phone`, diisi sinkron RunsNet) + nomor DAFTAR NOMOR.
-- Gambar: `GET /api/bot/invoices/{kode}/image` (PNG 800×1100, `next/og`). Nama ISP = `BOT_BRAND`, cara bayar = `BOT_PAYMENT_INFO`
-  (env app di Coolify; baris dipisah `\n`, maks 6 baris; kosong = "ketik ADMIN").
+- Gambar: `GET /api/bot/invoices/{kode}/image` (PNG 900×1120, `next/og`, logo `src/lib/bot/assets/logo.png`, font Geist OFL).
+  Nama ISP = `BOT_BRAND`, cara bayar = `BOT_PAYMENT_INFO` (env app di Coolify; baris dipisah `\n`, maks 5 baris; kosong = "ketik ADMIN").
+- Tanda tangan CS = QR berisi `<INVOICE_PUBLIC_URL>/verifikasi/<kode>.<HMAC>` (rahasia `BETTER_AUTH_SECRET`). Halaman itu publik:
+  "Invoice asli" + status LUNAS/BELUM LUNAS dibaca saat dipindai (nama disamarkan); tanda tangan salah = "Invoice tidak dikenali".
+  **`INVOICE_PUBLIC_URL` wajib domain yang bisa dibuka dari HP pelanggan**; kosong = `BETTER_AUTH_URL` (IP privat, tidak terbuka dari luar).
+- Siklus tagihan dari tanggal aktif RunsNet (`billingCycle`): aktif 12 Jan -> jatuh tempo 12 tiap bulan, bayar pertama 12 Feb
+  untuk periode 12 Jan s.d. 11 Feb. Tanpa `active_date` = tanggal RunsNet. Pengingat H-3 ikut jatuh tempo ini (bisa beda dari RunsNet).
+- Watermark diagonal LUNAS (hijau) / BELUM LUNAS (oranye). Kotak tanda tangan pelanggan: belum bayar = "BELUM LUNAS", lunas = cap LUNAS + tanggal bayar.
 - Plugin `bot-pelanggan` mengantar tiap 10 menit lewat bridge `/send-media`, jeda 8 dtk antar-pesan, maks 40 per siklus.
   **Mati secara bawaan**: aktifkan dengan `NOC_BOT_INVOICE=on` di `/opt/data/.env` Hermes lalu restart gateway.
 - Keterangan invoice ikut masuk riwayat chat, jadi balasan pelanggan ("sudah ya", "berapa?") dipahami konteksnya.

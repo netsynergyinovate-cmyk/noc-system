@@ -1,6 +1,6 @@
 import { withApiPermission } from "@/lib/api";
 import { invoiceImage } from "@/lib/bot/invoice-image";
-import { invoiceBranding, invoiceForImageAny } from "@/services/bot-invoice.service";
+import { invoiceBranding, invoiceForImageAny, invoiceVerifyUrl } from "@/services/bot-invoice.service";
 import { invoiceCodeSchema } from "@/validators/bot";
 
 export const runtime = "nodejs";
@@ -12,6 +12,6 @@ export function GET(request: Request, context: Context) {
     const code = invoiceCodeSchema.parse((await context.params).code);
     const inv = await invoiceForImageAny(code);
     if (!inv) return Response.json({ error: "not_found", message: "Invoice tidak ditemukan." }, { status: 404 });
-    return invoiceImage(inv, invoiceBranding());
+    return invoiceImage(inv, { ...invoiceBranding(), verifyUrl: invoiceVerifyUrl(code) });
   });
 }

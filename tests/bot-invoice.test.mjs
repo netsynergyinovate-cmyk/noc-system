@@ -1,13 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  billingCycle,
   contactPhoneFromDetail,
   dateLabel,
   monthLabel,
   noticeKey,
   noticeKind,
+  periodLabel,
   planNotices,
 } from "../src/lib/bot/invoice.ts";
+import { invoiceToken, verifyInvoiceToken } from "../src/lib/bot/invoice-verify.ts";
 
 // 2026-12-17 10:00 WIB = 03:00 UTC.
 const NOW = new Date("2026-12-17T03:00:00Z");
@@ -72,8 +75,30 @@ test("nomor HP dari detail RunsNet: hanya label kontak, NIK tidak pernah terambi
   assert.equal(contactPhoneFromDetail(row("Telepon", "-")), null);
 });
 
+test("tanda tangan QR: hanya token dari rahasia server yang lolos verifikasi", () => {
+  const t = invoiceToken("INVRT202612000123", "rahasia-a");
+  assert.equal(verifyInvoiceToken(t, "rahasia-a"), "INVRT202612000123");
+  assert.equal(verifyInvoiceToken(t, "rahasia-b"), null, "rahasia lain = palsu");
+  assert.equal(verifyInvoiceToken(t.replace("INVRT202612000123", "INVRT202612000124"), "rahasia-a"), null, "kode diganti = palsu");
+  assert.equal(verifyInvoiceToken(t.slice(0, -1) + (t.endsWith("A") ? "B" : "A"), "rahasia-a"), null, "sig diubah = palsu");
+  assert.equal(verifyInvoiceToken("INVRT202612000123", "rahasia-a"), null, "tanpa sig");
+  assert.equal(verifyInvoiceToken(t, ""), null, "rahasia kosong tidak pernah lolos");
+});
+
 test("label tanggal & bulan Indonesia", () => {
   assert.equal(dateLabel("2026-12-05"), "5 Desember 2026");
   assert.equal(monthLabel("2026-01-20"), "Januari 2026");
   assert.equal(dateLabel(null), "-");
+});
+
+test("siklus tagihan dari hari aktif: aktif 12 Jan -> bayar 12 Feb untuk 12 Jan s.d. 11 Feb", () => {
+  assert.deepEqual(billingCycle("2026-01-12", "2026-02-01"), { due: "2026-02-12", start: "2026-01-12", end: "2026-02-11" });
+  assert.deepEqual(billingCycle("2026-01-12", "2026-01-15"), { due: "2026-02-12", start: "2026-01-12", end: "2026-02-11" }, "invoice di bulan aktif: tetap sebulan setelah aktif");
+  assert.deepEqual(billingCycle("2025-10-20", "2027-01-01"), { due: "2027-01-20", start: "2026-12-20", end: "2027-01-19" }, "lintas tahun");
+  assert.deepEqual(billingCycle("2026-01-31", "2026-03-01"), { due: "2026-03-31", start: "2026-02-28", end: "2026-03-30" }, "aktif tgl 31 melewati Februari");
+  assert.deepEqual(billingCycle("2026-01-31", "2026-02-01"), { due: "2026-02-28", start: "2026-01-31", end: "2026-02-27" });
+  assert.equal(billingCycle(null, "2026-12-01"), null, "tanpa tanggal aktif: pakai tanggal RunsNet");
+  assert.equal(billingCycle("Tanggal 20", "2026-12-01"), null, "format asing: tidak ditebak");
+  assert.equal(periodLabel({ periode: "2026-12-20", periodEnd: "2027-01-19" }), "20 Des 2026 – 19 Jan 2027");
+  assert.equal(periodLabel({ periode: "2026-12-01", periodEnd: null }), "Desember 2026");
 });

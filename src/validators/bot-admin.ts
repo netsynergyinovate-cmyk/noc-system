@@ -34,3 +34,10 @@ export const botAuditSchema = z
     detail: z.record(z.string(), z.union([z.string().max(300), z.number(), z.boolean()])).default({}),
   })
   .strict();
+
+export const botRecipientsQuerySchema = z.union([
+  z.object({ routerId: z.string().uuid() }).strict(),
+  z.object({ odp: z.string().trim().min(1).max(100) }).strict(),
+]);
+
+export const botCustomerCodeSchema = z.string().trim().regex(/^[A-Za-z0-9._-]{1,60}$/, "ID pelanggan tidak valid");

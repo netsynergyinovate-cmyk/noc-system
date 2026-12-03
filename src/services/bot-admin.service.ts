@@ -1,10 +1,11 @@
 import "server-only";
-import { and, count, desc, eq, gte, ilike, inArray, lt, ne, or, sql, sum } from "drizzle-orm";
+import { and, count, desc, eq, gt, gte, ilike, inArray, lt, ne, or, sql, sum } from "drizzle-orm";
 import { db } from "@/db";
 import {
   alerts,
   auditLog,
   botPhones,
+  botSessions,
   botSettings,
   customers,
   runsnetInvoices,
@@ -182,9 +183,9 @@ export async function botSearchAny(q: string) {
       .limit(5),
   ]);
   return {
-    customers: found.map(({ id, ...c }) => ({
+    customers: found.map((c) => ({
       ...c,
-      botPhones: phones.find((p) => p.customerId === id)?.n ?? 0,
+      botPhones: phones.find((p) => p.customerId === c.id)?.n ?? 0,
       unpaid: unpaid.find((u) => u.custId === c.code.toLowerCase()) ?? { n: 0, total: 0 },
     })),
     receipts,
@@ -193,4 +194,30 @@ export async function botSearchAny(q: string) {
 
 export async function botAuditAny(userId: string, input: { action: string; target: string; detail: Record<string, unknown> }) {
   await db.insert(auditLog).values({ userId, ...input });
+}
+
+/** Chat WhatsApp pelanggan 24 jam terakhir (terbaru dulu) dengan pesan terakhirnya, untuk kotak masuk Telegram. */
+export async function recentChatsAny(now = new Date()) {
+  const rows = await db
+    .select({ phone: botSessions.phone, name: customers.name, history: botSessions.history, pausedUntil: botSessions.pausedUntil })
+    .from(botSessions)
+    .leftJoin(botPhones, eq(botPhones.phone, botSessions.phone))
+    .leftJoin(customers, eq(customers.id, botPhones.customerId))
+    .where(gt(botSessions.updatedAt, new Date(now.getTime() - 24 * 3600_000)))
+    .orderBy(desc(botSessions.updatedAt))
+    .limit(20);
+  return rows.map(({ history, pausedUntil, ...r }) => {
+    const last = history.at(-1) ?? null;
+    return { ...r, last, waiting: last?.r === "u", paused: !!pausedUntil && pausedUntil > now };
+  });
+}
+
+/** Penerima pengumuman gangguan: nomor utama bot pelanggan di satu router atau ODP (satu nomor per pelanggan). */
+export async function announceRecipientsAny(where: { routerId: string } | { odp: string }) {
+  return db
+    .select({ phone: botPhones.phone, name: customers.name })
+    .from(botPhones)
+    .innerJoin(customers, eq(customers.id, botPhones.customerId))
+    .where(and(eq(botPhones.role, "primary"), "routerId" in where ? eq(customers.routerId, where.routerId) : eq(customers.odpName, where.odp)))
+    .orderBy(customers.name);
 }

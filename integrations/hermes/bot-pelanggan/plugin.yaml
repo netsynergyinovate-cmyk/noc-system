@@ -34,3 +34,7 @@ optional_env:
     description: "Kunci SSH agen host (bawaan /opt/data/ssh/noc-admin)"
     prompt: "Kunci agen host"
     password: false
+  - name: NOC_TG_KEEP_HOURS
+    description: "Pesan chat Telegram admin lebih tua dari N jam dihapus otomatis (1-47, bawaan 12); diubah dari menu Pengaturan"
+    prompt: "Batas simpan chat (jam)"
+    password: false

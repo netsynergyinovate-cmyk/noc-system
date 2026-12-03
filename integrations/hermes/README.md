@@ -138,7 +138,7 @@ tidak pernah sampai ke agent):
 
 | Menu | Isi | Peran |
 |---|---|---|
-| 🖥 Server & WA | host (beban, RAM, disk) + container, NOC `/api/health`, WA/Telegram (`gateway_state.json`), antrean WA 24 jam (`/api/bot/outbox/stats`), 📜 log tersensor, ⚡ aksi | pemilik, teknisi |
+| 🖥 Server | host (beban, RAM, disk) + container, NOC `/api/health`, WA/Telegram (`gateway_state.json`), antrean WA 24 jam (`/api/bot/outbox/stats`), 📜 log tersensor, ⚡ aksi | pemilik, teknisi |
 | 🩺 Diagnosa | fakta di atas + log app/hermes → model (tanpa tools) memilih aksi HANYA dari daftar putih → tombol **✅ Setujui** | pemilik, teknisi |
 | 🛠 Pengaturan bot | saklar `NOC_BOT_INVOICE`, `NOC_KASIR`, `NOC_TG_AUTODIAG`, `NOC_TG_REPORT` (disimpan di `.env`, berlaku seketika); brand & jam kirim invoice (`/api/bot/settings`, tabel `bot_settings`); metode bayar (`/api/payment-methods`); ambang alert (`/api/thresholds`, berlaku setelah backend restart) | pemilik |
 | 📊 Laporan | kemarin / rekap 7 hari + CSV pembayaran (`/api/bot/report`) | pemilik, kasir |
@@ -154,6 +154,29 @@ Latar (proses gateway): **diagnosa otomatis** tiap 5 menit bila ada masalah (NOC
 app/backend/postgres/genieacs tidak jalan, disk ≥ 90%, RAM < 300 MB, ≥ 3 pesan WA gagal/24 jam) → ke pemilik & teknisi,
 masalah sama maks 1x/3 jam; **laporan pagi** 07.00 WIB ke pemilik & kasir (Senin: rekap 7 hari + CSV). Status di
 `/opt/data/noc_tg_admin.json`.
+
+### Panel inline (`bot-pelanggan/panel.py`)
+
+`/menu`, `/start`, `menu`, atau 🏠 Menu membuka **satu panel** (dipasang di atas chat) dengan tombol inline. Menekan tombol
+mengubah isi pesan itu (`editMessageText`), tidak mengirim pesan baru; ketikan yang dibaca menu (cari, balasan, brand…)
+dihapus setelah dibaca. Penangan tombol `adm:*` dipasang ke aplikasi Telegram Hermes seperti `noc:*` milik plugin noc
+(`panel.install`, tiap 30 detik, aman diulang).
+
+| Beranda | Isi | Endpoint | Peran |
+|---|---|---|---|
+| 🚨 Insiden | alert aktif 5/halaman → detail → ✅ tandai ditangani · 🩺 diagnosa pelanggan · 📣 umumkan gangguan; 📊 laporan jaringan (ringkas, offline, sinyal lemah, router, OLT, koneksi, CSV offline: perintah plugin noc) | `/api/alerts`, `POST /api/alerts/{id}/handle`, `POST /api/anomalies/diagnostics` | pemilik, teknisi (umumkan: pemilik) |
+| 👤 Pelanggan | cari → kartu (online, billing efektif, nomor bot, tunggakan) → cek/penyebab/redaman/ping/riwayat (plugin noc), 🩺 diagnosa, 🧾 kirim pengingat, 📱 nomor bot | `/api/bot/search`, `GET /api/bot/customers/{code}/reminder` + gambar invoice | semua (perintah jaringan: pemilik/teknisi; pengingat: pemilik/kasir) |
+| 💰 Tagihan | struk terkirim, verifikasi nomor, laporan, tunggakan, isolir | `/api/bot/receipts`, `/api/bot/phones/candidates`, `/api/bot/report` | pemilik, kasir |
+| 💬 WhatsApp | status & antrean, 📥 kotak masuk 24 jam → ✍️ balas (bot dijeda 60 menit dulu), sesi admin, operator, nomor bot, notifikasi & grup (alur plugin noc) | `/api/bot/chats`, `/api/bot/sessions`, `/api/bot/history` | pemilik |
+| 🖥 Server · ⚙️ Pengaturan | seperti tabel di atas + 🧹 batas simpan chat | agen host, `/api/bot/settings`, … | lihat atas |
+
+**📣 Pengumuman gangguan**: penerima = nomor utama bot pelanggan di router alert itu (`GET /api/bot/recipients?routerId=`),
+teks standar bisa diubah, konfirmasi wajib, dikirim di latar dengan jeda 8 detik (maks 150 nomor), maks 1x / 30 menit.
+
+**Chat bersih**: petugas kebersihan (tiap 10 menit) menghapus pesan lebih tua dari `NOC_TG_KEEP_HOURS` (bawaan 12, 1–47)
+dengan `deleteMessages` per rentang nomor pesan (nomor pesan chat pribadi berurutan; titik diambil dari pesan masuk,
+kiriman plugin ini, dan kiriman plugin noc lewat `_tg_api` yang dibungkus). Panel aktif dan CSV laporan tidak dihapus.
+🧹 Bersihkan chat = hapus semua kecuali panel. Batas Telegram: pesan > 48 jam tidak bisa dihapus bot.
 
 ### Agen host (`host/noc-admin.py`)
 

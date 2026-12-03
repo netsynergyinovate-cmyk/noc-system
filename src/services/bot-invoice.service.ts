@@ -13,6 +13,7 @@ import {
 } from "@/db/schema";
 import {
   billingCycle,
+  noticeCaption,
   noticeKey,
   PAID_LOOKBACK_DAYS,
   planNotices,
@@ -22,6 +23,7 @@ import {
   type NoticeKind,
 } from "@/lib/bot/invoice";
 import { invoiceImage } from "@/lib/bot/invoice-image";
+import { normalizePhone } from "@/lib/dashboard/whatsapp";
 import { invoiceToken, verifyInvoiceToken } from "@/lib/bot/invoice-verify";
 import { receiptCaption } from "@/lib/bot/receipt-text";
 import type { WaReceipt } from "@/validators/wa-messages";
@@ -375,4 +377,20 @@ export async function resendReceiptAny(code: string, userId: string) {
   const media = "skip" in msg ? undefined : { base64: msg.base64, mime: "image/png" as const, fileName: `invoice-${row.code.replace(/\//g, "-")}.png` };
   const queued = await queueWaMessage(userId, { to: row.phone, text: msg.caption, media, ref: row.code });
   return { ...queued, image: "skip" in msg ? msg.skip : null };
+}
+
+/** Pengingat tagihan manual dari Telegram: invoice belum lunas terbaru pelanggan `code` (ID RunsNet) + nomor tujuan. */
+export async function reminderForCustomerAny(code: string) {
+  const [row] = await db
+    .select({ code: runsnetInvoices.invoiceCode })
+    .from(runsnetInvoices)
+    .where(and(sql`lower(${runsnetInvoices.custId}) = ${code.toLowerCase()}`, ne(runsnetInvoices.status, "paid"), sql`${runsnetInvoices.remainingAmount} > 0`))
+    .orderBy(desc(runsnetInvoices.periode))
+    .limit(1);
+  const [inv] = row ? await loadInvoices(new Date(), [row.code]) : [];
+  if (!inv) return null;
+  // Nomor bot terhubung didahulukan, baru nomor HP RunsNet.
+  const phone = [...inv.phones.slice(1), inv.phones[0]].map((p) => normalizePhone(p ?? "")).find(Boolean) ?? "";
+  const { paymentMethods } = await invoiceBranding();
+  return { invoiceCode: inv.invoiceCode, phone, caption: noticeCaption(inv, "reminder", paymentMethods.length > 0) };
 }

@@ -35,7 +35,7 @@ TG_MAX = 3900  # batas pesan Telegram 4096
 CONFIRM_TTL_S = 120
 PROPOSAL_TTL_S = 1800
 
-L_SRV, L_DIAG, L_CFG = "\U0001f5a5 Server & WA", "\U0001fa7a Diagnosa", "\U0001f6e0 Pengaturan bot"
+L_SRV, L_DIAG, L_CFG = "\U0001f5a5 Server", "\U0001fa7a Diagnosa", "\U0001f6e0 Pengaturan bot"
 L_RPT, L_FIND, L_ADM = "\U0001f4ca Laporan", "\U0001f50d Cari", "\U0001f465 Kelola admin"
 L_RPT_DAY, L_RPT_WEEK = "\U0001f4c5 Laporan kemarin", "\U0001f5d3 Rekap 7 hari + CSV"
 L_BRAND, L_HOURS, L_PM, L_TH = "\U0001f3f7 Ubah brand", "⏰ Ubah jam kirim", "\U0001f4b3 Metode bayar", "\U0001f4cf Ambang batas"
@@ -115,14 +115,7 @@ def role_of(uid: str) -> Optional[str]:
 
 
 def hub(role: str, note: str = "") -> tuple[str, list[list[str]]]:
-    P = _p()
-    head = (note + "\n\n") if note else ""
-    if role == "teknisi":
-        return head + "\U0001f527 Menu teknisi: server & WhatsApp, diagnosa, cari pelanggan.", [[L_SRV, L_DIAG], [L_FIND]]
-    if role == "kasir":
-        return head + "\U0001f4b0 Menu kasir: struk terkirim, verifikasi nomor, laporan, cari.", \
-            [[P.LBL_RCPT, P.LBL_VER], [L_FIND, L_RPT]]
-    return head + "⚙️ Pengaturan", P.SET_ROWS
+    return _p().panel.home(role, note)
 
 
 def permitted(role: str, chat: str, text: str) -> bool:
@@ -278,7 +271,7 @@ def srv_view(role: str, note: str = "") -> tuple[str, list[list[str]]]:
     acts = [aid for aid in ACTIONS if can_act(role, aid)
             and (aid != "retry_wa" or (facts["outbox"] or {}).get("last24h", {}).get("failed"))]
     rows += [[PFX_DO + ACTIONS[a][0] for a in acts[i:i + 2]] for i in range(0, len(acts), 2)]
-    rows += [[L_DIAG], [_p().LBL_SET, _p().LBL_HOME]]
+    rows += [[L_DIAG, _p().panel.L_NET], [_p().LBL_HOME]]
     return _cut(((note + "\n\n") if note else "") + text), rows
 
 
@@ -339,7 +332,7 @@ def diagnose(problems: Optional[list[str]] = None) -> tuple[str, list[str]]:
 def diag_rows(chat: str, role: str, aids: list[str]) -> list[list[str]]:
     allowed = [a for a in aids if can_act(role, a)]
     _proposals[chat] = (set(allowed), time.time())
-    return [*([PFX_OK + ACTIONS[a][0]] for a in allowed), [L_SRV, L_DIAG], [_p().LBL_SET, _p().LBL_HOME]]
+    return [*([PFX_OK + ACTIONS[a][0]] for a in allowed), [L_SRV, L_DIAG], [_p().LBL_HOME]]
 
 
 # ---------- Pengaturan bot ----------
@@ -359,8 +352,9 @@ def cfg_view(note: str = "") -> tuple[str, list[list[str]]]:
     else:
         lines.append(f"• Brand & jam kirim: {err}")
     lines.append(f"• Metode bayar: {len(pm or [])}")
+    lines.append(f"• Chat Telegram dibersihkan: pesan > {_p().panel.keep_hours()} jam")
     rows = [[PFX_TOGGLE + f"{v[0]}: {'matikan' if _toggle_on(k) else 'nyalakan'}"] for k, v in TOGGLES.items()]
-    rows += [[L_BRAND, L_HOURS], [L_PM, L_TH], [_p().LBL_SET, _p().LBL_HOME]]
+    rows += [[L_BRAND, L_HOURS], [L_PM, L_TH], [L_ADM, _p().panel.L_KEEP], [_p().LBL_HOME]]
     return ((note + "\n\n") if note else "") + "\n".join(lines), rows
 
 
@@ -372,7 +366,7 @@ def pm_view(note: str = "") -> tuple[str, list[list[str]]]:
              + (f" a.n. {m['accountName']}" if m.get("accountName") else "") + f" ({m['kind']})" for i, m in enumerate(pm, 1)]
     body = "\U0001f4b3 Metode bayar (tampil di invoice):\n" + ("\n".join(lines) or "(belum ada)")
     return ((note + "\n\n") if note else "") + body, \
-        [*([f"{PFX_PM_DEL}{i}. {m['name']}"] for i, m in enumerate(pm, 1)), [L_PM_ADD], [L_CFG, _p().LBL_HOME]]
+        [*([f"{PFX_PM_DEL}{i}. {m['name']}"] for i, m in enumerate(pm, 1)), [L_PM_ADD], [_p().LBL_SET, _p().LBL_HOME]]
 
 
 def th_view(note: str = "") -> tuple[str, list[list[str]]]:
@@ -383,7 +377,7 @@ def th_view(note: str = "") -> tuple[str, list[list[str]]]:
              for k, v in th.items()]
     return (((note + "\n\n") if note else "") + "\U0001f4cf Ambang batas alert:\n" + "\n".join(lines)
             + "\n\nBerlaku untuk mesin aturan setelah backend direstart."), \
-        [[L_TH_EDIT], [PFX_DO + ACTIONS["restart_backend"][0]], [L_CFG, _p().LBL_HOME]]
+        [[L_TH_EDIT], [PFX_DO + ACTIONS["restart_backend"][0]], [_p().LBL_SET, _p().LBL_HOME]]
 
 
 # ---------- Laporan ----------
@@ -407,6 +401,7 @@ def report_text(rng: str) -> str:
 
 
 def tg_send_doc(chat: str, name: str, data: bytes, caption: str = "") -> None:
+    """Kirim CSV sebagai pesan tersendiri (tidak dihapus petugas kebersihan chat)."""
     token, boundary = _env("TELEGRAM_BOT_TOKEN"), uuid.uuid4().hex
     parts = [f"--{boundary}\r\nContent-Disposition: form-data; name=\"{k}\"\r\n\r\n{v}\r\n".encode()
              for k, v in (("chat_id", chat), ("caption", caption))]
@@ -415,8 +410,9 @@ def tg_send_doc(chat: str, name: str, data: bytes, caption: str = "") -> None:
     req = urllib.request.Request(f"https://api.telegram.org/bot{token}/sendDocument",
                                  data=b"".join(parts) + f"--{boundary}--\r\n".encode(),
                                  headers={"Content-Type": f"multipart/form-data; boundary={boundary}"})
-    with urllib.request.urlopen(req, timeout=30):
-        pass
+    with urllib.request.urlopen(req, timeout=30) as res:
+        mid = (json.load(res).get("result") or {}).get("message_id")
+    _p().panel.mark(chat, mid, keep=True)
 
 
 def send_week(chat: str) -> str:
@@ -496,12 +492,14 @@ def _confirmed(chat: str, uid: str, role: str, label: str) -> tuple[str, list[li
         _save_admins(a)
         _audit(uid, role, "admin_removed", key[4:])
         return adm_view(f"✅ Admin {key[4:]} dihapus.")
+    if key.startswith(("alert:", "remind:", "ann:")):
+        return _p().panel.confirmed(chat, uid, role, key)
     return hub(role, "⛔ Tidak diizinkan.")
 
 
 def _on_input(chat: str, uid: str, role: str, kind: str, text: str) -> tuple[str, list[list[str]]]:
     if kind == "find":
-        return find_text(text), [[L_FIND], [_p().LBL_SET, _p().LBL_HOME]]
+        return find_text(text), [[L_FIND], [_p().LBL_HOME]]
     if role != "pemilik":
         return hub(role, "⛔ Tidak diizinkan.")
     if kind in ("brand", "send_hours"):
@@ -555,8 +553,6 @@ def step(chat: str, uid: str, role: str, text: str) -> Optional[tuple[str, list[
         _await.pop(chat, None)
         _confirm.pop(chat, None)
         return hub(role, "Dibatalkan.")
-    if role != "pemilik" and text in (P.LBL_SET, P.LBL_HOME, "/start", "/menu"):
-        return hub(role)
     feature_ok = {"pemilik": True, "teknisi": text in (L_SRV, L_DIAG, L_FIND), "kasir": text in (L_FIND, L_RPT, L_RPT_DAY, L_RPT_WEEK)}
     if text in ADMIN_LABELS:
         _await.pop(chat, None)
@@ -565,17 +561,17 @@ def step(chat: str, uid: str, role: str, text: str) -> Optional[tuple[str, list[
         if text == L_SRV:
             return srv_view(role)
         if text == L_DIAG:
-            P._tg_send_text(chat, "⏳ Mendiagnosa (status server, log, antrean WA, lalu model)…")
+            P.panel.flash(chat, "⏳ Mendiagnosa (status server, log, antrean WA, lalu model)…")
             msg, aids = diagnose()
             return msg, diag_rows(chat, role, aids)
         if text == L_FIND:
             return _ask(chat, "find", "Ketik nama pelanggan, ID PPPoE, atau no. invoice struk:")
         if text == L_RPT:
-            return "\U0001f4ca Laporan", [[L_RPT_DAY, L_RPT_WEEK], [P.LBL_SET, P.LBL_HOME]]
+            return "\U0001f4ca Laporan", [[L_RPT_DAY, L_RPT_WEEK], [P.panel.S_BILL, P.LBL_HOME]]
         if text == L_RPT_DAY:
-            return report_text("day"), [[L_RPT_DAY, L_RPT_WEEK], [P.LBL_SET, P.LBL_HOME]]
+            return report_text("day"), [[L_RPT_DAY, L_RPT_WEEK], [P.panel.S_BILL, P.LBL_HOME]]
         if text == L_RPT_WEEK:
-            return send_week(chat), [[L_RPT_DAY, L_RPT_WEEK], [P.LBL_SET, P.LBL_HOME]]
+            return send_week(chat), [[L_RPT_DAY, L_RPT_WEEK], [P.panel.S_BILL, P.LBL_HOME]]
         if text == L_CFG:
             return cfg_view()
         if text == L_BRAND:
@@ -672,7 +668,7 @@ def watch_cycle() -> None:
     msg, aids = diagnose(probs)
     for uid, role in _recipients(("pemilik", "teknisi")):
         try:
-            _p()._tg_send_kb(uid, "\U0001f6a8 Diagnosa otomatis: " + ", ".join(fresh) + "\n\n" + msg, diag_rows(uid, role, aids))
+            _p().panel.send(uid, "\U0001f6a8 Diagnosa otomatis: " + ", ".join(fresh) + "\n\n" + msg, diag_rows(uid, role, aids))
         except Exception:  # noqa: BLE001
             logger.warning("bot-pelanggan/admin: kirim diagnosa ke %s gagal", uid, exc_info=True)
 
@@ -691,6 +687,6 @@ def report_cycle(now: Optional[datetime] = None) -> None:
     for uid, role in _recipients(("pemilik", "kasir")):
         try:
             text = send_week(uid) if now.weekday() == 0 else report_text("day")  # Senin: rekap 7 hari + CSV
-            _p()._tg_send_kb(uid, text, hub(role)[1])
+            _p().panel.send(uid, text, [[_p().LBL_HOME]])
         except Exception:  # noqa: BLE001
             logger.warning("bot-pelanggan/admin: kirim laporan ke %s gagal", uid, exc_info=True)

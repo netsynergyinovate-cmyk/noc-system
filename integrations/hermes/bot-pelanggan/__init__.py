@@ -29,7 +29,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Optional
 
-from . import admin  # menu Telegram admin (server, diagnosa, pengaturan, laporan, peran); memakai helper di bawah saat dipanggil
+from . import admin, panel  # menu Telegram admin & panel inline; memakai helper di bawah saat dipanggil
 
 logger = logging.getLogger(__name__)
 
@@ -208,8 +208,6 @@ LBL_SET = "⚙️ Pengaturan"  # tombol di menu utama plugin noc (aksi ext:set)
 LBL_SES, LBL_SES_TAKE, PFX_SES_CLOSE = "\U0001f4ac Sesi admin", "⏸ Ambil alih nomor", "✅ Tutup sesi "
 LBL_RCPT, PFX_RCPT_RESEND, PFX_RCPT_MORE = "\U0001f9fe Struk terkirim", "\U0001f501 Kirim ulang ", "▶️ Struk lebih lama "
 LBL_VER, PFX_VER_OK, PFX_VER_SKIP = "\U0001f50e Verifikasi nomor", "✅ Hubungkan ", "⏭ Lewati "
-SET_ROWS = [[LBL_RCPT, LBL_VER], [admin.L_SRV, admin.L_DIAG], [admin.L_CFG, admin.L_RPT], [admin.L_FIND, admin.L_ADM],
-            [LBL_OP, LBL_NB], [LBL_SES], ["\U0001f514 Notifikasi WA", "\U0001f465 Kelola grup"], [LBL_HOME]]
 PFX_OP_DEL, PFX_NB_DEL, PFX_NB_ADD = "➖ Hapus operator ", "➖ Lepas nomor ", "➕ Tambah nomor ke "
 RESUMED_TEXT = ("🤖 Sesi dengan petugas sudah selesai, terima kasih sudah menunggu, Kak! 🙏\n"
                 "Asisten otomatis aktif kembali. Ketik *MENU* kalau butuh bantuan lagi ya. 😊")
@@ -220,18 +218,8 @@ _tg_await: dict[str, tuple[str, str, float]] = {}  # chat -> (jenis input yang d
 TG_AWAIT_TTL_S = 600
 
 
-def _tg_keyboard(rows: list[list[str]]) -> dict[str, Any]:
-    return {"keyboard": [[{"text": t} for t in r] for r in rows], "resize_keyboard": True,
-            "one_time_keyboard": True, "is_persistent": False, "input_field_placeholder": "Pilih menu atau ketik…"}
-
-
 def _tg_send_kb(chat: str, text: str, rows: list[list[str]]) -> None:
-    token = _env("TELEGRAM_BOT_TOKEN")
-    body = {"chat_id": chat, "text": text, **({"reply_markup": _tg_keyboard(rows)} if rows else {})}
-    req = urllib.request.Request(f"https://api.telegram.org/bot{token}/sendMessage", data=json.dumps(body).encode("utf-8"),
-                                 headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=15):
-        pass
+    panel.send(chat, text, rows)  # pesan baru bertombol inline (tombolnya menjalankan menu yang sama)
 
 
 def _op_rows() -> list[list[str]]:
@@ -274,13 +262,13 @@ def _rcpt_view(note: str = "", offset: int = 0) -> tuple[str, list[list[str]]]:
     try:
         rows = _noc_request("GET", f"/api/bot/receipts?limit=10&offset={offset}")["data"]
     except (urllib.error.URLError, OSError, ValueError) as exc:
-        return _noc_err(exc), [[LBL_SET, LBL_HOME]]
+        return _noc_err(exc), [[panel.S_BILL, LBL_HOME]]
     lines = [f"• {_wib_dt(r['paidAt'])} {r['custName']} ({r.get('custId') or '-'}) {_rp(r['amount'])} → {r['phone']}\n"
              f"  {r['code']} · cek: {r['verifyUrl']}" for r in rows]
     title = f"\U0001f9fe Struk Kasir terkirim (no. {offset + 1}–{offset + len(rows)}, terbaru dulu):\n"
     body = (title + "\n".join(lines)) if lines else "\U0001f9fe Tidak ada struk Kasir (lagi)."
     more = [[f"{PFX_RCPT_MORE}{offset + 10}"]] if len(rows) == 10 else []
-    return ((note + "\n\n") if note else "") + body, [*([PFX_RCPT_RESEND + r["code"]] for r in rows), *more, [LBL_SET, LBL_HOME]]
+    return ((note + "\n\n") if note else "") + body, [*([PFX_RCPT_RESEND + r["code"]] for r in rows), *more, [panel.S_BILL, LBL_HOME]]
 
 
 def _rcpt_resend(code: str) -> str:
@@ -295,27 +283,27 @@ def _ver_view(note: str = "") -> tuple[str, list[list[str]]]:
     try:
         rows = [r for r in _noc_request("GET", "/api/bot/phones/candidates")["data"] if r["code"] not in _ver_skip]
     except (urllib.error.URLError, OSError, ValueError) as exc:
-        return _noc_err(exc), [[LBL_SET, LBL_HOME]]
+        return _noc_err(exc), [[panel.S_BILL, LBL_HOME]]
     head = (note + "\n\n") if note else ""
     if not rows:
         return head + ("\U0001f50e Tidak ada calon nomor lagi: pelanggan dengan nomor HP di RunsNet sudah terhubung"
-                       + (f" atau dilewati ({len(_ver_skip)})." if _ver_skip else ".")), [[LBL_SET, LBL_HOME]]
+                       + (f" atau dilewati ({len(_ver_skip)})." if _ver_skip else ".")), [[panel.S_BILL, LBL_HOME]]
     c = rows[0]
     return (head + f"\U0001f50e Verifikasi nomor bot ({len(rows)} calon)\nPelanggan: {c['name']}\nID: {c['code']}\n"
             f"Status RunsNet: {c['status']}\nNomor HP RunsNet: {c['phone']}\n\n"
             "Hubungkan nomor ini sebagai nomor utama bot pelanggan?"), \
-        [[f"{PFX_VER_OK}{c['code']} {c['phone']}"], [PFX_VER_SKIP + c["code"], PFX_NB_ADD + c["code"]], [LBL_SET, LBL_HOME]]
+        [[f"{PFX_VER_OK}{c['code']} {c['phone']}"], [PFX_VER_SKIP + c["code"], PFX_NB_ADD + c["code"]], [panel.S_BILL, LBL_HOME]]
 
 
 def _ses_view(note: str = "") -> tuple[str, list[list[str]]]:
     try:
         rows = _noc_request("GET", "/api/bot/sessions")["data"]
     except (urllib.error.URLError, OSError, ValueError) as exc:
-        return f"❌ NOC tidak terjangkau: {exc}", [[LBL_SES_TAKE], [LBL_SET, LBL_HOME]]
+        return f"❌ NOC tidak terjangkau: {exc}", [[LBL_SES_TAKE], [panel.S_WA, LBL_HOME]]
     lines = [f"• {r['phone']}{' — ' + r['name'] if r.get('name') else ''} (bot diam s.d. {_wib(r['pausedUntil'])} WIB)" for r in rows]
     body = ("💬 Sesi admin — chat yang sedang ditangani petugas:\n" + "\n".join(lines)) if lines \
         else "💬 Tidak ada chat yang sedang ditangani petugas."
-    return ((note + "\n\n") if note else "") + body, [*([PFX_SES_CLOSE + r["phone"]] for r in rows), [LBL_SES_TAKE], [LBL_SET, LBL_HOME]]
+    return ((note + "\n\n") if note else "") + body, [*([PFX_SES_CLOSE + r["phone"]] for r in rows), [LBL_SES_TAKE], [panel.S_WA, LBL_HOME]]
 
 
 def _ses_action(phone: str, action: str) -> Optional[str]:
@@ -368,12 +356,6 @@ def _tg_menu_step(chat: str, text: str):
             return _cmd_operator(args), _op_rows()
         code = args[1] if len(args) == 3 and args[0] == "tambah" else args[0] if len(args) == 1 else ""
         return _cmd_nomorbot(args), (_nb_rows(code) if code else [[LBL_NB, LBL_HOME]])
-    if text == LBL_SET:
-        _tg_await.pop(chat, None)
-        return ("⚙️ Pengaturan\n• Struk terkirim: bukti bayar Kasir yang dikirim NOC, bisa dikirim ulang\n"
-                "• Verifikasi nomor: hubungkan nomor HP RunsNet ke bot pelanggan satu per satu\n• Operator WA: nomor yang dilayani asisten operator\n"
-                "• Nomor bot pelanggan: nomor WA yang terhubung ke akun pelanggan\n"
-                "• Notifikasi WA & Kelola grup: penerima notifikasi gangguan"), SET_ROWS
     if text == LBL_OP:
         _tg_await.pop(chat, None)
         return _cmd_operator([]), _op_rows()
@@ -399,7 +381,7 @@ def _tg_menu_step(chat: str, text: str):
         if not pending:
             return None
         _tg_await.pop(chat, None)
-        return "Dibatalkan.", SET_ROWS
+        return admin.hub(admin.role_of(chat) or "pemilik", "Dibatalkan.")
     if not pending or text.startswith("/"):
         return None
     _tg_await.pop(chat, None)
@@ -417,38 +399,27 @@ def _tg_menu_step(chat: str, text: str):
     return _cmd_nomorbot(["tambah", arg, text]), _nb_rows(arg)
 
 
-def _tg_send_text(chat: str, text: str) -> None:
-    _tg_send_kb(chat, text, [])
-
-
 def _tg_step(chat: str, uid: str, role: Optional[str], text: str):
     """Menu admin dulu, lalu menu pengaturan (bila peran boleh); peran selain pemilik selalu dapat menunya sendiri."""
     if not role:
         return admin.step(chat, uid, "", text) if text.split()[:1] == ["/id"] else None
-    step = admin.step(chat, uid, role, text)
+    step = panel.step(chat, uid, role, text)
+    if step is None:
+        step = admin.step(chat, uid, role, text)
     if step is None and admin.permitted(role, chat, text):
         step = _tg_menu_step(chat, text)
     return step if step is not None or role == "pemilik" else admin.hub(role)
 
 
-async def _tg_reply(chat: str, text: str, uid: str = "", role: Optional[str] = "pemilik") -> None:
-    async with _locks.setdefault(f"tg:{chat}", asyncio.Lock()):  # perintah beruntun dijalankan berurutan
-        try:
-            step = await asyncio.to_thread(_tg_step, chat, uid or chat, role, text)
-            if step:
-                await asyncio.to_thread(_tg_send_kb, chat, step[0], step[1])
-                wa = _wa_adapter.get("a")
-                for phone, msg in (step[2] if len(step) > 2 else []):
-                    if wa is not None:
-                        await _send(wa, _jid(phone), msg)
-        except Exception as exc:  # noqa: BLE001 - pemilik harus tahu perintahnya gagal
-            logger.exception("bot-pelanggan: menu Telegram gagal")
-            await asyncio.to_thread(_tg_send_kb, chat, f"❌ Gagal: {exc}", [[LBL_HOME]])
+async def _tg_reply(chat: str, text: str, uid: str = "", role: Optional[str] = "pemilik", typed: Any = None) -> None:
+    # Hasil tampil di panel (pesan yang berganti isi); ketikan yang dibaca menu dihapus. Berurutan per chat (kunci panel).
+    await asyncio.to_thread(panel.on_text, chat, uid or chat, role, text, typed)
 
 
 def _is_menu_text(chat: str, text: str) -> bool:
     cmd = text.split()[0].lower().split("@", 1)[0] if text.split() else ""
-    return (cmd in ("/operator", "/nomorbot") or text in (LBL_SET, LBL_OP, LBL_NB, LBL_OP_ADD, LBL_SES, LBL_SES_TAKE, LBL_RCPT, LBL_VER)
+    return (cmd in ("/operator", "/nomorbot") or panel.is_panel_text(chat, text)
+            or text in (LBL_OP, LBL_NB, LBL_OP_ADD, LBL_SES, LBL_SES_TAKE, LBL_RCPT, LBL_VER)
             or text.startswith((PFX_OP_DEL, PFX_NB_DEL, PFX_NB_ADD, PFX_SES_CLOSE, PFX_RCPT_RESEND, PFX_RCPT_MORE,
                                 PFX_VER_OK, PFX_VER_SKIP))
             or (chat in _tg_await and time.time() - _tg_await[chat][2] <= TG_AWAIT_TTL_S and not text.startswith("/")))
@@ -463,6 +434,8 @@ def _on_telegram(event: Any, gateway: Any) -> Optional[dict[str, Any]]:
     role = admin.role_of(uid)
     if not role and text.split()[:1] != ["/id"]:
         return None  # orang lain: biarkan gateway (auth Telegram Hermes)
+    if role:
+        panel.mark(chat, getattr(event, "message_id", None))  # titik untuk petugas kebersihan chat
     # Pemilik: hanya teks menu ini (sisanya menu/agent plugin noc). Teknisi/kasir: SEMUA pesan ditangani di sini,
     # tidak pernah sampai ke agent.
     if role == "pemilik" and not (_is_menu_text(chat, text) or admin.is_admin_text(chat, text)):
@@ -470,7 +443,7 @@ def _on_telegram(event: Any, gateway: Any) -> Optional[dict[str, Any]]:
     for platform, adapter in (getattr(gateway, "adapters", None) or {}).items():
         if getattr(platform, "value", "") == "whatsapp":
             _wa_adapter["a"] = adapter
-    task = asyncio.get_running_loop().create_task(_tg_reply(chat, text, uid, role))
+    task = asyncio.get_running_loop().create_task(_tg_reply(chat, text, uid, role, getattr(event, "message_id", None)))
     _tasks.add(task)
     task.add_done_callback(_tasks.discard)
     return {"action": "skip", "reason": "bot-pelanggan: menu Telegram"}
@@ -753,5 +726,6 @@ def register(ctx: Any) -> None:
     if "gateway" not in " ".join(sys.argv):
         return
     for name, cycle, every in (("invoice", _invoice_cycle, INVOICE_EVERY_S), ("kasir", _outbox_cycle, KASIR_EVERY_S),
-                               ("tg-watch", admin.watch_cycle, 300), ("tg-report", admin.report_cycle, 120)):
+                               ("tg-watch", admin.watch_cycle, 300), ("tg-report", admin.report_cycle, 120),
+                               ("tg-panel", panel.install, 30), ("tg-janitor", panel.janitor_cycle, 600)):
         threading.Thread(target=_run_loop, args=(name, cycle, every), name=f"bot-{name}", daemon=True).start()

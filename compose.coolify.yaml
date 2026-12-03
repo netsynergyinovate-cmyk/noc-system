@@ -57,6 +57,8 @@ services:
       BACKEND_INTERNAL_URL: http://backend:8080
       GENIEACS_NBI_URL: http://genieacs:7557
       GENIEACS_URL: http://genieacs:7557
+      # Domain publik untuk QR verifikasi invoice (mis. Tailscale Funnel); kosong = BETTER_AUTH_URL.
+      INVOICE_PUBLIC_URL: ${INVOICE_PUBLIC_URL:-}
     depends_on:
       postgres:
         condition: service_healthy

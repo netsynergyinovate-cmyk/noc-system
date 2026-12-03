@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { Eye, EyeOff, ExternalLink, RefreshCw, Search } from "lucide-react";
+import { AlertTriangle, Eye, EyeOff, ExternalLink, FileText, ImageIcon, RefreshCw, Search, Users, Wallet } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -55,6 +55,7 @@ interface InvoiceItem {
   amount: number;
   remainingAmount: number;
   status: string;
+  agent: string | null;
   fileUrl: string | null;
 }
 
@@ -63,9 +64,11 @@ interface PaymentItem {
   invoiceCode: string | null;
   custId: string;
   custName: string;
+  periode: string | null;
   payDate: string | null;
   amount: number;
   method: string | null;
+  agent: string | null;
   operator: string | null;
 }
 
@@ -140,6 +143,21 @@ async function readData<T>(res: Response): Promise<T | null> {
 const cell = "px-3 py-2.5";
 const head =
   "px-3 py-2 text-left text-[11px] font-medium uppercase tracking-wide text-muted-foreground";
+
+// Gambar PNG yang dikirim ke WhatsApp pelanggan (invoice merah / bukti lunas hijau + QR verifikasi).
+function WaImageLink({ code, label }: { code: string; label: string }) {
+  return (
+    <a
+      href={`/api/bot/invoices/${encodeURIComponent(code)}/image`}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="inline-flex items-center gap-1 whitespace-nowrap text-xs text-primary hover:underline"
+    >
+      <ImageIcon className="size-3.5" aria-hidden="true" />
+      {label}
+    </a>
+  );
+}
 
 function StatusPill({ status }: { status: string }) {
   const s = status.toLowerCase();
@@ -232,7 +250,7 @@ export function RunsnetBillingBoard() {
         const p = period !== "all" ? `&periode=${period}` : "";
         const [ov, items] = await Promise.all([
           fetch(`/api/billing/runsnet?tab=overview${p}`),
-          fetch(`/api/billing/runsnet?tab=${tab}&limit=300${p}`),
+          fetch(`/api/billing/runsnet?tab=${tab}&limit=5000${p}`),
         ]);
         if (!active) return;
         if (ov.ok) setOverview(await readData<RunsnetOverview>(ov));
@@ -372,15 +390,16 @@ export function RunsnetBillingBoard() {
       ]
     : [];
 
-  const tabs: { id: Tab; label: string; count?: number }[] = [
+  const tabs: { id: Tab; label: string; icon: typeof Users; count?: number }[] = [
     {
       id: "delinquent",
       label: "Menunggak",
+      icon: AlertTriangle,
       count: overview?.delinquentCustomersCount,
     },
-    { id: "customers", label: "Pelanggan", count: overview?.customers.total },
-    { id: "invoices", label: "Invoice", count: overview?.invoices.total },
-    { id: "payments", label: "Pembayaran", count: overview?.payments.total },
+    { id: "customers", label: "Pelanggan", icon: Users, count: overview?.customers.total },
+    { id: "invoices", label: "Invoice", icon: FileText, count: overview?.invoices.total },
+    { id: "payments", label: "Pembayaran", icon: Wallet, count: overview?.payments.total },
   ];
 
   return (
@@ -485,6 +504,7 @@ export function RunsnetBillingBoard() {
                     : "text-muted-foreground hover:text-foreground",
                 )}
               >
+                <t.icon className="mr-1.5 inline size-4 align-[-3px]" aria-hidden="true" />
                 {t.label}
                 {t.count !== undefined && (
                   <span className="ml-1.5 text-xs text-muted-foreground tabular-nums">
@@ -647,7 +667,9 @@ export function RunsnetBillingBoard() {
                     <th className={head}>Jatuh tempo</th>
                     <th className={cn(head, "text-right")}>Tagihan</th>
                     <th className={cn(head, "text-right")}>Sisa</th>
+                    <th className={head}>Agen</th>
                     <th className={head}>Status</th>
+                    <th className={head}>Gambar WA</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y">
@@ -692,8 +714,14 @@ export function RunsnetBillingBoard() {
                       <td className={cn(cell, "text-right tabular-nums")}>
                         {m(rupiah(i.remainingAmount))}
                       </td>
+                      <td className={cn(cell, "text-muted-foreground")}>
+                        {i.agent || "-"}
+                      </td>
                       <td className={cell}>
                         <StatusPill status={i.status} />
+                      </td>
+                      <td className={cell}>
+                        <WaImageLink code={i.invoiceCode} label={i.status === "paid" ? "Bukti lunas" : "Invoice"} />
                       </td>
                     </tr>
                   ))}
@@ -714,9 +742,13 @@ export function RunsnetBillingBoard() {
                     <th className={head}>Pembayaran</th>
                     <th className={head}>Pelanggan</th>
                     <th className={head}>Invoice</th>
-                    <th className={head}>Tanggal</th>
+                    <th className={head}>Periode</th>
+                    <th className={head}>Tanggal bayar</th>
                     <th className={cn(head, "text-right")}>Jumlah</th>
                     <th className={head}>Metode</th>
+                    <th className={head}>Agen</th>
+                    <th className={head}>Operator</th>
+                    <th className={head}>Bukti lunas</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y">
@@ -743,6 +775,9 @@ export function RunsnetBillingBoard() {
                         {p.invoiceCode ?? "-"}
                       </td>
                       <td className={cn(cell, "text-muted-foreground")}>
+                        {p.periode ?? "-"}
+                      </td>
+                      <td className={cn(cell, "text-muted-foreground")}>
                         {p.payDate ?? "-"}
                       </td>
                       <td
@@ -755,6 +790,15 @@ export function RunsnetBillingBoard() {
                       </td>
                       <td className={cn(cell, "text-muted-foreground")}>
                         {p.method ?? "-"}
+                      </td>
+                      <td className={cn(cell, "text-muted-foreground")}>
+                        {p.agent || "-"}
+                      </td>
+                      <td className={cn(cell, "text-muted-foreground")}>
+                        {p.operator || "-"}
+                      </td>
+                      <td className={cell}>
+                        {p.invoiceCode ? <WaImageLink code={p.invoiceCode} label="Bukti lunas" /> : "-"}
                       </td>
                     </tr>
                   ))}

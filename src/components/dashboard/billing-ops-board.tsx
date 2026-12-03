@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Eye, Plug, Plus, RefreshCw, Save, Trash2 } from "lucide-react";
+import { Eye, History, Plug, Plus, QrCode, RefreshCw, Save, ScrollText, Send, Settings, Trash2, Wallet } from "lucide-react";
 import { useCanDo } from "@/components/access";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -13,7 +13,7 @@ import { cn } from "cn";
 // Operasional billing di aplikasi NOC: cara bayar untuk invoice WhatsApp, log/antrian invoice WhatsApp beserta
 // pratinjau gambarnya (QR verifikasi), riwayat sinkron RunsNet, dan akun RunsNet. Server tetap memeriksa izin.
 
-type Tab = "methods" | "invoice-wa" | "sync-log" | "settings";
+type Tab = "methods" | "queue" | "log" | "preview" | "sync-log" | "settings";
 type Method = PaymentMethod & { id: string };
 type Notice = { invoiceCode: string; kind: "reminder" | "paid"; phone: string; sentAt?: string; custName?: string | null; amount?: number | null };
 type SyncLog = { id: string; status: string; customersCount: number; invoicesCount: number; paymentsCount: number; errorMessage: string | null; startedAt: string; completedAt: string | null };
@@ -168,25 +168,34 @@ function MethodsPanel({ canManage }: { canManage: boolean }) {
   );
 }
 
-function InvoiceWaPanel() {
+function useInvoiceWa() {
   const [data, setData] = useState<{ sent: Notice[]; pending: Notice[] } | null>(null);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  const [code, setCode] = useState("");
-  const [preview, setPreview] = useState<{ code: string; at: number } | null>(null);
-  const [imgError, setImgError] = useState(false);
-  const load = useCallback(() => {
-    setMsg(null);
-    return api<{ sent: Notice[]; pending: Notice[] }>("/api/billing/invoice-wa")
-      .then(setData)
-      .catch((e) => setMsg({ ok: false, text: errText(e) }));
-  }, []);
+  const load = useCallback(
+    () =>
+      api<{ sent: Notice[]; pending: Notice[] }>("/api/billing/invoice-wa")
+        .then((d) => {
+          setData(d);
+          setMsg(null);
+        })
+        .catch((e) => setMsg({ ok: false, text: errText(e) })),
+    [],
+  );
   useEffect(() => void load(), [load]);
-  const show = (c: string) => {
-    setImgError(false);
-    setPreview({ code: c.trim(), at: Date.now() });
-  };
+  return { data, msg, load };
+}
 
-  const table = (rows: Notice[], sent: boolean) => (
+function Reload({ onClick }: { onClick: () => void }) {
+  return (
+    <Button type="button" variant="outline" size="sm" onClick={onClick}>
+      <RefreshCw className="size-4" aria-hidden />
+      Muat ulang
+    </Button>
+  );
+}
+
+function NoticeTable({ rows, sent, onView }: { rows: Notice[]; sent: boolean; onView: (code: string) => void }) {
+  return (
     <div className="overflow-x-auto rounded-lg border">
       <table className="w-full text-sm">
         <thead className="border-b">
@@ -210,7 +219,7 @@ function InvoiceWaPanel() {
               <td className={cn(cell, "font-mono text-xs")}>{maskPhone(n.phone)}</td>
               {sent && <td className={cn(cell, "text-right tabular-nums")}>{rupiah(n.amount)}</td>}
               <td className={cn(cell, "text-right")}>
-                <Button type="button" variant="ghost" size="sm" onClick={() => show(n.invoiceCode)}>
+                <Button type="button" variant="ghost" size="sm" onClick={() => onView(n.invoiceCode)}>
                   <Eye className="size-4" aria-hidden />
                   Lihat
                 </Button>
@@ -222,56 +231,88 @@ function InvoiceWaPanel() {
       <Empty show={rows.length === 0} text={sent ? "Belum ada invoice WhatsApp yang terkirim." : "Tidak ada antrian saat ini (jam kirim 08.00–20.00 WIB)."} />
     </div>
   );
+}
 
+function QueuePanel({ onView }: { onView: (code: string) => void }) {
+  const { data, msg, load } = useInvoiceWa();
   return (
-    <div className="grid gap-4 p-4 lg:grid-cols-[1fr_380px]">
-      <div className="flex min-w-0 flex-col gap-4">
-        <div className="flex items-center justify-between gap-2">
-          <p className="text-sm text-muted-foreground">
-            Dikirim plugin Hermes tiap 10 menit bila <code>NOC_BOT_INVOICE=on</code>. Pengingat H-3 sebelum jatuh tempo (dari tanggal aktif),
-            bukti lunas setelah pembayaran tercatat.
-          </p>
-          <Button type="button" variant="outline" size="sm" onClick={() => void load()}>
-            <RefreshCw className="size-4" aria-hidden />
-            Muat ulang
-          </Button>
-        </div>
-        <Msg msg={msg} />
-        <h3 className="text-sm font-semibold">Antrian kirim ({data?.pending.length ?? "…"})</h3>
-        {data && table(data.pending, false)}
-        <h3 className="text-sm font-semibold">Log terkirim ({data?.sent.length ?? "…"})</h3>
-        {data && table(data.sent, true)}
-      </div>
-      <div className="flex flex-col gap-3">
-        <h3 className="text-sm font-semibold">Pratinjau invoice & bukti lunas</h3>
-        <form
-          className="flex gap-2"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (code.trim()) show(code);
-          }}
-        >
-          <Input value={code} onChange={(e) => setCode(e.target.value)} placeholder="Kode invoice, mis. INVRT2026…" aria-label="Kode invoice" />
-          <Button type="submit" disabled={!code.trim()}>
-            Lihat
-          </Button>
-        </form>
-        <p className="text-xs text-muted-foreground">
-          Gambar persis seperti yang diterima pelanggan, termasuk QR tanda tangan CS untuk verifikasi. Status (merah/hijau) dibaca saat ini.
+    <div className="flex flex-col gap-3 p-4">
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-sm text-muted-foreground">
+          Invoice yang akan dikirim plugin Hermes pada putaran berikutnya (tiap 10 menit, bila <code>NOC_BOT_INVOICE=on</code>): pengingat H-3
+          sebelum jatuh tempo dan bukti lunas setelah pembayaran tercatat.
         </p>
-        {preview &&
-          (imgError ? (
-            <p className="text-sm text-destructive">Gambar tidak bisa dimuat: invoice tidak ditemukan atau akun ini tidak punya izin kelola CPE.</p>
-          ) : (
-            // eslint-disable-next-line @next/next/no-img-element -- PNG dinamis dari API, bukan aset statis
+        <Reload onClick={() => void load()} />
+      </div>
+      <Msg msg={msg} />
+      {data ? <NoticeTable rows={data.pending} sent={false} onView={onView} /> : !msg && <Empty show text="Memuat…" />}
+    </div>
+  );
+}
+
+function LogPanel({ onView }: { onView: (code: string) => void }) {
+  const { data, msg, load } = useInvoiceWa();
+  return (
+    <div className="flex flex-col gap-3 p-4">
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-sm text-muted-foreground">Log pengiriman invoice WhatsApp ke pelanggan, terbaru di atas (200 terakhir).</p>
+        <Reload onClick={() => void load()} />
+      </div>
+      <Msg msg={msg} />
+      {data ? <NoticeTable rows={data.sent} sent onView={onView} /> : !msg && <Empty show text="Memuat…" />}
+    </div>
+  );
+}
+
+function PreviewPanel({ initial }: { initial: string }) {
+  const [code, setCode] = useState(initial);
+  const [preview, setPreview] = useState<{ code: string; at: number } | null>(initial ? { code: initial, at: 0 } : null);
+  const [imgError, setImgError] = useState(false);
+  const show = (c: string) => {
+    setImgError(false);
+    setPreview({ code: c.trim(), at: Date.now() });
+  };
+  return (
+    <div className="flex flex-col gap-3 p-4">
+      <p className="text-sm text-muted-foreground">
+        Gambar persis seperti yang diterima pelanggan: invoice (merah) atau bukti lunas (hijau) dengan QR tanda tangan CS untuk verifikasi.
+        Status dibaca saat ini dari data RunsNet.
+      </p>
+      <form
+        className="flex max-w-md gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (code.trim()) show(code);
+        }}
+      >
+        <Input value={code} onChange={(e) => setCode(e.target.value)} placeholder="Kode invoice, mis. INVRT2026…" aria-label="Kode invoice" />
+        <Button type="submit" disabled={!code.trim()}>
+          <QrCode className="size-4" aria-hidden />
+          Tampilkan
+        </Button>
+      </form>
+      {preview &&
+        (imgError ? (
+          <p className="text-sm text-destructive">Gambar tidak bisa dimuat: invoice tidak ditemukan atau akun ini tidak punya izin kelola CPE.</p>
+        ) : (
+          <div className="flex flex-col gap-2">
+            {/* eslint-disable-next-line @next/next/no-img-element -- PNG dinamis dari API, bukan aset statis */}
             <img
               src={`/api/bot/invoices/${encodeURIComponent(preview.code)}/image?t=${preview.at}`}
               alt={`Invoice ${preview.code}`}
-              className="w-full rounded-lg border"
+              className="w-full max-w-md rounded-lg border"
               onError={() => setImgError(true)}
             />
-          ))}
-      </div>
+            <a
+              href={`/api/bot/invoices/${encodeURIComponent(preview.code)}/image`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-sm text-primary hover:underline"
+            >
+              Buka gambar ukuran penuh
+            </a>
+          </div>
+        ))}
     </div>
   );
 }
@@ -422,19 +463,27 @@ function SettingsPanel() {
 export function BillingOpsBoard() {
   const canManage = useCanDo("manageBilling");
   const [tab, setTab] = useState<Tab>("methods");
-  const tabs: { id: Tab; label: string; manage?: boolean }[] = [
-    { id: "methods", label: "Metode Pembayaran" },
-    { id: "invoice-wa", label: "Invoice WhatsApp", manage: true },
-    { id: "sync-log", label: "Riwayat Sinkron" },
-    { id: "settings", label: "Pengaturan RunsNet", manage: true },
+  const [previewCode, setPreviewCode] = useState("");
+  const view = (code: string) => {
+    setPreviewCode(code);
+    setTab("preview");
+  };
+  // Tiap bagian punya tombol & ikon sendiri; tombol yang butuh izin billing:manage disembunyikan (server tetap memeriksa).
+  const tabs: { id: Tab; label: string; icon: typeof Wallet; manage?: boolean }[] = [
+    { id: "methods", label: "Metode Pembayaran", icon: Wallet },
+    { id: "queue", label: "Antrian Kirim", icon: Send, manage: true },
+    { id: "log", label: "Log Pengiriman", icon: ScrollText, manage: true },
+    { id: "preview", label: "Pratinjau & Bukti QR", icon: QrCode, manage: true },
+    { id: "sync-log", label: "Riwayat Sinkron", icon: History },
+    { id: "settings", label: "Pengaturan RunsNet", icon: Settings, manage: true },
   ];
   return (
     <section className="rounded-xl border bg-card" aria-labelledby="billing-ops-title">
-      <div className="flex flex-wrap items-center gap-3 border-b px-3 py-2">
+      <div className="flex flex-col gap-2 border-b px-3 py-3">
         <h2 id="billing-ops-title" className="px-1 text-sm font-semibold">
           Operasional Billing
         </h2>
-        <div role="tablist" className="flex flex-wrap gap-1">
+        <div role="tablist" aria-label="Operasional Billing" className="flex flex-wrap gap-2">
           {tabs
             .filter((t) => !t.manage || canManage)
             .map((t) => (
@@ -445,17 +494,22 @@ export function BillingOpsBoard() {
                 aria-selected={tab === t.id}
                 onClick={() => setTab(t.id)}
                 className={cn(
-                  "rounded-md px-3 py-1.5 text-sm transition-colors",
-                  tab === t.id ? "bg-accent font-medium text-foreground" : "text-muted-foreground hover:text-foreground",
+                  "inline-flex min-h-9 items-center gap-2 rounded-lg border px-3 py-1.5 text-sm transition-colors",
+                  tab === t.id
+                    ? "border-primary bg-primary text-primary-foreground"
+                    : "bg-background text-muted-foreground hover:border-primary/50 hover:text-foreground",
                 )}
               >
+                <t.icon className="size-4" aria-hidden />
                 {t.label}
               </button>
             ))}
         </div>
       </div>
       {tab === "methods" && <MethodsPanel canManage={canManage} />}
-      {tab === "invoice-wa" && canManage && <InvoiceWaPanel />}
+      {tab === "queue" && canManage && <QueuePanel onView={view} />}
+      {tab === "log" && canManage && <LogPanel onView={view} />}
+      {tab === "preview" && canManage && <PreviewPanel key={previewCode} initial={previewCode} />}
       {tab === "sync-log" && <SyncLogPanel />}
       {tab === "settings" && canManage && <SettingsPanel />}
     </section>

@@ -117,7 +117,7 @@ test("describeAnomaly: teks per jenis", () => {
   );
   assert.equal(
     describeAnomaly({ kind: "offline", interfaceName: null, measured: null }),
-    "Tidak ada sesi PPPoE (batas 30 detik)",
+    "Tidak ada sesi PPPoE (batas 5 menit)",
   );
   for (const a of anomalies) assert.ok(describeAnomaly(a).length > 0);
 });

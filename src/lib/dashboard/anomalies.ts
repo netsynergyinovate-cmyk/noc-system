@@ -80,11 +80,11 @@ export const anomalyRules: AnomalyRule[] = [
   {
     kind: "offline",
     title: incidentLabels.offline,
-    description: "Pelanggan terputus lebih dari 30 detik",
+    description: "Pelanggan terputus lebih dari 5 menit",
     threshold: null,
     unit: "",
-    forSeconds: 30,
-    limit: "> 30 detik terputus",
+    forSeconds: 300,
+    limit: "> 5 menit terputus",
   },
 ];
 
@@ -145,7 +145,7 @@ export function describeAnomaly(
         ? "Rx — angka tidak tercatat (batas -25,0 dBm)"
         : `Rx ${formatDbm(anomaly.measured)} (batas -25,0 dBm)`;
     case "offline":
-      return "Tidak ada sesi PPPoE (batas 30 detik)";
+      return "Tidak ada sesi PPPoE (batas 5 menit)";
   }
 }
 

@@ -2,8 +2,9 @@ package engine
 
 import "time"
 
-// DefaultOfflineAfter adalah batas pelanggan dianggap offline lama (PRD: 30 detik).
-const DefaultOfflineAfter = 30 * time.Second
+// DefaultOfflineAfter adalah batas pelanggan dianggap offline lama: 5 menit, sama
+// dengan batas notifikasi WA (PRD awal 30 detik terlalu banyak alert putus sesaat).
+const DefaultOfflineAfter = 5 * time.Minute
 
 // OfflineRule menandai pelanggan yang terputus lebih lama dari After. Pelanggan
 // yang hanya terputus sebentar lalu tersambung lagi tidak pernah menjadi event,

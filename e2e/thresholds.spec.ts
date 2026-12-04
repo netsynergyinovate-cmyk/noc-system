@@ -60,7 +60,7 @@ test.describe("nilai bawaan dan batas", () => {
       cpu: { threshold: 85, forSeconds: 180 },
       port: { threshold: 20, forSeconds: 60 },
       optical: { threshold: -25, forSeconds: 0 },
-      offline: { threshold: null, forSeconds: 30 },
+      offline: { threshold: null, forSeconds: 300 },
     });
   });
 
@@ -536,7 +536,7 @@ test.describe("kalimat penjelas", () => {
       "Rx ONU di bawah -25 dBm (bukan CCQ)",
     );
     expect(describeRule("offline", d.offline)).toBe(
-      "Pelanggan terputus lebih dari 30 detik",
+      "Pelanggan terputus lebih dari 5 menit",
     );
   });
 

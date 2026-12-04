@@ -605,9 +605,9 @@ export const anomalyKindInfo: Record<
     sources: [OLT_ONUS],
   },
   offline: {
-    rule: "Pelanggan terputus lebih dari 30 detik",
+    rule: "Pelanggan terputus lebih dari 5 menit",
     explain:
-      "Mendeteksi hilangnya sesi PPPoE aktif pelanggan di router MikroTik selama lebih dari 30 detik. Jeda 30 detik memisahkan gangguan fisik nyata dari sekadar restart modem atau fluktuasi sesaat.",
+      "Mendeteksi hilangnya sesi PPPoE aktif pelanggan di router MikroTik selama lebih dari 5 menit. Jeda 5 menit memisahkan gangguan fisik nyata dari sekadar restart modem atau fluktuasi sesaat.",
     sources: [MIKROTIK_PPP_ACTIVE_POLLER, DB_SYSLOG_EVENTS],
   },
 };

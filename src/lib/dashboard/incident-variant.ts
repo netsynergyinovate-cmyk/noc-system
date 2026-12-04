@@ -60,7 +60,7 @@ const variants: Record<IncidentVariantId, IncidentVariant> = {
     id: "offline",
     label: "PPPoE putus",
     conclusion:
-      "Sesi PPPoE pelanggan tidak aktif lebih dari 30 detik dan tidak ada tanda isolir atau LOS.",
+      "Sesi PPPoE pelanggan tidak aktif lebih dari 5 menit dan tidak ada tanda isolir atau LOS.",
     action: "Cek modem pelanggan dan jalur PPPoE di router.",
   },
   queue: {

@@ -1781,6 +1781,54 @@ export function MapContainer() {
     await handleRefreshData();
   };
 
+  // Tempel ulang segmen lama ke jalan (OSRM). Cek pratinjau dulu supaya segmen yang gagal menempel
+  // tidak ditimpa: coba geometri apa adanya, lalu hanya ujung-ujungnya (belokan jauh dari jalan dibuang).
+  const handleResnapSegments = async (
+    route: CableRoute,
+    segs: CableSegment[],
+    onProgress: (done: number) => void,
+  ) => {
+    const post = async (url: string, method: "POST" | "PUT", body: unknown) => {
+      const res = await fetch(url, {
+        method,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        throw new Error(json?.error?.message || "Gagal menempelkan segmen.");
+      }
+      return json;
+    };
+    let ok = 0;
+    try {
+      for (const [i, seg] of segs.entries()) {
+        const g = seg.geometry;
+        if (g.length >= 2) {
+          const candidates = g.length > 2 ? [g, [g[0], g[g.length - 1]]] : [g];
+          for (const geometry of candidates) {
+            const preview = await post("/api/peta/routes/snap", "POST", {
+              geometry,
+            });
+            if (!preview.data?.snapped) continue;
+            const saved = await post(
+              `/api/peta/routes/${route.id}/segments/${seg.id}`,
+              "PUT",
+              { geometry },
+            );
+            pushUndo(saved.data?.undoId);
+            ok++;
+            break;
+          }
+        }
+        onProgress(i + 1);
+      }
+    } finally {
+      await handleRefreshData();
+    }
+    return ok;
+  };
+
   // Aksi Update Koordinat Perangkat
   const handleUpdateDeviceLocation = async (
     id: string,
@@ -2514,6 +2562,7 @@ export function MapContainer() {
               setPlacementCoords({ lat: center.lat, lng: center.lng });
           }}
           onEditSegment={(route, segment) => startDrawing(route, segment)}
+          onResnap={handleResnapSegments}
           routes={mapData?.routes || []}
           onUpdateRoute={(data) => handleUpdateRoute(selectedRoute.id, data)}
         />

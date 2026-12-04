@@ -192,6 +192,12 @@ interface RoutePanelProps {
   onAddSegment: (route: CableRoute) => void;
   onAddDevice: (route: CableRoute) => void;
   onEditSegment: (route: CableRoute, segment: CableSegment) => void;
+  /** Tempel ulang segmen yang belum menempel ke jalan; mengembalikan jumlah yang berhasil */
+  onResnap: (
+    route: CableRoute,
+    segments: CableSegment[],
+    onProgress: (done: number) => void,
+  ) => Promise<number>;
   /** Semua jalur, untuk menandai PON yang sudah dipakai */
   routes: CableRoute[];
   onUpdateRoute: (data: RouteUpdate) => Promise<void>;
@@ -210,10 +216,16 @@ export function RoutePanel({
   onAddSegment,
   onAddDevice,
   onEditSegment,
+  onResnap,
   routes,
   onUpdateRoute,
 }: RoutePanelProps) {
   const [editing, setEditing] = useState(false);
+  const [resnap, setResnap] = useState<{
+    busy: boolean;
+    done: number;
+    message: string | null;
+  }>({ busy: false, done: 0, message: null });
   const devMap = new Map(devices.map((d) => [d.id, d]));
   const custMap = new Map(customers.map((c) => [c.id, c]));
 
@@ -434,6 +446,47 @@ export function RoutePanel({
                 Segmen di luar jaringan jalan ditandai dengan badge khusus dan
                 perlu disesuaikan agar perhitungan jarak akurat.
               </p>
+              <button
+                type="button"
+                disabled={resnap.busy}
+                onClick={async () => {
+                  const total = unsnappedSegments.length;
+                  setResnap({ busy: true, done: 0, message: null });
+                  try {
+                    const ok = await onResnap(route, unsnappedSegments, (n) =>
+                      setResnap((s) => ({ ...s, done: n })),
+                    );
+                    setResnap({
+                      busy: false,
+                      done: total,
+                      message: `${ok} dari ${total} segmen menempel ke jalan.${
+                        ok < total
+                          ? " Sisanya terlalu jauh dari jalan di peta; sesuaikan lewat Edit segmen."
+                          : ""
+                      }`,
+                    });
+                  } catch (err) {
+                    setResnap({
+                      busy: false,
+                      done: 0,
+                      message:
+                        err instanceof Error
+                          ? err.message
+                          : "Gagal menempelkan segmen ke jalan.",
+                    });
+                  }
+                }}
+                className="mt-1 px-2.5 py-1 rounded-lg border border-amber-500/40 bg-amber-500/10 font-medium text-[11px] hover:bg-amber-500/20 disabled:opacity-60"
+              >
+                {resnap.busy
+                  ? `Memproses ${resnap.done}/${unsnappedSegments.length}...`
+                  : "Tempel ulang ke jalan"}
+              </button>
+              {resnap.message && (
+                <p role="status" className="text-[10px] font-medium">
+                  {resnap.message}
+                </p>
+              )}
             </div>
           </div>
         )}

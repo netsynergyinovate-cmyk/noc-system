@@ -17,6 +17,8 @@ const kasirCustomer = z
     latitude: coord(-90, 90),
     longitude: coord(-180, 180),
     kasirStatus: opt(30),
+    // true = titik/alamat baru saja diedit di Kasir: timpa data pelanggan router di NOC.
+    overwrite: z.boolean().optional(),
   })
   .strict();
 

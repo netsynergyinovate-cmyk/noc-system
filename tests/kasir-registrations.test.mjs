@@ -21,3 +21,9 @@ test("pelanggan Kasir: koordinat di luar batas, field asing, dan > 500 baris dit
   const many = Array.from({ length: 501 }, (_, i) => ({ kasirId: `c${i}`, name: "A" }));
   assert.throws(() => kasirCustomersSchema.parse({ customers: many }));
 });
+
+test("pelanggan Kasir: tanda overwrite diteruskan, bukan boolean ditolak", () => {
+  const { customers } = kasirCustomersSchema.parse({ customers: [{ kasirId: "c1", name: "A", overwrite: true }] });
+  assert.equal(customers[0].overwrite, true);
+  assert.throws(() => kasirCustomersSchema.parse({ customers: [{ kasirId: "c1", name: "A", overwrite: "ya" }] }));
+});

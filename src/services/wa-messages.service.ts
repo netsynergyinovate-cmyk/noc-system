@@ -18,7 +18,10 @@ const statusColumns = {
   sentAt: waOutbox.sentAt,
 };
 
-export async function queueWaMessage(userId: string, input: WaSendInput) {
+// `invoice` menandai pesan sebagai invoice/bukti bayar agar muncul di Log Pengiriman (Billing).
+export type WaInvoiceTag = { invoiceCode: string; invoiceKind: NonNullable<typeof waOutbox.$inferInsert.invoiceKind> };
+
+export async function queueWaMessage(userId: string, input: WaSendInput, invoice?: WaInvoiceTag) {
   const [row] = await db
     .insert(waOutbox)
     .values({
@@ -28,6 +31,8 @@ export async function queueWaMessage(userId: string, input: WaSendInput) {
       mediaMime: input.media?.mime ?? null,
       fileName: input.media?.fileName ?? null,
       ref: input.ref ?? null,
+      invoiceCode: invoice?.invoiceCode ?? null,
+      invoiceKind: invoice?.invoiceKind ?? null,
       createdBy: userId,
     })
     .returning(statusColumns);

@@ -77,3 +77,19 @@ itu dengan sengaja dan buang kolom rahasianya.
   `handledAt`) sudah di database. Yang masih di `localStorage` peramban
   (pengaturan WhatsApp, tiket alert, catatan mismatch billing, status anomali,
   mapping ONU, riwayat diagnosa CPE, pengaturan aplikasi) belum bisa ditarik.
+
+## Akses dari internet (Tailscale Funnel)
+
+Aplikasi luar di internet (Aplikasi Kasir di Vercel) memanggil NOC lewat `https://noc-server.tail9dd267.ts.net`
+(container `tailscale`, network host). Funnel hanya meneruskan jalur yang didaftarkan, selain itu 404:
+`/_next`, `/verifikasi`, `/api/v1/wa` (WhatsApp Kasir), `/api/customers` (tarik pelanggan) dan `/api/v1/kasir`
+(kirim pelanggan Kasir), semuanya ke `http://127.0.0.1:3000`. Jalur baru untuk aplikasi luar harus ditambahkan juga:
+
+```sh
+docker exec tailscale tailscale funnel status
+docker exec tailscale tailscale funnel --bg --set-path /api/v1/kasir http://127.0.0.1:3000/api/v1/kasir
+```
+
+`--set-path` adalah awalan: `/api/customers` ikut membuka `/api/customers/{id}/...`. Semua route di bawahnya wajib
+session/API key, tetapi API key Kasir yang bocor bisa memanggilnya dari internet, jadi beri key Kasir izin seminimal
+mungkin. Jangan membuka `/` atau `/api` utuh.

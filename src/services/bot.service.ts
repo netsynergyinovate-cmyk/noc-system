@@ -34,7 +34,7 @@ import { ontInfo } from "@/lib/bot/ont";
 import { enqueueDiagnosticTask, resolveDeviceId } from "./cpe.service";
 import { isolirSql } from "./customer-isolir";
 import { botBrand } from "./bot-admin.service";
-import { proofByNameAny } from "./bot-payment.service";
+import { lastProofAny, proofByNameAny } from "./bot-payment.service";
 
 const REBOOT_GAP_MS = 5 * 60_000;
 const env = (k: string) => (process.env[k] ?? "").replace(/\\n/g, "\n").trim();
@@ -104,7 +104,8 @@ function deps(userId: string, paymentInfo: string, brand: string): BotDeps {
         .from(runsnetInvoices)
         .where(and(eq(runsnetInvoices.custId, code), ne(runsnetInvoices.status, "paid")))
         .orderBy(asc(runsnetInvoices.dueDate));
-      return { ...c, code, unpaid: unpaid.filter((i) => i.remaining > 0) };
+      const lastProof = await lastProofAny(customerId, new Date(Date.now() - 24 * 60 * 60_000));
+      return { ...c, code, unpaid: unpaid.filter((i) => i.remaining > 0), lastProof };
     },
     findCustomer: findCustomerByCodeAny,
     async pendingRequest(phone) {
@@ -271,11 +272,13 @@ export async function appendBotReplyAny(phone: string, text: string) {
       .from(botSessions)
       .where(eq(botSessions.phone, phone))
       .for("update");
-    if (!row) return; // sesi selalu ada setelah pesan masuk; tanpa sesi tidak ada konteks untuk dilengkapi
+    // Tanpa sesi (mis. foto bukti transfer = pesan pertama hari itu) sesi dibuat: dulu balasan ini hilang dan model
+    // mengira fotonya belum masuk.
+    const history = appendHistory(row?.history, [{ r: "b", t: text }], now);
     await tx
-      .update(botSessions)
-      .set({ history: appendHistory(row.history, [{ r: "b", t: text }], now) })
-      .where(eq(botSessions.phone, phone));
+      .insert(botSessions)
+      .values({ phone, history, updatedAt: now })
+      .onConflictDoUpdate({ target: botSessions.phone, set: { history } });
   });
 }
 

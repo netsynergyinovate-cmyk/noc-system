@@ -82,6 +82,8 @@ export interface CustomerFacts {
   isolir: boolean;
   updatedAt: Date | null;
   unpaid: Invoice[];
+  // Bukti transfer terakhir (24 jam): foto yang sudah diterima tidak boleh diminta ulang / dibilang belum masuk.
+  lastProof?: { at: Date; amount: number | null; note: string } | null;
   // Diisi hanya untuk jawaban model (data modem & pemakaian milik pengirim sendiri).
   ont?: OntInfo | string;
   usage?: UsageInfo;
@@ -270,6 +272,8 @@ const DICTIONARY: Record<Intent, [string, number][]> = {
   paid: [
     ["sudah bayar", 5], ["udah bayar", 5], ["sudah transfer", 5], ["udah transfer", 5], ["bukti transfer", 5],
     ["bukti bayar", 5], ["konfirmasi pembayaran", 5], ["konfirmasi bayar", 5], ["sudah lunas", 5],
+    // "TF wifi bln Desember" = sudah transfer, bukan soal WiFi.
+    ["tf", 3], ["sudah tf", 5], ["udah tf", 5], ["barusan tf", 5],
   ],
   ont: [
     ["info modem", 5], ["detail modem", 5], ["status modem", 4], ["cek modem", 4], ["data modem", 4],
@@ -564,6 +568,11 @@ export function llmPrompt(
       `Modem: ${f.isOnline ? "online" : "offline"}${f.opticalDbm === null ? "" : `, redaman ${f.opticalDbm.toFixed(1)} dBm (${level})`}`,
       `Tagihan belum dibayar: ${f.unpaid.length === 0 ? "tidak ada" : `${rupiah(total)} (${f.unpaid.map((i) => i.periode ?? "-").join(", ")})`}`,
     );
+    if (f.lastProof)
+      ctx.push(
+        `Bukti transfer: foto SUDAH diterima sistem ${wibTime(f.lastProof.at.toISOString())}${f.lastProof.amount ? ` (${rupiah(f.lastProof.amount)})` : ""}. ` +
+          `Jangan minta kirim ulang dan jangan bilang fotonya belum masuk. Statusnya: ${f.lastProof.note}`,
+      );
     const o = f.ont;
     if (typeof o === "string") ctx.push(`Detail modem: tidak bisa dibaca (${o})`);
     else if (o)
@@ -1101,6 +1110,10 @@ async function decide(input: BotInput, deps: BotDeps): Promise<BotResult> {
     case "paid": {
       // Foto bukti transfer dibaca otomatis (plugin Hermes -> /api/bot/payment-proof); di sini cukup diajak kirim fotonya.
       const f = sender.kind === "customer" ? await deps.facts(sender.customerId) : null;
+      if (f?.lastProof)
+        return reply(
+          `🙏 Bukti transfer Kakak${f.lastProof.amount ? ` (${rupiah(f.lastProof.amount)})` : ""} sudah kami terima ${wibTime(f.lastProof.at.toISOString())}.\n${f.lastProof.note}`,
+        );
       return done({
         action: "reply",
         text: "🙏 Terima kasih banyak, Kak!\n📸 Silakan kirim *foto/screenshot bukti transfernya* di sini, langsung kami cek otomatis dan *bukti lunas* kami kirim balik ke WhatsApp ini.",

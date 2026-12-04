@@ -1,8 +1,8 @@
 import "server-only";
-import { and, asc, eq, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, ne, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { botPaymentClaims, botPhones, botSessions, customers, runsnetCustomers, runsnetInvoices } from "@/db/schema";
-import { checkProof, invoicesForAmount, type ReceiptRead } from "@/lib/bot/payment-proof";
+import { amountGap, amountOnly, checkProof, gapText, invoicesForAmount, PROOF_MAX_AGE_DAYS, type ReceiptRead } from "@/lib/bot/payment-proof";
 import { rupiah } from "@/lib/bot/invoice";
 import { listPaymentMethods } from "./payment-methods.service";
 import { receiptMessageForWa } from "./bot-invoice.service";
@@ -54,6 +54,21 @@ export async function verifiedProofInvoicesAny(): Promise<Set<string>> {
   return new Set(rows.flatMap((r) => r.codes));
 }
 
+/** Bukti transfer terbaru pelanggan sejak `since` beserta statusnya dalam kalimat untuk pelanggan, atau null. */
+export async function lastProofAny(customerId: string, since: Date): Promise<{ at: Date; amount: number | null; note: string } | null> {
+  const [p] = await db
+    .select({ at: botPaymentClaims.createdAt, amount: botPaymentClaims.amount, status: botPaymentClaims.status, reasons: botPaymentClaims.reasons, code: customers.pppoeUsername })
+    .from(botPaymentClaims)
+    .innerJoin(customers, eq(customers.id, botPaymentClaims.customerId))
+    .where(and(eq(botPaymentClaims.customerId, customerId), gt(botPaymentClaims.createdAt, since)))
+    .orderBy(desc(botPaymentClaims.createdAt))
+    .limit(1);
+  if (!p) return null;
+  if (p.status === "verified") return { ...p, note: "Bukti itu sudah *terverifikasi* dan bukti lunasnya sudah kami kirim di chat ini. ✅" };
+  const gap = amountOnly(p.reasons) ? amountGap(p.amount, await unpaidOf(p.code.split("@")[0])) : null;
+  return { ...p, note: gap === null || !p.amount ? "Bukti itu sedang dicek petugas, nanti kami kabari di chat ini." : gapText(p.amount, gap) };
+}
+
 /** Periksa klaim untuk pelanggan tertentu, simpan hasilnya, dan antrekan bukti lunas bila lolos. */
 async function settle(claimId: string, c: Customer, phone: string, r: ReceiptRead, userId: string, note = ""): Promise<ProofReply> {
   const ref = cleanRef(r.reference);
@@ -64,19 +79,47 @@ async function settle(claimId: string, c: Customer, phone: string, r: ReceiptRea
         .where(and(eq(botPaymentClaims.bankRef, ref), ne(botPaymentClaims.id, claimId)))
     : [];
   const accounts = (await listPaymentMethods()).filter((m) => m.kind === "bank");
-  const check = checkProof(r, { accounts, unpaid: await unpaidOf(c.code), now: new Date(), referenceUsed: Boolean(used) });
+  const unpaid = await unpaidOf(c.code);
+  const ctx = { accounts, unpaid, now: new Date(), referenceUsed: Boolean(used) };
+  let check = checkProof(r, ctx);
+  // Transfer sebelumnya yang sah tapi nominalnya kurang (mis. Rp200.000 dari Rp250.000) digabung dengan bukti susulan ini.
+  let merged: { id: string; amount: number | null }[] = [];
+  if (!check.ok && amountOnly(check.reasons)) {
+    const partials = (
+      await db
+        .select({ id: botPaymentClaims.id, amount: botPaymentClaims.amount, reasons: botPaymentClaims.reasons })
+        .from(botPaymentClaims)
+        .where(
+          and(
+            eq(botPaymentClaims.customerId, c.id),
+            eq(botPaymentClaims.status, "review"),
+            ne(botPaymentClaims.id, claimId),
+            gt(botPaymentClaims.createdAt, new Date(Date.now() - PROOF_MAX_AGE_DAYS * 86_400_000)),
+          ),
+        )
+    ).filter((p) => p.amount && amountOnly(p.reasons));
+    const earlier = partials.reduce((s, p) => s + (p.amount ?? 0), 0);
+    if (earlier) {
+      const both = checkProof({ ...r, amount: (r.amount ?? 0) + earlier }, ctx);
+      if (both.ok || amountOnly(both.reasons)) [check, merged] = [both, partials];
+    }
+  }
+  const paid = (r.amount ?? 0) + merged.reduce((s, p) => s + (p.amount ?? 0), 0);
   const who = `${c.name} (ID ${c.code}, ${phone})`;
   const amount = r.amount ? rupiah(r.amount) : "nominal tak terbaca";
+  const joined = merged.length ? ` (digabung dengan ${merged.length} bukti sebelumnya, total ${rupiah(paid)})` : "";
 
   if (!check.ok) {
     await db
       .update(botPaymentClaims)
       .set({ customerId: c.id, status: "review", reasons: check.reasons, bankRef: used ? null : ref || null })
       .where(eq(botPaymentClaims.id, claimId));
+    // Hanya selisih nominal yang dijelaskan ke pelanggan; alasan lain (rekening, no. transaksi) urusan petugas.
+    const gap = amountOnly(check.reasons) ? amountGap(paid, unpaid) : null;
     return {
       done: true,
-      text: `🙏 Terima kasih, Kak ${c.name}! Bukti transfernya sudah kami terima.\nPetugas kami cek dulu sebentar ya, nanti kami kabari lewat WhatsApp ini. 😊`,
-      adminNotice: `🧾 BUKTI TRANSFER perlu dicek — ${who}, ${amount} via ${r.bank || "?"}: ${check.reasons.join("; ")}.${note}`,
+      text: `🙏 Terima kasih, Kak ${c.name}! Bukti transfernya sudah kami terima.\n${gap === null ? "Petugas kami cek dulu sebentar ya, nanti kami kabari lewat WhatsApp ini." : gapText(paid, gap)} 😊`,
+      adminNotice: `🧾 BUKTI TRANSFER perlu dicek — ${who}, ${amount} via ${r.bank || "?"}${joined}: ${check.reasons.join("; ")}.${note}`,
     };
   }
 
@@ -84,13 +127,18 @@ async function settle(claimId: string, c: Customer, phone: string, r: ReceiptRea
     .update(botPaymentClaims)
     .set({ customerId: c.id, status: "verified", reasons: [], bankRef: ref, invoiceCodes: check.invoices, paidAt: check.paidAt })
     .where(eq(botPaymentClaims.id, claimId));
+  for (const p of merged)
+    await db
+      .update(botPaymentClaims)
+      .set({ status: "verified", reasons: [], invoiceCodes: check.invoices, paidAt: check.paidAt })
+      .where(eq(botPaymentClaims.id, p.id));
   const receipt = await receiptMessageForWa(
     {
       kind: "transfer",
       code: check.invoices[0],
       custName: c.name,
       custId: c.code,
-      amount: r.amount ?? 0,
+      amount: paid,
       paidAt: check.paidAt.toISOString(),
       method: `Transfer ${r.bank}`.slice(0, 40),
       cashier: "Verifikasi otomatis",
@@ -106,8 +154,8 @@ async function settle(claimId: string, c: Customer, phone: string, r: ReceiptRea
   });
   return {
     done: true,
-    text: `✅ Terima kasih banyak, Kak ${c.name}! Pembayaran ${amount} sudah kami cek dan *cocok*.\n🧾 Bukti lunasnya kami kirim sebentar lagi ya. 🙏`,
-    adminNotice: `✅ BUKTI TRANSFER terverifikasi otomatis — ${who}, ${amount} via ${r.bank || "?"} (no. ${ref}) untuk ${check.invoices.join(", ")}. Mohon catat pembayarannya di RunsNet (isolir baru terbuka setelah tercatat).${"skip" in receipt ? ` Gambar bukti lunas gagal: ${receipt.skip}.` : ""}${note}`,
+    text: `✅ Terima kasih banyak, Kak ${c.name}! Pembayaran ${rupiah(paid)} sudah kami cek dan *cocok*.\n🧾 Bukti lunasnya kami kirim sebentar lagi ya. 🙏`,
+    adminNotice: `✅ BUKTI TRANSFER terverifikasi otomatis — ${who}, ${amount} via ${r.bank || "?"} (no. ${ref})${joined} untuk ${check.invoices.join(", ")}. Mohon catat pembayarannya di RunsNet (isolir baru terbuka setelah tercatat).${"skip" in receipt ? ` Gambar bukti lunas gagal: ${receipt.skip}.` : ""}${note}`,
   };
 }
 
@@ -128,8 +176,16 @@ export async function handlePaymentProofAny(
     })
     .onConflictDoNothing({ target: botPaymentClaims.imageHash })
     .returning({ id: botPaymentClaims.id });
-  if (!claim)
-    return { done: true, text: "🙏 Bukti transfer ini sudah kami terima sebelumnya, Kak. Kalau ada yang belum beres, ketik *ADMIN* ya." };
+  if (!claim) {
+    const [old] = await db
+      .select({ customerId: botPaymentClaims.customerId })
+      .from(botPaymentClaims)
+      .where(eq(botPaymentClaims.imageHash, input.imageHash));
+    const p = old?.customerId ? await lastProofAny(old.customerId, new Date(0)) : null;
+    return { done: true, text: `🙏 Bukti transfer ini sudah kami terima sebelumnya, Kak.${p ? `
+${p.note}` : ""}
+Kalau ada yang belum beres, ketik *ADMIN* ya.` };
+  }
 
   const c = bound && (await customerById(bound.customerId));
   if (c) return settle(claim.id, c, input.phone, input.read, userId);

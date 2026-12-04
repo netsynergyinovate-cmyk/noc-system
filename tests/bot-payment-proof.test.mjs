@@ -54,3 +54,20 @@ test("waktu WIB tanpa jam = siang hari itu; teks rusak = null", () => {
   assert.equal(wibToDate("18/10/26"), null);
   assert.equal(wibToDate(null), null);
 });
+
+test("selisih nominal: kurang/lebih dari tagihan tertua, hanya alasan nominal yang boleh digabung", async () => {
+  const { amountGap, amountOnly, gapText } = await import("../src/lib/bot/payment-proof.ts");
+  const unpaid = [{ code: "DES", remaining: 250000 }, { code: "JAN", remaining: 250000 }];
+  assert.equal(amountGap(200000, unpaid), 50000);
+  assert.equal(amountGap(250000, unpaid), null);
+  assert.equal(amountGap(300000, unpaid), -50000); // 1 bulan + lebih Rp50.000
+  assert.equal(amountGap(600000, unpaid), -100000);
+  assert.equal(amountGap(null, unpaid), null);
+  assert.equal(amountGap(1000, []), null);
+  assert.match(gapText(200000, 50000), /Rp200\.000.*Rp250\.000.*kurang Rp50\.000/);
+  assert.match(gapText(600000, -100000), /lebih Rp100\.000/);
+  const r = checkProof({ ...SEA, amount: 200000 }, ctx({ unpaid: [{ code: "DES", remaining: 250000 }] }));
+  assert.ok(!r.ok && amountOnly(r.reasons));
+  assert.equal(amountOnly(["nominal Rp1 tidak sama dengan tagihan", "no. transaksi sudah pernah dipakai"]), false);
+  assert.equal(amountOnly([]), false);
+});

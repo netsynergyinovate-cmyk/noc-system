@@ -577,3 +577,17 @@ test("bukti bayar: diajak kirim foto; nomor baru ditanya nama sampai cocok / dit
   const out = await chat(deps, guest, ["batal"], { session: wait });
   assert.equal(out.session.state, "idle");
 });
+
+test("bukti transfer sudah diterima: 'TF' = sudah bayar, status dijawab, model diberi tahu fotonya sudah masuk", async () => {
+  assert.equal(detectIntent("TF wifi BLN Desember"), "paid");
+  assert.equal(detectIntent("Sudah barusan TF"), "paid");
+  const proof = { at: new Date("2026-12-04T01:20:17Z"), amount: 200000, note: "masih *kurang Rp50.000*." };
+  const { deps } = makeDeps();
+  const withProof = makeDeps({ facts: async () => ({ ...(await deps.facts()), lastProof: proof }) }).deps;
+  const pd = await chat(withProof, customer, ["udah tf barusan"]);
+  assert.match(pd.out[0].text, /sudah kami terima.*\n.*kurang Rp50\.000/);
+  assert.equal(pd.out[0].adminNotice, undefined);
+  const m = await chat(withProof, customer, ["kenapa internet saya belum nyala padahal sudah kirim buktinya"]);
+  assert.equal(m.out[0].action, "llm");
+  assert.match(m.out[0].text, /foto SUDAH diterima.*Rp200\.000.*jangan bilang fotonya belum masuk.*kurang Rp50\.000/i);
+});

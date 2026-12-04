@@ -14,6 +14,8 @@ const createDeviceSchema = z
     longitude: z.number().min(-180).max(180),
     capacity: z.number().default(0),
     parentDeviceId: z.string().min(1).nullable().optional(),
+    // OLT terdaftar yang diwakili titik ini (hanya tipe server)
+    centralOltId: z.string().min(1).optional(),
     routeId: z.string().min(1).optional(),
     fromDeviceId: z.string().min(1).optional(),
     geometry: geometrySchema.optional(),
@@ -22,6 +24,10 @@ const createDeviceSchema = z
   .refine((d) => d.type === "server" || d.routeId, {
     message: "Pilih jalur kabel lebih dulu untuk ODC/ODP/tiang.",
     path: ["routeId"],
+  })
+  .refine((d) => d.type === "server" || !d.centralOltId, {
+    message: "Hanya titik Server/OLT yang bisa ditautkan ke OLT.",
+    path: ["centralOltId"],
   });
 
 export function POST(request: Request) {
@@ -37,6 +43,7 @@ export function POST(request: Request) {
         longitude: parsed.longitude,
         capacity: parsed.capacity,
         parentDeviceId: parsed.parentDeviceId || null,
+        centralOltId: parsed.centralOltId,
         routeId: parsed.routeId,
         fromDeviceId: parsed.fromDeviceId,
         geometry: parsed.geometry,

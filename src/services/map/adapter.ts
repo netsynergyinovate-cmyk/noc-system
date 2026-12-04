@@ -993,6 +993,8 @@ export class MapDataAdapter {
     longitude: number;
     capacity: number;
     parentDeviceId?: string | null;
+    /** OLT terdaftar yang diwakili titik server ini */
+    centralOltId?: string;
     routeId?: string;
     /** Asal segmen pilihan pengguna; bawaan = ujung rantai terakhir jalur */
     fromDeviceId?: string;
@@ -1016,6 +1018,19 @@ export class MapDataAdapter {
         "CONFLICT",
         "Pilih identitas jalur kabel lebih dulu. ODC/ODP/tiang harus tercatat pada rantai sebuah jalur.",
         422,
+      );
+    }
+
+    if (
+      data.centralOltId &&
+      !(await fetchDataset<CentralOlt>("olts")).some(
+        (o) => o.id === data.centralOltId,
+      )
+    ) {
+      throw new ClassifiedCentralApiError(
+        "NOT_FOUND",
+        "OLT operasional tidak ditemukan di NOC.",
+        404,
       );
     }
 
@@ -1065,6 +1080,7 @@ export class MapDataAdapter {
           longitude: data.longitude,
           capacity: data.capacity,
           parentDeviceId: chainEnd?.id ?? (data.parentDeviceId || null),
+          centralOltId: data.centralOltId ?? null,
           status: "normal",
         })
         .returning();

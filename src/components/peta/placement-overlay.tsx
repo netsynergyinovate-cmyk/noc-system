@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { X, Check, AlertCircle, Loader2 } from "lucide-react";
 import { MapCustomer, MapDevice } from "@/services/map/types";
 import { COORD_ERROR, parseCoordinates } from "./coords";
@@ -54,6 +54,23 @@ export function PlacementOverlay({
   const [customerQuery, setCustomerQuery] = useState("");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  // OLT terdaftar di NOC; null = belum dimuat
+  const [olts, setOlts] = useState<{ id: string; name: string }[] | null>(null);
+  const [oltId, setOltId] = useState("");
+
+  useEffect(() => {
+    if (mode !== "device") return;
+    const ctl = new AbortController();
+    fetch("/api/olts", { signal: ctl.signal })
+      .then((r) =>
+        r.ok ? r.json() : Promise.reject(new Error(String(r.status))),
+      )
+      .then((j) => setOlts(j.data ?? []))
+      .catch(() => {
+        if (!ctl.signal.aborted) setOlts([]);
+      });
+    return () => ctl.abort();
+  }, [mode]);
 
   // Sinkronisasi koordinat dari peta ke form input tanpa cascading render effect
   const [prevCoords, setPrevCoords] = useState(coordinates);
@@ -125,7 +142,10 @@ export function PlacementOverlay({
           capacity,
           // Induk ODC/ODP/tiang = ujung rantai jalur, ditentukan server
           ...(type === "server"
-            ? { parentDeviceId: extraField3 || null }
+            ? {
+                parentDeviceId: extraField3 || null,
+                centralOltId: oltId || undefined,
+              }
             : { routeId }),
           latitude: lat,
           longitude: lng,
@@ -328,6 +348,56 @@ export function PlacementOverlay({
                   );
                 })}
               </div>
+
+              {(extraField1 || "odp") === "server" && (
+                <div>
+                  <label
+                    htmlFor="placement-olt"
+                    className="text-[11px] font-medium text-muted-foreground block mb-1"
+                  >
+                    OLT terdaftar (opsional)
+                  </label>
+                  {(() => {
+                    const linked = new Set(
+                      availableDevices.map((d) => d.centralOlt?.id),
+                    );
+                    const free = (olts ?? []).filter((o) => !linked.has(o.id));
+                    if (olts && free.length === 0) {
+                      return (
+                        <p className="text-[11px] text-muted-foreground leading-relaxed">
+                          {olts.length === 0
+                            ? "Belum ada OLT terdaftar. Tambahkan OLT lewat menu Infrastruktur → OLT & Optik."
+                            : "Semua OLT terdaftar sudah punya titik di peta."}
+                        </p>
+                      );
+                    }
+                    return (
+                      <select
+                        id="placement-olt"
+                        value={oltId}
+                        disabled={!olts}
+                        onChange={(e) => {
+                          setOltId(e.target.value);
+                          const o = free.find((x) => x.id === e.target.value);
+                          if (o) setName(o.name);
+                        }}
+                        className="w-full bg-background border border-border rounded-lg px-2.5 py-1.5 text-xs focus:ring-1 focus:ring-primary outline-none"
+                      >
+                        <option value="">
+                          {olts
+                            ? "-- Titik baru tanpa tautan --"
+                            : "Memuat OLT..."}
+                        </option>
+                        {free.map((o) => (
+                          <option key={o.id} value={o.id}>
+                            {o.name}
+                          </option>
+                        ))}
+                      </select>
+                    );
+                  })()}
+                </div>
+              )}
 
               <div>
                 <div>

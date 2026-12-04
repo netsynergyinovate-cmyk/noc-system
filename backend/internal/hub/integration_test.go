@@ -91,7 +91,7 @@ func TestOfflineAlertFlowsFromWebhookToTheDashboard(t *testing.T) {
 	alerts, err := engine.New(engine.Options{
 		Logger:   h.hub.opts.Logger,
 		Source:   h.mgr,
-		Rules:    []engine.Rule{engine.OfflineRule{After: 100 * time.Millisecond}},
+		Rules:    []engine.Rule{engine.OfflineRule{After: 100 * time.Millisecond, Clear: time.Millisecond}},
 		Interval: 10 * time.Millisecond,
 		Sink:     func(events []engine.Event) { h.hub.PublishEvents(wire.NewEvents(events)) },
 	})

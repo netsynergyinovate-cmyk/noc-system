@@ -12,7 +12,9 @@ Handler `click` marker pelanggan, marker perangkat, dan polyline jalur: bila `pl
 ## Bukti uji
 - `tsc --noEmit -p .`: 0 error.
 - `eslint src/components/peta/map-container.tsx`: 0 error.
-- Belum diuji manual di browser (worktree tanpa `node_modules` dan tanpa server dev).
+- Docker: `docker compose build app migrator backend` sukses dari worktree (project terisolasi `peta-olt-test`, port 3011, DB baru).
+- Uji browser di `/app/peta` (OLT-UJI, ODP-UJI, PLG-UJI): mode penempatan + tipe Server/OLT, klik di atas marker OLT mengisi `-6.200000 / 106.820000` persis koordinat marker, marker ODP `-6.201000 / 106.821000`, marker pelanggan `-6.202000 / 106.823000`; panel objek tidak terbuka. Simpan OLT-BARU-UJI masuk `map_devices` (type server). Mode ubah koordinat: klik marker ODP mengisi Lat/Lng `-6.201000 / 106.821000`, panel OLT-UJI tetap.
+- Belum diuji: klik di atas jalur kabel (polyline) karena stack uji tidak punya jalur; kodenya identik dengan marker.
 
 ## Mode ubah koordinat
 Mode "ubah koordinat": pola sama (komentar lama bilang klik diteruskan ke peta, padahal tidak). Sudah diperbaiki di commit lanjutan: klik marker/jalur mengisi form koordinat lewat `setCoordDraftState`, sama seperti klik peta kosong.

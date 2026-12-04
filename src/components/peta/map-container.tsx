@@ -1310,8 +1310,13 @@ export function MapContainer() {
               fillOpacity: 0.9,
             });
 
-        marker.on("click", () => {
+        marker.on("click", (e: L.LeafletMouseEvent) => {
           if (coordEditKeyRef.current) return; // sedang ubah koordinat: klik diteruskan ke peta
+          // Marker tidak meneruskan klik ke peta; saat penempatan klik di atasnya tetap menaruh titik
+          if (placementModeRef.current) {
+            setPlacementCoords({ lat: e.latlng.lat, lng: e.latlng.lng });
+            return;
+          }
           setSelectedCustomer(c);
           setCustomerSubPanel("detail");
           setSelectedDevice(null);
@@ -1360,8 +1365,12 @@ export function MapContainer() {
           title: `${DEVICE_TYPE_STYLE[type].name}: ${d.name}${full ? ` • PENUH ${full.used}/${full.total} port` : ""}`,
         });
 
-        marker.on("click", () => {
+        marker.on("click", (e: L.LeafletMouseEvent) => {
           if (coordEditKeyRef.current) return;
+          if (placementModeRef.current) {
+            setPlacementCoords({ lat: e.latlng.lat, lng: e.latlng.lng });
+            return;
+          }
           setSelectedDevice(d);
           setSelectedCustomer(null);
           setSelectedRoute(null);
@@ -1410,8 +1419,12 @@ export function MapContainer() {
           );
         }
 
-        poly.on("click", () => {
+        poly.on("click", (e: L.LeafletMouseEvent) => {
           if (coordEditKeyRef.current) return;
+          if (placementModeRef.current) {
+            setPlacementCoords({ lat: e.latlng.lat, lng: e.latlng.lng });
+            return;
+          }
           if (parentRoute) {
             setSelectedRoute(parentRoute);
             setSelectedCustomer(null);

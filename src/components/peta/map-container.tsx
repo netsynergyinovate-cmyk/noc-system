@@ -1310,8 +1310,20 @@ export function MapContainer() {
               fillOpacity: 0.9,
             });
 
-        marker.on("click", () => {
-          if (coordEditKeyRef.current) return; // sedang ubah koordinat: klik diteruskan ke peta
+        marker.on("click", (e: L.LeafletMouseEvent) => {
+          // Marker/jalur tidak meneruskan klik ke peta; klik di atasnya tetap mengisi form koordinat atau menaruh titik
+          if (coordEditKeyRef.current) {
+            setCoordDraftState({
+              key: coordEditKeyRef.current,
+              lat: e.latlng.lat.toFixed(6),
+              lng: e.latlng.lng.toFixed(6),
+            });
+            return;
+          }
+          if (placementModeRef.current) {
+            setPlacementCoords({ lat: e.latlng.lat, lng: e.latlng.lng });
+            return;
+          }
           setSelectedCustomer(c);
           setCustomerSubPanel("detail");
           setSelectedDevice(null);
@@ -1360,8 +1372,19 @@ export function MapContainer() {
           title: `${DEVICE_TYPE_STYLE[type].name}: ${d.name}${full ? ` • PENUH ${full.used}/${full.total} port` : ""}`,
         });
 
-        marker.on("click", () => {
-          if (coordEditKeyRef.current) return;
+        marker.on("click", (e: L.LeafletMouseEvent) => {
+          if (coordEditKeyRef.current) {
+            setCoordDraftState({
+              key: coordEditKeyRef.current,
+              lat: e.latlng.lat.toFixed(6),
+              lng: e.latlng.lng.toFixed(6),
+            });
+            return;
+          }
+          if (placementModeRef.current) {
+            setPlacementCoords({ lat: e.latlng.lat, lng: e.latlng.lng });
+            return;
+          }
           setSelectedDevice(d);
           setSelectedCustomer(null);
           setSelectedRoute(null);
@@ -1410,8 +1433,19 @@ export function MapContainer() {
           );
         }
 
-        poly.on("click", () => {
-          if (coordEditKeyRef.current) return;
+        poly.on("click", (e: L.LeafletMouseEvent) => {
+          if (coordEditKeyRef.current) {
+            setCoordDraftState({
+              key: coordEditKeyRef.current,
+              lat: e.latlng.lat.toFixed(6),
+              lng: e.latlng.lng.toFixed(6),
+            });
+            return;
+          }
+          if (placementModeRef.current) {
+            setPlacementCoords({ lat: e.latlng.lat, lng: e.latlng.lng });
+            return;
+          }
           if (parentRoute) {
             setSelectedRoute(parentRoute);
             setSelectedCustomer(null);

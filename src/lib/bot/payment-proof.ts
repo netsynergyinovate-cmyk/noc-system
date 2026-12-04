@@ -84,3 +84,27 @@ export function checkProof(
     reasons.push(`nominal Rp${r.amount.toLocaleString("id-ID")} tidak sama dengan tagihan`);
   return reasons.length === 0 && invoices && paidAt ? { ok: true, invoices, paidAt } : { ok: false, reasons };
 }
+
+const rp = (n: number) => `Rp${Math.round(n).toLocaleString("id-ID")}`;
+
+/** Gagal HANYA karena nominal: bukti sah lainnya, jadi boleh digabung dengan transfer susulan / dijelaskan ke pelanggan. */
+export const amountOnly = (reasons: string[]) => reasons.length > 0 && reasons.every((r) => r.startsWith("nominal Rp"));
+
+/** Selisih ke tagihan: > 0 kurang dari tagihan tertua, < 0 lebih dari 1..n bulan yang tercakup, null = pas / tak terbaca / tanpa tagihan. */
+export function amountGap(amount: number | null, unpaid: UnpaidInvoice[]): number | null {
+  if (!amount || unpaid.length === 0) return null;
+  if (amount < unpaid[0].remaining) return unpaid[0].remaining - amount;
+  let sum = 0;
+  for (const u of unpaid) {
+    if (sum + u.remaining > amount) break;
+    sum += u.remaining;
+  }
+  return sum === amount ? null : sum - amount;
+}
+
+/** Kalimat untuk pelanggan tentang selisih nominal (angka saja, tanpa alasan internal). */
+export function gapText(paid: number, gap: number): string {
+  return gap > 0
+    ? `Transfer yang kami terima ${rp(paid)}, tagihannya ${rp(paid + gap)}, jadi masih *kurang ${rp(gap)}*. Silakan transfer kekurangannya lalu kirim buktinya di sini ya, nanti kami gabungkan otomatis.`
+    : `Transfer yang kami terima ${rp(paid)}, *lebih ${rp(-gap)}* dari tagihan ${rp(paid + gap)}. Petugas kami cek dulu ya.`;
+}

@@ -146,3 +146,19 @@ test("preset berlaku di setiap sesi dan menunjuk provision yang benar", () => {
     "channel sendiri: fault di sini tidak menghentikan pengambilan data penuh",
   );
 });
+
+test("dibaca ulang paling sering sekali sehari, bukan tiap sesi (tidak menulis modem tiap 5 menit)", () => {
+  const now = 1_760_000_123_456;
+  const day = Math.floor(now / 86400000) * 86400000;
+  const w = writes(run("DEV-A", {}, now));
+  assert.ok(w.length > 0);
+  for (const c of w) assert.equal(c.ts.value, day, c.path);
+});
+
+test("provision inform tidak lagi menyetel kredensial ConnectionRequest (bertabrakan dengan noc_acs)", () => {
+  const inform = readFileSync(
+    new URL("../docker/genieacs/config/provisions/inform.js", import.meta.url),
+    "utf8",
+  );
+  assert.doesNotMatch(inform, /declare\([^)]*ConnectionRequest/);
+});

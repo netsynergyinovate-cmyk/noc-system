@@ -1,8 +1,5 @@
-// Device ID as user name
-const username = declare("DeviceID.ID", {value: 1}).value[0]
-
-// Password will be fixed for a given device because Math.random() is seeded with device ID by default.
-const password = Math.trunc(Math.random() * Number.MAX_SAFE_INTEGER).toString(36);
+// NOC: kredensial ConnectionRequest hanya diatur provision noc-connreq. Dulu provision ini juga menyetelnya
+// (ID perangkat), bertabrakan dengan noc-connreq (noc_acs) sehingga modem ditulisi bolak-balik.
 
 const informInterval = 300;
 
@@ -14,12 +11,8 @@ const daily = Date.now(86400000);
 // (9007 Invalid parameter value), dan seluruh channel "inform" ikut gagal.
 // Nilai bawaan modem 0001-01-01 ("tanpa jam tertentu") sudah sah menurut TR-069.
 
-declare("InternetGatewayDevice.ManagementServer.ConnectionRequestUsername", {value: daily}, {value: username});
-declare("InternetGatewayDevice.ManagementServer.ConnectionRequestPassword", {value: daily}, {value: password});
 declare("InternetGatewayDevice.ManagementServer.PeriodicInformEnable", {value: daily}, {value: true});
 declare("InternetGatewayDevice.ManagementServer.PeriodicInformInterval", {value: daily}, {value: informInterval});
 
-declare("Device.ManagementServer.ConnectionRequestUsername", {value: daily}, {value: username});
-declare("Device.ManagementServer.ConnectionRequestPassword", {value: daily}, {value: password});
 declare("Device.ManagementServer.PeriodicInformEnable", {value: daily}, {value: true});
 declare("Device.ManagementServer.PeriodicInformInterval", {value: daily}, {value: informInterval});

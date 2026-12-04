@@ -414,6 +414,13 @@
       "when": 1796333888629,
       "tag": "0058_solid_lockheed",
       "breakpoints": true
+    },
+    {
+      "idx": 59,
+      "version": "7",
+      "when": 1796349390033,
+      "tag": "0059_wa_outbox_invoice_tag",
+      "breakpoints": true
     }
   ]
 }

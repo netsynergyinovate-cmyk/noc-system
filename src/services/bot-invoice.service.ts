@@ -1,5 +1,5 @@
 import "server-only";
-import { and, asc, desc, eq, gte, inArray, ne, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNotNull, ne, or, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
 import {
   botInvoiceNotices,
@@ -9,6 +9,7 @@ import {
   runsnetCustomers,
   runsnetInvoices,
   runsnetPayments,
+  waOutbox,
   waReceipts,
 } from "@/db/schema";
 import {
@@ -195,21 +196,45 @@ export async function invoiceForImageAny(invoiceCode: string) {
   return inv ? { ...inv, phones: [] } : null;
 }
 
-/** Invoice WhatsApp yang sudah terkirim (terbaru dulu), untuk halaman Billing > Invoice WhatsApp. */
-export const invoiceNoticeLogAny = (limit = 200) =>
-  db
-    .select({
-      invoiceCode: botInvoiceNotices.invoiceCode,
-      kind: botInvoiceNotices.kind,
-      phone: botInvoiceNotices.phone,
-      sentAt: botInvoiceNotices.sentAt,
-      custName: runsnetInvoices.custName,
-      amount: runsnetInvoices.amount,
-    })
-    .from(botInvoiceNotices)
-    .leftJoin(runsnetInvoices, eq(runsnetInvoices.invoiceCode, botInvoiceNotices.invoiceCode))
-    .orderBy(desc(botInvoiceNotices.sentAt))
-    .limit(limit);
+/**
+ * Log pengiriman invoice WhatsApp (terbaru dulu) untuk Billing > Log Pengiriman. Dua sumber:
+ * bot_invoice_notices (pengingat/bukti lunas otomatis RunsNet) dan wa_outbox berstatus sent yang bertanda invoice
+ * (struk Kasir, bukti transfer bot, invoice Kasir, kirim ulang struk). Antrean yang belum/gagal terkirim tidak tampil.
+ */
+export async function invoiceNoticeLogAny(limit = 200) {
+  const [notices, outbox] = await Promise.all([
+    db
+      .select({
+        invoiceCode: botInvoiceNotices.invoiceCode,
+        kind: botInvoiceNotices.kind,
+        phone: botInvoiceNotices.phone,
+        sentAt: botInvoiceNotices.sentAt,
+        custName: runsnetInvoices.custName,
+        amount: runsnetInvoices.amount,
+      })
+      .from(botInvoiceNotices)
+      .leftJoin(runsnetInvoices, eq(runsnetInvoices.invoiceCode, botInvoiceNotices.invoiceCode))
+      .orderBy(desc(botInvoiceNotices.sentAt))
+      .limit(limit),
+    db
+      .select({
+        invoiceCode: sql<string>`${waOutbox.invoiceCode}`,
+        kind: sql<NonNullable<typeof waOutbox.$inferSelect.invoiceKind>>`${waOutbox.invoiceKind}`,
+        phone: waOutbox.phone,
+        sentAt: sql<Date>`coalesce(${waOutbox.sentAt}, ${waOutbox.createdAt})`,
+        custName: sql<string | null>`coalesce(${waReceipts.custName}, ${runsnetInvoices.custName})`,
+        // coalesce(integer, numeric) = numeric: driver mengirim string, samakan dengan kolom amount lain (number).
+        amount: sql`coalesce(${waReceipts.amount}, ${runsnetInvoices.amount})`.mapWith((v) => (v == null ? null : Number(v))) as SQL<number | null>,
+      })
+      .from(waOutbox)
+      .leftJoin(waReceipts, eq(waReceipts.code, waOutbox.invoiceCode))
+      .leftJoin(runsnetInvoices, eq(runsnetInvoices.invoiceCode, waOutbox.invoiceCode))
+      .where(and(eq(waOutbox.status, "sent"), isNotNull(waOutbox.invoiceCode)))
+      .orderBy(desc(waOutbox.sentAt))
+      .limit(limit),
+  ]);
+  return [...notices, ...outbox].sort((a, b) => +new Date(b.sentAt) - +new Date(a.sentAt)).slice(0, limit);
+}
 
 export interface WaInvoiceRef {
   code?: string; // kode invoice RunsNet (runsnet_ref di Kasir)
@@ -223,7 +248,7 @@ export interface WaInvoiceRef {
  * Status disegarkan dari RunsNet dulu; bila tidak cocok dengan klaim Kasir, gambar tidak dibuat (skip + alasan)
  * supaya pelanggan tidak menerima teks "LUNAS" dengan gambar merah, atau sebaliknya.
  */
-export async function invoiceImageForWaAny(ref: WaInvoiceRef): Promise<{ code: string; base64: string } | { skip: string }> {
+export async function invoiceImageForWaAny(ref: WaInvoiceRef): Promise<{ code: string; base64: string; paid: boolean } | { skip: string }> {
   try {
     if (!(await refreshRunsnetInvoicesAny((ref.code ?? ref.custId)!)))
       console.warn("[WA INVOICE] sinkron RunsNet sedang berjalan; status invoice dari sinkron terakhir");
@@ -260,7 +285,7 @@ export async function invoiceImageForWaAny(ref: WaInvoiceRef): Promise<{ code: s
   if (ref.expect === "paid" && inv.status !== "paid") return { skip: `RunsNet belum mencatat ${inv.invoiceCode} lunas` };
   if (ref.expect === "unpaid" && inv.status === "paid") return { skip: `${inv.invoiceCode} sudah lunas di RunsNet` };
   const png = await invoiceImage(inv, { ...(await invoiceBranding()), verifyUrl: invoiceVerifyUrl(inv.invoiceCode) });
-  return { code: inv.invoiceCode, base64: Buffer.from(await png.arrayBuffer()).toString("base64") };
+  return { code: inv.invoiceCode, base64: Buffer.from(await png.arrayBuffer()).toString("base64"), paid: inv.status === "paid" };
 }
 
 /** Tagihan RunsNet yang dibayar di Kasir: tertua yang belum lunas, selain itu yang terbaru (data sinkron terakhir). */
@@ -378,7 +403,7 @@ export async function resendReceiptAny(code: string, userId: string) {
   };
   const msg = await receiptMessageForWa(r, row.phone, userId);
   const media = "skip" in msg ? undefined : { base64: msg.base64, mime: "image/png" as const, fileName: `invoice-${row.code.replace(/\//g, "-")}.png` };
-  const queued = await queueWaMessage(userId, { to: row.phone, text: msg.caption, media, ref: row.code });
+  const queued = await queueWaMessage(userId, { to: row.phone, text: msg.caption, media, ref: row.code }, { invoiceCode: row.code, invoiceKind: row.kind });
   return { ...queued, image: "skip" in msg ? msg.skip : null };
 }
 

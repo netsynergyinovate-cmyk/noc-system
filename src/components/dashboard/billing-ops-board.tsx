@@ -15,7 +15,7 @@ import { cn } from "cn";
 
 type Tab = "methods" | "queue" | "log" | "preview" | "sync-log" | "settings";
 type Method = PaymentMethod & { id: string };
-type Notice = { invoiceCode: string; kind: "reminder" | "paid"; phone: string; sentAt?: string; custName?: string | null; amount?: number | null };
+type Notice = { invoiceCode: string; kind: "reminder" | "paid" | "cashier" | "transfer"; phone: string; sentAt?: string; custName?: string | null; amount?: number | null };
 type SyncLog = { id: string; status: string; customersCount: number; invoicesCount: number; paymentsCount: number; errorMessage: string | null; startedAt: string; completedAt: string | null };
 type Settings = { source: "env" | "database"; url: string; username: string; target: string; updatedAt: string | null };
 
@@ -25,8 +25,13 @@ const time = (v: string | null | undefined) => (v ? new Date(v).toLocaleString("
 const rupiah = (n: number | null | undefined) => (n == null ? "—" : `Rp${Math.round(n).toLocaleString("id-ID")}`);
 // Nomor HP disamarkan di layar; nomor lengkap tetap ada di database.
 const maskPhone = (p: string) => (p.length > 7 ? `${p.slice(0, 5)}•••${p.slice(-3)}` : p);
-const kindBadge = (k: Notice["kind"]) =>
-  k === "paid" ? <Badge className="bg-emerald-600 text-white">Bukti lunas</Badge> : <Badge className="bg-red-600 text-white">Pengingat</Badge>;
+const KIND_BADGE: Record<Notice["kind"], [string, string]> = {
+  reminder: ["Pengingat", "bg-red-600"],
+  paid: ["Bukti lunas", "bg-emerald-600"],
+  cashier: ["Struk Kasir", "bg-emerald-600"],
+  transfer: ["Bukti transfer", "bg-sky-600"],
+};
+const kindBadge = (k: Notice["kind"]) => <Badge className={`${KIND_BADGE[k][1]} text-white`}>{KIND_BADGE[k][0]}</Badge>;
 
 async function api<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, { cache: "no-store", ...init, headers: { "Content-Type": "application/json", ...init?.headers } });
@@ -211,7 +216,7 @@ function NoticeTable({ rows, sent, onView }: { rows: Notice[]; sent: boolean; on
         </thead>
         <tbody className="divide-y">
           {rows.map((n) => (
-            <tr key={`${n.invoiceCode}|${n.kind}|${n.phone}`}>
+            <tr key={`${n.invoiceCode}|${n.kind}|${n.phone}|${n.sentAt ?? ""}`}>
               {sent && <td className={cn(cell, "whitespace-nowrap text-muted-foreground")}>{time(n.sentAt)}</td>}
               <td className={cn(cell, "font-mono text-xs")}>{n.invoiceCode}</td>
               {sent && <td className={cell}>{n.custName ?? "—"}</td>}
@@ -219,10 +224,13 @@ function NoticeTable({ rows, sent, onView }: { rows: Notice[]; sent: boolean; on
               <td className={cn(cell, "font-mono text-xs")}>{maskPhone(n.phone)}</td>
               {sent && <td className={cn(cell, "text-right tabular-nums")}>{rupiah(n.amount)}</td>}
               <td className={cn(cell, "text-right")}>
-                <Button type="button" variant="ghost" size="sm" onClick={() => onView(n.invoiceCode)}>
-                  <Eye className="size-4" aria-hidden />
-                  Lihat
-                </Button>
+                {/* Kode struk Kasir bukan invoice RunsNet: pratinjau gambarnya tidak ada. */}
+                {n.kind !== "cashier" && (
+                  <Button type="button" variant="ghost" size="sm" onClick={() => onView(n.invoiceCode)}>
+                    <Eye className="size-4" aria-hidden />
+                    Lihat
+                  </Button>
+                )}
               </td>
             </tr>
           ))}

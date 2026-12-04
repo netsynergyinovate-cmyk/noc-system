@@ -14,6 +14,9 @@ export const waOutbox = pgTable(
     mediaMime: text("media_mime"),
     fileName: text("file_name"),
     ref: text("ref"), // nomor referensi milik pengirim (mis. nomor nota kasir)
+    // Pesan invoice/bukti bayar (diisi pengirim di NOC): sumber Log Pengiriman di halaman Billing. Null = pesan biasa.
+    invoiceCode: text("invoice_code"),
+    invoiceKind: text("invoice_kind").$type<"reminder" | "paid" | "cashier" | "transfer">(),
     status: text("status").$type<"pending" | "sent" | "failed">().default("pending").notNull(),
     attempts: integer("attempts").default(0).notNull(),
     error: text("error"),
@@ -26,6 +29,7 @@ export const waOutbox = pgTable(
   (table) => [
     index("wa_outbox_pending_idx").on(table.status, table.createdAt),
     check("wa_outbox_status_check", sql`${table.status} in ('pending', 'sent', 'failed')`),
+    check("wa_outbox_invoice_kind_check", sql`${table.invoiceKind} is null or ${table.invoiceKind} in ('reminder', 'paid', 'cashier', 'transfer')`),
   ],
 );
 

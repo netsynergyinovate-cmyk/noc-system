@@ -2,8 +2,9 @@ package engine
 
 import "time"
 
-// DefaultOfflineAfter adalah batas pelanggan dianggap offline lama (PRD: 30 detik).
-const DefaultOfflineAfter = 30 * time.Second
+// DefaultOfflineAfter adalah batas pelanggan dianggap offline lama: 5 menit, sama
+// dengan batas notifikasi WA (PRD awal 30 detik terlalu banyak alert putus sesaat).
+const DefaultOfflineAfter = 5 * time.Minute
 
 // OfflineRule menandai pelanggan yang terputus lebih lama dari After. Pelanggan
 // yang hanya terputus sebentar lalu tersambung lagi tidak pernah menjadi event,
@@ -12,7 +13,14 @@ type OfflineRule struct {
 	// After adalah lama terputus sebelum menjadi gangguan; 0 memakai
 	// DefaultOfflineAfter.
 	After time.Duration
+	// Clear adalah lama pelanggan harus terus online sebelum alert ditutup;
+	// 0 memakai DefaultOfflineClear. Listrik mati-hidup tetap satu kejadian.
+	Clear time.Duration
 }
+
+// DefaultOfflineClear: modem butuh ±1-2 menit untuk tersambung lagi, jadi pulih
+// yang kurang dari ini dan putus lagi dianggap kejadian yang sama.
+const DefaultOfflineClear = 3 * time.Minute
 
 // Name mengenali aturan di log.
 func (OfflineRule) Name() string { return "offline" }
@@ -24,6 +32,10 @@ func (r OfflineRule) Evaluate(obs Observation, now time.Time) []Condition {
 	after := r.After
 	if after <= 0 {
 		after = DefaultOfflineAfter
+	}
+	clear := r.Clear
+	if clear <= 0 {
+		clear = DefaultOfflineClear
 	}
 	var conds []Condition
 	for _, c := range obs.Customers {
@@ -37,6 +49,7 @@ func (r OfflineRule) Evaluate(obs Observation, now time.Time) []Condition {
 			RouterID:   c.RouterID,
 			CustomerID: c.ID,
 			For:        after,
+			Clear:      clear,
 			Since:      c.StatusSince,
 			Detail: map[string]any{
 				"name":          c.Name,

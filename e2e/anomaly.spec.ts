@@ -150,7 +150,7 @@ test.describe("data anomali tiruan", () => {
     );
     // Offline: lamanya tidak ikut di keterangan (ia bertambah tiap detik dan
     // ditampilkan di kolom status), jadi sama untuk yang aktif maupun selesai.
-    const offline = "Tidak ada sesi PPPoE (batas 30 detik)";
+    const offline = "Tidak ada sesi PPPoE (batas 5 menit)";
     expect(
       text({ kind: "offline", measured: null, startedAt: NOW - 300 }),
     ).toBe(offline);

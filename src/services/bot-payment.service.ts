@@ -151,7 +151,7 @@ async function settle(claimId: string, c: Customer, phone: string, r: ReceiptRea
     text: receipt.caption,
     media: "base64" in receipt ? { base64: receipt.base64, mime: "image/png", fileName: `bukti-lunas-${receipt.code}.png` } : undefined,
     ref: `proof:${claimId}`,
-  });
+  }, { invoiceCode: check.invoices[0], invoiceKind: "transfer" });
   return {
     done: true,
     text: `✅ Terima kasih banyak, Kak ${c.name}! Pembayaran ${rupiah(paid)} sudah kami cek dan *cocok*.\n🧾 Bukti lunasnya kami kirim sebentar lagi ya. 🙏`,

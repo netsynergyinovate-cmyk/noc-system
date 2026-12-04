@@ -57,6 +57,10 @@ type Condition struct {
 	// For adalah berapa lama kondisi harus terus benar sebelum dianggap
 	// gangguan. Gangguan yang hilang sebelum itu tidak pernah menjadi event.
 	For time.Duration
+	// Clear, bila diisi, adalah berapa lama kondisi harus terus hilang sebelum
+	// gangguan dianggap selesai. Kondisi yang muncul lagi dalam masa itu tetap
+	// satu gangguan (mis. listrik mati-hidup), bukan alert baru tiap kedipan.
+	Clear time.Duration
 	// Since, bila diisi, adalah kapan kondisi mulai benar menurut data (mis.
 	// kapan pelanggan putus), bukan kapan engine pertama melihatnya. Dengan
 	// ini hitungan durasi tetap benar setelah backend dinyalakan ulang.
@@ -85,6 +89,9 @@ type Event struct {
 	Time      time.Time
 	StartedAt time.Time
 	Detail    map[string]any
+	// Flaps adalah berapa kali gangguan hilang lalu muncul lagi dalam masa Clear;
+	// hanya terisi pada event selesai.
+	Flaps int
 }
 
 // Duration adalah lama gangguan; untuk gangguan yang masih aktif, sampai Time.
@@ -113,6 +120,8 @@ type tracked struct {
 	startedAt time.Time // saat gangguan dimulai (Since, atau pertama kali terlihat)
 	firing    bool
 	eventID   string
+	missing   time.Time // sejak kapan kondisi hilang saat masih firing (masa Clear)
+	flaps     int
 }
 
 // Engine membandingkan kondisi tiap evaluasi dengan evaluasi sebelumnya dan
@@ -215,6 +224,10 @@ func (e *Engine) advance(current map[string]Condition, now time.Time) []Event {
 			e.tracked[key] = t
 		}
 		t.cond = cond
+		if !t.missing.IsZero() { // muncul lagi dalam masa Clear: gangguan yang sama
+			t.missing = time.Time{}
+			t.flaps++
+		}
 		if !t.firing && now.Sub(t.startedAt) >= cond.For {
 			t.firing = true
 			e.counter++
@@ -229,10 +242,22 @@ func (e *Engine) advance(current map[string]Condition, now time.Time) []Event {
 			continue
 		}
 		t := e.tracked[key]
+		if t.firing && t.cond.Clear > 0 {
+			if t.missing.IsZero() {
+				t.missing = now
+			}
+			if now.Sub(t.missing) < t.cond.Clear {
+				continue // masih masa tunggu: belum dianggap selesai
+			}
+		}
 		delete(e.tracked, key)
 		if t.firing {
-			events = append(events, t.event(now, false))
-			e.opts.Logger.Info("gangguan selesai", "kind", t.cond.Kind, "key", key, "lama", now.Sub(t.startedAt).Round(time.Second).String())
+			end := now
+			if !t.missing.IsZero() {
+				end = t.missing // selesai sejak benar-benar pulih, bukan sejak masa tunggu habis
+			}
+			events = append(events, t.event(end, false))
+			e.opts.Logger.Info("gangguan selesai", "kind", t.cond.Kind, "key", key, "lama", end.Sub(t.startedAt).Round(time.Second).String(), "kedip", t.flaps)
 		}
 		// Kondisi yang hilang sebelum For terpenuhi dibuang tanpa event.
 	}
@@ -251,6 +276,7 @@ func (t *tracked) event(now time.Time, active bool) Event {
 		Time:       now,
 		StartedAt:  t.startedAt,
 		Detail:     maps.Clone(t.cond.Detail),
+		Flaps:      t.flaps,
 	}
 }
 

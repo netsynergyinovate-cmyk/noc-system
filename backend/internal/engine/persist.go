@@ -48,8 +48,10 @@ FROM (SELECT 1) one
 LEFT JOIN routers r ON r.id = $2::uuid
 LEFT JOIN customers c ON c.id = $3::uuid`
 
+// $6 = berapa kali gangguan hilang-muncul (listrik mati-hidup) dalam satu kejadian.
 const resolveSQL = `UPDATE alerts SET status = 'resolved', ended_at = $4, end_time_source = 'poll',
-  end_time_uncertainty_seconds = $5, updated_at = now()
+  end_time_uncertainty_seconds = $5, updated_at = now(),
+  detail = CASE WHEN $6::int > 0 THEN detail || jsonb_build_object('flaps', $6::int) ELSE detail END
 WHERE status = 'active' AND type = $1 AND router_id IS NOT DISTINCT FROM $2::uuid
   AND customer_id IS NOT DISTINCT FROM $3::uuid AND ` + engineSource
 
@@ -255,7 +257,7 @@ func (w *AlertWriter) annotateCause(ctx context.Context, e Event) {
 
 func (w *AlertWriter) end(ctx context.Context, e Event) error {
 	_, err := w.db.Exec(ctx, resolveSQL,
-		e.Kind, nullable(e.RouterID), nullable(e.CustomerID), e.Time.UTC(), pollSeconds[e.Kind])
+		e.Kind, nullable(e.RouterID), nullable(e.CustomerID), e.Time.UTC(), pollSeconds[e.Kind], e.Flaps)
 	return err
 }
 

@@ -151,7 +151,7 @@ test.describe("kartu aturan", () => {
       "Rx ONU di bawah -25 dBm (bukan CCQ)",
     );
     await expect(card(page, "offline").getByTestId("rule-sentence")).toHaveText(
-      "Pelanggan terputus lebih dari 30 detik",
+      "Pelanggan terputus lebih dari 5 menit",
     );
     // Hint: bawaan, rentang, dan arah alert.
     await expect(card(page, "cpu")).toContainText("Bawaan: 85%.");
@@ -176,7 +176,7 @@ test.describe("kartu aturan", () => {
     ).toHaveValue("-25");
     await expect(
       card(page, "offline").getByLabel("Lama terputus sebelum alert (detik)"),
-    ).toHaveValue("30");
+    ).toHaveValue("300");
 
     // Tanpa perubahan: tiga tombol halaman tidak berlaku dan menulis alasannya.
     await expectBlocked(saveButton(page), true);
@@ -423,7 +423,7 @@ test.describe("menyimpan", () => {
       "Beban router tinggi: durasi 3 menit menjadi 5 menit",
       "Error pada port: durasi 1 menit menjadi 90 detik",
       "Sinyal optik lemah: ambang -25 dBm menjadi -27,5 dBm",
-      "Pelanggan offline: durasi 30 detik menjadi 2 menit",
+      "Pelanggan offline: durasi 5 menit menjadi 2 menit",
     ]);
     const json = await storedJson(page);
     expect(json.optical.threshold).toBe(-27.5);
@@ -899,7 +899,7 @@ test.describe("pengaturan lama di peramban", () => {
     cpu: ["85", "180"],
     port: ["20", "60"],
     optical: ["-25", ""],
-    offline: ["", "30"],
+    offline: ["", "300"],
   } as const;
 
   async function expectDefaults(page: Page) {

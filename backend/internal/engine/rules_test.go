@@ -12,7 +12,7 @@ func offlineEngine(t *testing.T, mgr *state.Manager, after time.Duration) *Engin
 	engine, err := New(Options{
 		Logger: quietLogger(),
 		Source: mgr,
-		Rules:  []Rule{OfflineRule{After: after}},
+		Rules:  []Rule{OfflineRule{After: after, Clear: time.Second}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -92,12 +92,65 @@ func TestOfflineAlertLifecycleAgainstTheStateManager(t *testing.T) {
 
 	clock = at(100)
 	_, _ = mgr.SetOnline("budi", true)
-	ended := engine.Evaluate(at(100))
+	engine.Evaluate(at(100)) // masa tunggu Clear (1 dtk) dimulai
+	ended := engine.Evaluate(at(101))
 	if len(ended) != 1 || ended[0].Active || ended[0].ID != events[0].ID || ended[0].Duration() != 90*time.Second {
 		t.Fatalf("selesai = %+v, want event selesai dengan ID sama dan lama 90 detik", ended)
 	}
 	if siti := engine.Active(); len(siti) != 0 {
 		t.Errorf("Active() = %+v, want kosong", siti)
+	}
+}
+
+// Listrik mati-hidup: putus, pulih sebentar, putus lagi harus tetap SATU kejadian
+// (satu event mulai, satu event selesai) dan dihitung kedipannya.
+func TestPowerFlappingIsOneIncident(t *testing.T) {
+	clock := t0
+	mgr := state.NewManager(state.WithClock(func() time.Time { return clock }))
+	_ = mgr.UpsertRouter(state.Router{ID: "r1", Active: true})
+	_ = mgr.UpsertCustomer(state.Customer{ID: "c1", PPPoEUsername: "budi", RouterID: "r1", IsOnline: true})
+	engine, err := New(Options{
+		Logger: quietLogger(), Source: mgr,
+		Rules: []Rule{OfflineRule{After: 30 * time.Second}}, // Clear bawaan 3 menit
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	set := func(sec int, online bool) []Event {
+		clock = at(sec)
+		_, _ = mgr.SetOnline("budi", online)
+		return engine.Evaluate(at(sec))
+	}
+
+	set(0, false)
+	started := set(40, false)
+	if len(started) != 1 || !started[0].Active {
+		t.Fatalf("mulai = %+v, want satu event mulai", started)
+	}
+	// Dua kali pulih sebentar (< 3 menit) lalu putus lagi: tidak ada event baru.
+	for _, step := range []struct {
+		sec    int
+		online bool
+	}{{60, true}, {120, false}, {150, true}, {200, false}, {300, false}} {
+		if ev := set(step.sec, step.online); len(ev) != 0 {
+			t.Fatalf("detik %d: %+v, want tanpa event selama kedipan", step.sec, ev)
+		}
+	}
+	if len(engine.Active()) != 1 {
+		t.Fatalf("Active() = %d, want 1 kejadian", len(engine.Active()))
+	}
+
+	// Pulih dan bertahan online penuh 3 menit: selesai sekali, dihitung dari saat pulih.
+	set(310, true)
+	if ev := set(309+179, true); len(ev) != 0 {
+		t.Fatalf("masa tunggu belum habis: %+v", ev)
+	}
+	ended := set(310+180, true)
+	if len(ended) != 1 || ended[0].Active || ended[0].ID != started[0].ID {
+		t.Fatalf("selesai = %+v, want satu event selesai ber-ID sama", ended)
+	}
+	if ended[0].Time != at(310) || ended[0].Flaps != 2 {
+		t.Errorf("Time = %v Flaps = %d, want detik 310 dan 2 kedipan", ended[0].Time, ended[0].Flaps)
 	}
 }
 

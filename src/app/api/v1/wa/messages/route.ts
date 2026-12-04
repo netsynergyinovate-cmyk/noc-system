@@ -23,7 +23,13 @@ export function POST(request: Request) {
     if (img && "skip" in img && !input.text) throw new ApiError(422, "INVOICE_IMAGE_SKIPPED", img.skip);
     const media = img && !("skip" in img) ? { base64: img.base64, mime: "image/png" as const, fileName: `invoice-${img.code.replace(/\//g, "-")}.png` } : undefined;
     const together = media && [...(input.text ?? "")].length <= CAPTION_MAX;
-    const data = input.text || input.media || together ? await queueWaMessage(session.user.id, together ? { ...input, media } : input) : null;
+    // Pesan pertama membawa penanda invoice (log Billing); gambar terpisah (caption > 1024) tidak, supaya tidak ganda.
+    const tag = receipt
+      ? { invoiceCode: receipt.code, invoiceKind: receipt.kind }
+      : img && "paid" in img
+        ? { invoiceCode: img.code, invoiceKind: img.paid ? ("paid" as const) : ("reminder" as const) }
+        : undefined;
+    const data = input.text || input.media || together ? await queueWaMessage(session.user.id, together ? { ...input, media } : input, tag) : null;
     const image = !img
       ? null
       : "skip" in img

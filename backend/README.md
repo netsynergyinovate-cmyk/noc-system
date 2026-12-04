@@ -521,7 +521,7 @@ tabel `network_logs` dan event rule engine, dengan isian waktu dan lokasi yang w
 
 - `startedAt` dan `detectedAt` adalah **detik epoch bilangan bulat** (bukan milidetik,
   bukan teks), sama dengan `startedAt`/`time` pada event WebSocket. `detectedAt` =
-  `startedAt` + lama yang disyaratkan aturan (30 detik untuk offline dan antrean, 3 menit
+  `startedAt` + lama yang disyaratkan aturan (5 menit untuk offline, 30 detik untuk antrean, 3 menit
   untuk CPU, dst.); selama itu belum ada alert.
 - `timeSource` memberi tahu dari mana `startedAt` berasal: `event` bila dicatat router
   sendiri (webhook PPP atau syslog), `poll` bila backend baru mengetahuinya lewat
@@ -936,7 +936,7 @@ gangguan memakai `id` yang sama.
 - `Engine.Active()` mengembalikan gangguan yang sedang berlangsung (untuk daftar
   alert aktif nanti).
 
-**Aturan yang ada:** `OfflineRule` (pelanggan offline lebih dari 30 detik),
+**Aturan yang ada:** `OfflineRule` (pelanggan offline lebih dari 5 menit),
 `RouterUnreachableRule`, `QueueRule` (rasio queue per pelanggan lebih dari 95%),
 `CpuRule` (CPU >85%; pembacaan `Resource.At` yang lebih tua dari 1 menit
 diabaikan), `OpticalRule`, `PortRule` (kenaikan `rx-error`+`tx-error` antarmuka

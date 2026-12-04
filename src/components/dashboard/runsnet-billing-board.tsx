@@ -1,7 +1,26 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { AlertTriangle, Eye, EyeOff, ExternalLink, FileText, ImageIcon, RefreshCw, Search, Users, Wallet } from "lucide-react";
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Circle,
+  Database,
+  Eye,
+  EyeOff,
+  ExternalLink,
+  FileText,
+  ImageIcon,
+  Loader2,
+  LogIn,
+  Network,
+  RefreshCw,
+  Search,
+  Users,
+  Wallet,
+  XCircle,
+  type LucideIcon,
+} from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -11,7 +30,92 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import {
+  runsnetSyncSteps,
+  type RunsnetSyncStepEvent,
+  type RunsnetSyncStepId,
+  type RunsnetSyncStreamLine,
+} from "@/lib/dashboard/runsnet-sync-steps";
 import { cn } from "cn";
+
+type SyncSteps = Partial<Record<RunsnetSyncStepId, Omit<RunsnetSyncStepEvent, "step">>>;
+
+const stepIcons: Record<RunsnetSyncStepId, LucideIcon> = {
+  login: LogIn,
+  customers: Users,
+  invoices: FileText,
+  payments: Wallet,
+  save: Database,
+  sessions: Network,
+};
+
+/** Kemajuan sinkron manual: tiap tahap dari stream server (menunggu / berjalan / selesai / gagal) + bar. */
+function SyncProgress({ steps, running }: { steps: SyncSteps; running: boolean }) {
+  const done = runsnetSyncSteps.filter((s) => steps[s.id]?.status === "done").length;
+  const failed = runsnetSyncSteps.some((s) => steps[s.id]?.status === "error");
+  const pct = Math.round((done / runsnetSyncSteps.length) * 100);
+  return (
+    <div className="rounded-xl border bg-card p-4" data-testid="runsnet-sync-progress">
+      <div className="mb-2 flex items-center justify-between text-sm">
+        <span className="font-medium">{running ? "Sinkron RunsNet berjalan…" : failed ? "Sinkron RunsNet gagal" : "Sinkron RunsNet selesai"}</span>
+        <span className="tabular-nums text-muted-foreground">
+          {done}/{runsnetSyncSteps.length} langkah
+        </span>
+      </div>
+      <div
+        role="progressbar"
+        aria-label="Kemajuan sinkron RunsNet"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={pct}
+        className="h-2 overflow-hidden rounded-full bg-muted"
+      >
+        <div
+          className={cn("h-full rounded-full transition-[width] duration-500 motion-reduce:transition-none", failed ? "bg-destructive" : "bg-primary")}
+          style={{ width: `${pct}%` }}
+        />
+      </div>
+      <ol className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+        {runsnetSyncSteps.map((s) => {
+          const st = steps[s.id];
+          const Icon = stepIcons[s.id];
+          const label = !st ? "menunggu" : st.status === "running" ? "berjalan" : st.status === "done" ? "selesai" : "gagal";
+          return (
+            <li
+              key={s.id}
+              className={cn(
+                "flex items-start gap-2 rounded-lg border px-3 py-2 text-sm",
+                !st && "text-muted-foreground",
+                st?.status === "running" && "border-primary/60",
+                st?.status === "error" && "border-destructive/60",
+              )}
+            >
+              <Icon className="mt-0.5 size-4 shrink-0" aria-hidden />
+              <span className="min-w-0 flex-1">
+                <span className="block">{s.label}</span>
+                {st?.detail && (
+                  <span className={cn("block text-xs break-words", st.status === "error" ? "text-destructive" : "text-muted-foreground")}>
+                    {st.detail}
+                  </span>
+                )}
+              </span>
+              <span className="sr-only">{label}</span>
+              {!st ? (
+                <Circle className="mt-0.5 size-4 shrink-0" aria-hidden />
+              ) : st.status === "running" ? (
+                <Loader2 className="mt-0.5 size-4 shrink-0 animate-spin text-primary motion-reduce:animate-none" aria-hidden />
+              ) : st.status === "done" ? (
+                <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-success" aria-hidden />
+              ) : (
+                <XCircle className="mt-0.5 size-4 shrink-0 text-destructive" aria-hidden />
+              )}
+            </li>
+          );
+        })}
+      </ol>
+    </div>
+  );
+}
 
 interface RunsnetOverview {
   availablePeriods: string[];
@@ -215,6 +319,7 @@ export function RunsnetBillingBoard() {
   const [payments, setPayments] = useState<PaymentItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
+  const [syncSteps, setSyncSteps] = useState<SyncSteps | null>(null);
   const [feedback, setFeedback] = useState<{
     ok: boolean;
     text: string;
@@ -299,17 +404,34 @@ export function RunsnetBillingBoard() {
   async function sync() {
     setSyncing(true);
     setFeedback(null);
+    setSyncSteps({});
     try {
       const res = await fetch("/api/billing/runsnet/sync", { method: "POST" });
-      const json: { ok?: boolean; message?: string; error?: string } | null =
-        await res.json().catch(() => null);
-      const ok = res.ok && json?.ok === true;
-      setFeedback({
-        ok,
-        text: ok
-          ? (json?.message ?? "Sinkronisasi selesai.")
-          : (json?.error ?? "Sinkronisasi gagal."),
-      });
+      // Ditolak sebelum sinkron dimulai (sesi/izin/origin): jawaban JSON biasa, bukan stream.
+      if (!res.ok || !res.body || !res.headers.get("content-type")?.includes("ndjson")) {
+        const json: { error?: string | { message?: string } } | null = await res.json().catch(() => null);
+        const e = json?.error;
+        throw new Error((typeof e === "string" ? e : e?.message) ?? `Sinkronisasi gagal (HTTP ${res.status}).`);
+      }
+      const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+      let buf = "";
+      let end: RunsnetSyncStreamLine | null = null;
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += value;
+        const lines = buf.split("\n");
+        buf = lines.pop() ?? "";
+        for (const raw of lines) {
+          if (!raw.trim()) continue;
+          const line = JSON.parse(raw) as RunsnetSyncStreamLine;
+          if (line.type === "step") setSyncSteps((p) => ({ ...p, [line.step]: { status: line.status, detail: line.detail } }));
+          else end = line;
+        }
+      }
+      if (!end) throw new Error("Koneksi terputus sebelum sinkron selesai; lihat hasilnya di Riwayat Sinkron.");
+      const ok = end.type === "done";
+      setFeedback({ ok, text: end.type === "done" ? end.message : end.error });
       if (ok) setRefreshKey((k) => k + 1);
     } catch (e) {
       setFeedback({
@@ -457,6 +579,8 @@ export function RunsnetBillingBoard() {
         </div>
       </div>
 
+      {syncSteps && <SyncProgress steps={syncSteps} running={syncing} />}
+
       {feedback && (
         <p
           role={feedback.ok ? "status" : "alert"}
@@ -489,7 +613,7 @@ export function RunsnetBillingBoard() {
       {/* Daftar */}
       <div className="rounded-xl border bg-card">
         <div className="flex flex-wrap items-center gap-3 border-b px-3 py-2">
-          <div role="tablist" className="flex gap-1">
+          <div role="tablist" className="flex flex-wrap gap-1">
             {tabs.map((t) => (
               <button
                 key={t.id}

@@ -222,6 +222,10 @@ terpandu (tombol hapus per nomor, tombol tambah lalu ketik nomor, ✖️ Batal).
 - `patches/patch_noc_keyboard.py <path __init__.py plugin noc> write` — keyboard Telegram + tombol Pengaturan.
 - `patches/patch_noc_offline_5min.py` — notifikasi pelanggan offline hanya bila putus >= 5 menit (kedipan singkat tidak
   diumumkan/diverifikasi, jadi juga tanpa kabar pulih); durasi pakai jam mulai 60 menit ("1 jam 15 mnt").
+- `patches/patch_noc_kesimpulan_tunggal.py` (setelah patch 5 menit) — satu kesimpulan tanpa "atau" dan judul per jenis:
+  Loss (OLT LOS / redaman terakhir < -27 dBm), Offline (ONU mati, redaman terakhir normal = modem dicabut), Gangguan
+  (ONU online tapi PPPoE putus: isolir / modem hang / PPPoE gagal; jalur bersama PON). Redaman terakhir dicatat notifier
+  (`noc_notify.json` kunci `rx`) karena OLT HSGQ mengosongkan Rx saat ONU offline.
 - Plugin `noc`: notifikasi "Server NOC tidak terjangkau" baru dikirim bila mati >= 5 menit (`_NOC_DOWN_AFTER_S`).
 - `.env` Hermes: `WHATSAPP_DM_POLICY=pairing`, `GATEWAY_ALLOW_ALL_USERS=false`.
 - Skill `noc/noc-data-api` + `noc-pelanggan` (`/opt/data/skills`): kunci `NOC_API_KEY` read-write (akun developer), jadi

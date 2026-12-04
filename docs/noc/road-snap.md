@@ -62,3 +62,29 @@ curl -s -X POST http://127.0.0.1:3001/api/snap -H "Authorization: Bearer noc_...
 - Koordinat dikirim polos di URL OSRM. Rute ratusan titik aman; bila OSRM menolak
   URL sangat panjang (mendekati 2000 titik), hasilnya `snapped:false`, bukan error.
 - Hanya data Sumatra. Titik di luar pulau selalu `snapped:false`.
+
+## Produksi (Coolify)
+
+`compose.coolify.yaml` punya layanan `osrm` (jaringan internal, tanpa port publik) dan app memakai
+`OSRM_BASE_URL=http://osrm:5000`. Data tidak ikut image: kontainer `osrm` MENUNGGU berkas
+`<region>-latest.osrm.mldgr` di volume `noc-osrm-data` (tanpa crash-loop). Sebelum data ada, snap
+jatuh ke garis lurus (`snapped:false`), sama seperti kalau OSRM mati.
+
+Penyiapan sekali, di server (butuh `curl`, Docker, ±4 GB RAM sementara, 1 CPU; skrip memberi batas
+`--memory=4g --cpus=1` dan `nice` supaya layanan lain aman):
+
+```bash
+scp scripts/osrm-server-prepare.sh USER@HOST:/tmp/
+ssh USER@HOST "sh /tmp/osrm-server-prepare.sh"
+```
+
+Skrip mengunduh `sumatra-latest.osm.pbf` di host (image OSRM tidak punya curl), mengolahnya dengan
+profil `foot` ke volume, lalu layanan `osrm` menyala sendiri dalam ≤ 30 detik. Wilayah lain:
+`OSRM_REGION` dan `OSRM_PBF_URL`. Memperbarui data: jalankan skrip lagi, lalu restart kontainer `osrm`.
+
+Jalur yang SUDAH tersimpan tidak berubah sendiri: geometri disimpan saat segmen dibuat. Rapikan ulang
+lewat "Edit segmen" (panel jalur menandai segmen yang belum menempel).
+
+Cek: `docker logs <kontainer osrm>` harus berakhir "running and waiting for requests", dan log app
+tidak lagi memuat `[snap] OSRM tidak bisa dihubungi`. Skrip diuji dengan data Monaco (alur dan nama
+berkas sama dengan Sumatra); data Sumatra penuh belum diolah di server ini.

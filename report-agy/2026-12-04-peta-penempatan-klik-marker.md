@@ -14,5 +14,5 @@ Handler `click` marker pelanggan, marker perangkat, dan polyline jalur: bila `pl
 - `eslint src/components/peta/map-container.tsx`: 0 error.
 - Belum diuji manual di browser (worktree tanpa `node_modules` dan tanpa server dev).
 
-## Batas
-Mode "ubah koordinat" punya pola serupa (komentar bilang klik diteruskan ke peta, padahal tidak), tidak diubah di sini.
+## Mode ubah koordinat
+Mode "ubah koordinat": pola sama (komentar lama bilang klik diteruskan ke peta, padahal tidak). Sudah diperbaiki di commit lanjutan: klik marker/jalur mengisi form koordinat lewat `setCoordDraftState`, sama seperti klik peta kosong.

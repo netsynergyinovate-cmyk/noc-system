@@ -1311,8 +1311,15 @@ export function MapContainer() {
             });
 
         marker.on("click", (e: L.LeafletMouseEvent) => {
-          if (coordEditKeyRef.current) return; // sedang ubah koordinat: klik diteruskan ke peta
-          // Marker tidak meneruskan klik ke peta; saat penempatan klik di atasnya tetap menaruh titik
+          // Marker/jalur tidak meneruskan klik ke peta; klik di atasnya tetap mengisi form koordinat atau menaruh titik
+          if (coordEditKeyRef.current) {
+            setCoordDraftState({
+              key: coordEditKeyRef.current,
+              lat: e.latlng.lat.toFixed(6),
+              lng: e.latlng.lng.toFixed(6),
+            });
+            return;
+          }
           if (placementModeRef.current) {
             setPlacementCoords({ lat: e.latlng.lat, lng: e.latlng.lng });
             return;
@@ -1366,7 +1373,14 @@ export function MapContainer() {
         });
 
         marker.on("click", (e: L.LeafletMouseEvent) => {
-          if (coordEditKeyRef.current) return;
+          if (coordEditKeyRef.current) {
+            setCoordDraftState({
+              key: coordEditKeyRef.current,
+              lat: e.latlng.lat.toFixed(6),
+              lng: e.latlng.lng.toFixed(6),
+            });
+            return;
+          }
           if (placementModeRef.current) {
             setPlacementCoords({ lat: e.latlng.lat, lng: e.latlng.lng });
             return;
@@ -1420,7 +1434,14 @@ export function MapContainer() {
         }
 
         poly.on("click", (e: L.LeafletMouseEvent) => {
-          if (coordEditKeyRef.current) return;
+          if (coordEditKeyRef.current) {
+            setCoordDraftState({
+              key: coordEditKeyRef.current,
+              lat: e.latlng.lat.toFixed(6),
+              lng: e.latlng.lng.toFixed(6),
+            });
+            return;
+          }
           if (placementModeRef.current) {
             setPlacementCoords({ lat: e.latlng.lat, lng: e.latlng.lng });
             return;

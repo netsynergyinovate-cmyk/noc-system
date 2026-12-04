@@ -45,3 +45,16 @@ Kasus produksi (pelanggan …2288, jam WIB):
   dari `unpaid`, dan klaim lama yang tertinggal `review` bisa ikut terjumlah dengan transfer bulan berikutnya dalam
   7 hari itu. Petugas tetap mendapat catatan "digabung".
 - Kasus Murniati sendiri sudah dilunasi kasir (Rp250.000); selisih Rp50.000 perlu dicek manual.
+
+## Deploy (2026-12-04)
+- PR #45 merged (85fe79f), build-images + deploy sukses. App aktif dibangun 01:54 UTC dan berisi `lastProof`.
+  `POST /api/bot/payment-proof` dan `/api/bot/history` tanpa key → 401.
+- `soul.md` disalin ke Hermes (cadangan `soul.md.bak-20261204-bukti`), md5 sama dengan repo (`df85ec57…`).
+  Hermes direstart, bridge WA `"status":"connected"` setelah 30 dtk.
+- Kasir PR kasir#20 merged (1a30cf3), Vercel Production sukses.
+- PR #43 (b75839a) & #44 (953bd73) merged. Keduanya sudah dipasang manual di server sebelumnya. Deploy 953bd73 sukses
+  tetapi container tetap dari image 01:54. Isi runtime sama, karena #43/#44 tidak mengubah kode app/backend, dan
+  provision GenieACS disimpan di Mongo, bukan di image. Mongo dicek: `noc-connreq` versi harian, `inform` tanpa
+  kredensial ConnectionRequest.
+- Catatan: deploy Coolify menjalankan ulang SEMUA container stack (app, backend, postgres, genieacs, mongo), sehingga
+  dashboard/bot terhenti ±1–2 menit. Volume data utuh. Sesi PPPoE/ONU tidak tersentuh.

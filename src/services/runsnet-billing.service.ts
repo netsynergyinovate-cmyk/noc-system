@@ -12,6 +12,7 @@ import {
 } from "@/db/schema";
 import { desc, eq, getTableColumns, sql } from "drizzle-orm";
 import { resolveRunsnetConfig, runsnetEnvConfig, type RunsnetConfig } from "./runsnet-settings.service";
+import type { RunsnetSyncStepEvent, RunsnetSyncStepId } from "@/lib/dashboard/runsnet-sync-steps";
 
 // Akun RunsNet dari Pengaturan (billing_credentials) atau env; dibaca ulang tiap login supaya perubahan di
 // halaman Billing langsung dipakai. Semua request scraper memakai `cfg` milik login terakhir.
@@ -504,18 +505,30 @@ const runsnetSyncLock = globalThis as typeof globalThis & {
 /**
  * Eksekusi Sinkronisasi Penuh RunsNet ke Database PostgreSQL. Satu sinkron pada satu waktu.
  */
-export async function runRunsnetSync() {
+export async function runRunsnetSync(onStep?: (e: RunsnetSyncStepEvent) => void) {
   if (runsnetSyncLock.nocRunsnetSyncing)
     throw new Error("Sinkron RunsNet sedang berjalan; coba lagi sebentar.");
   runsnetSyncLock.nocRunsnetSyncing = true;
   try {
-    return await runRunsnetSyncOnce();
+    return await runRunsnetSyncOnce(onStep);
   } finally {
     runsnetSyncLock.nocRunsnetSyncing = false;
   }
 }
 
-async function runRunsnetSyncOnce() {
+async function runRunsnetSyncOnce(onStep?: (e: RunsnetSyncStepEvent) => void) {
+  // Tiap tahap dilaporkan saat benar-benar mulai, selesai, atau gagal (bukan animasi berwaktu).
+  const step = async <T>(id: RunsnetSyncStepId, fn: () => Promise<T>, detail?: (r: T) => string) => {
+    onStep?.({ step: id, status: "running" });
+    try {
+      const r = await fn();
+      onStep?.({ step: id, status: "done", detail: detail?.(r) });
+      return r;
+    } catch (e) {
+      onStep?.({ step: id, status: "error", detail: e instanceof Error ? e.message : String(e) });
+      throw e;
+    }
+  };
   const [log] = await db
     .insert(runsnetSyncLogs)
     .values({
@@ -524,37 +537,24 @@ async function runRunsnetSyncOnce() {
     .returning();
 
   try {
-    const session = await loginRunsnet();
+    const session = await step("login", loginRunsnet);
 
     // 1. Ambil seluruh data pelanggan
-    const customersData = await scrapeRunsnetCustomers(session);
+    const customersData = await step("customers", () => scrapeRunsnetCustomers(session), (r) => `${r.length} pelanggan`);
 
     // 2. Ambil invoice
-    const invoicesData = await scrapeRunsnetInvoices(session);
+    const invoicesData = await step("invoices", () => scrapeRunsnetInvoices(session), (r) => `${r.length} invoice`);
 
     // 3. Ambil payment
-    const paymentsData = await scrapeRunsnetPayments(session);
+    const paymentsData = await step("payments", () => scrapeRunsnetPayments(session), (r) => `${r.length} pembayaran`);
 
-    // 4. Simpan Pelanggan ke runsnet_customers (upsert idempoten)
-    for (const c of customersData) {
-      await db
-        .insert(runsnetCustomers)
-        .values({
-          custId: c.custId,
-          name: c.name,
-          serviceProfile: c.serviceProfile,
-          type: c.type,
-          spkDate: c.spkDate,
-          activeDate: c.activeDate,
-          expiredDate: c.expiredDate,
-          connectivity: c.connectivity,
-          status: c.status,
-          rawJson: c.rawJson,
-          syncedAt: new Date(),
-        })
-        .onConflictDoUpdate({
-          target: runsnetCustomers.custId,
-          set: {
+    await step("save", async () => {
+      // 4. Simpan Pelanggan ke runsnet_customers (upsert idempoten)
+      for (const c of customersData) {
+        await db
+          .insert(runsnetCustomers)
+          .values({
+            custId: c.custId,
             name: c.name,
             serviceProfile: c.serviceProfile,
             type: c.type,
@@ -565,29 +565,44 @@ async function runRunsnetSyncOnce() {
             status: c.status,
             rawJson: c.rawJson,
             syncedAt: new Date(),
-          },
-        });
-
-      // Sinkronkan nama dan billing status ke tabel customers utama NOC
-      const billingStatusVal =
-        c.status.toLowerCase() === "isolir" ? "isolir" : "lunas";
-      const possibleUsernames = [c.custId, `${c.custId}@runsnet.id`];
-
-      for (const uname of possibleUsernames) {
-        await db
-          .update(customers)
-          .set({
-            name: c.name,
-            billingStatus: billingStatusVal,
-            lastUpdatedAt: new Date(),
           })
-          .where(eq(customers.pppoeUsername, uname));
-      }
-    }
+          .onConflictDoUpdate({
+            target: runsnetCustomers.custId,
+            set: {
+              name: c.name,
+              serviceProfile: c.serviceProfile,
+              type: c.type,
+              spkDate: c.spkDate,
+              activeDate: c.activeDate,
+              expiredDate: c.expiredDate,
+              connectivity: c.connectivity,
+              status: c.status,
+              rawJson: c.rawJson,
+              syncedAt: new Date(),
+            },
+          });
 
-    // 5-6. Invoice dan pembayaran (upsert idempoten)
-    await upsertInvoices(invoicesData);
-    await upsertPayments(paymentsData);
+        // Sinkronkan nama dan billing status ke tabel customers utama NOC
+        const billingStatusVal =
+          c.status.toLowerCase() === "isolir" ? "isolir" : "lunas";
+        const possibleUsernames = [c.custId, `${c.custId}@runsnet.id`];
+
+        for (const uname of possibleUsernames) {
+          await db
+            .update(customers)
+            .set({
+              name: c.name,
+              billingStatus: billingStatusVal,
+              lastUpdatedAt: new Date(),
+            })
+            .where(eq(customers.pppoeUsername, uname));
+        }
+      }
+
+      // 5-6. Invoice dan pembayaran (upsert idempoten)
+      await upsertInvoices(invoicesData);
+      await upsertPayments(paymentsData);
+    });
 
     // IP dan MAC sesi terakhir tiap pelanggan dari detail RunsNet. Pelanggan yang sedang offline sering tetap punya
     // sesi terakhir, tapi sebagian lain membuat RunsNet menunggu perangkat sampai habis waktu (10 dtk, lalu dilewati).
@@ -596,52 +611,58 @@ async function runRunsnetSyncOnce() {
     // Dibatasi waktu (reverse proxy biasanya memutus permintaan sekitar 60 dtk): yang terhubung didahulukan, dan
     // batch baru tidak dimulai setelah batas habis; sisanya tetap memakai nilai lama dan dihitung di "n dari m".
     let sessionRead = 0;
-    let phonesRead = 0;
-    let unreadable = 0; // detail terjawab tapi isinya tidak dikenali (format RunsNet berubah / sesi habis)
-    let failed = 0; // detail tidak terjawab (HTTP gagal/timeout, mis. sesi diputus login lain)
-    let sampleLabels: string[] = [];
-    const ordered = [...customersData].sort(
-      (a, b) =>
-        Number(b.connectivity.toLowerCase() === "terhubung") -
-        Number(a.connectivity.toLowerCase() === "terhubung"),
+    await step(
+      "sessions",
+      async () => {
+        let phonesRead = 0;
+        let unreadable = 0; // detail terjawab tapi isinya tidak dikenali (format RunsNet berubah / sesi habis)
+        let failed = 0; // detail tidak terjawab (HTTP gagal/timeout, mis. sesi diputus login lain)
+        let sampleLabels: string[] = [];
+        const ordered = [...customersData].sort(
+          (a, b) =>
+            Number(b.connectivity.toLowerCase() === "terhubung") -
+            Number(a.connectivity.toLowerCase() === "terhubung"),
+        );
+        const deadline = Date.now() + SESSION_ENRICH_BUDGET_MS;
+        for (let i = 0; i < ordered.length && Date.now() < deadline; i += 6) {
+          await Promise.all(
+            ordered.slice(i, i + 6).map(async (c) => {
+              try {
+                const got = await fetchLiveWith(session, c.custId);
+                if (got === "expired") unreadable++;
+                if (got === null) failed++;
+                if (got === null || got === "expired") return;
+                await db
+                  .update(runsnetCustomers)
+                  .set({
+                    ipAddress: got.live.ipAddress,
+                    macAddress: got.live.macAddress,
+                    ipSyncedAt: new Date(),
+                    // Nomor lama dipertahankan bila detail kali ini tidak memuat nomor.
+                    ...(got.phone ? { phone: got.phone } : {}),
+                  })
+                  .where(eq(runsnetCustomers.custId, c.custId));
+                sessionRead++;
+                if (got.phone) phonesRead++;
+                else if (!sampleLabels.length) sampleLabels = got.labels;
+              } catch (err) {
+                console.warn(
+                  "[RUNSNET SYNC] IP/MAC gagal diambil",
+                  c.custId,
+                  err instanceof Error ? err.message : err,
+                );
+              }
+            }),
+          );
+        }
+        if (sessionRead === 0 && unreadable + failed > 0)
+          console.warn(`[RUNSNET SYNC] detail pelanggan tidak terbaca (${unreadable} tidak dikenali, ${failed} gagal); IP/MAC/HP tidak diperbarui`);
+        // Label saja (tanpa nilai) supaya label kontak RunsNet yang belum dikenali bisa ditambahkan ke CONTACT_LABEL.
+        if (sessionRead > 0 && phonesRead === 0)
+          console.warn("[RUNSNET SYNC] nomor HP tidak terbaca di detail mana pun; label:", sampleLabels.join(" | "));
+      },
+      () => `${sessionRead} dari ${customersData.length} pelanggan`,
     );
-    const deadline = Date.now() + SESSION_ENRICH_BUDGET_MS;
-    for (let i = 0; i < ordered.length && Date.now() < deadline; i += 6) {
-      await Promise.all(
-        ordered.slice(i, i + 6).map(async (c) => {
-          try {
-            const got = await fetchLiveWith(session, c.custId);
-            if (got === "expired") unreadable++;
-            if (got === null) failed++;
-            if (got === null || got === "expired") return;
-            await db
-              .update(runsnetCustomers)
-              .set({
-                ipAddress: got.live.ipAddress,
-                macAddress: got.live.macAddress,
-                ipSyncedAt: new Date(),
-                // Nomor lama dipertahankan bila detail kali ini tidak memuat nomor.
-                ...(got.phone ? { phone: got.phone } : {}),
-              })
-              .where(eq(runsnetCustomers.custId, c.custId));
-            sessionRead++;
-            if (got.phone) phonesRead++;
-            else if (!sampleLabels.length) sampleLabels = got.labels;
-          } catch (err) {
-            console.warn(
-              "[RUNSNET SYNC] IP/MAC gagal diambil",
-              c.custId,
-              err instanceof Error ? err.message : err,
-            );
-          }
-        }),
-      );
-    }
-    if (sessionRead === 0 && unreadable + failed > 0)
-      console.warn(`[RUNSNET SYNC] detail pelanggan tidak terbaca (${unreadable} tidak dikenali, ${failed} gagal); IP/MAC/HP tidak diperbarui`);
-    // Label saja (tanpa nilai) supaya label kontak RunsNet yang belum dikenali bisa ditambahkan ke CONTACT_LABEL.
-    if (sessionRead > 0 && phonesRead === 0)
-      console.warn("[RUNSNET SYNC] nomor HP tidak terbaca di detail mana pun; label:", sampleLabels.join(" | "));
     // Update log sukses
     await db
       .update(runsnetSyncLogs)

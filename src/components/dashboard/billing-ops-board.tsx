@@ -1,22 +1,26 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Eye, History, Plug, Plus, QrCode, RefreshCw, Save, ScrollText, Send, Settings, Trash2, Wallet } from "lucide-react";
+import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
+import { Eye, Plug, Plus, QrCode, RefreshCw, Save, Trash2 } from "lucide-react";
 import { useCanDo } from "@/components/access";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { PAYMENT_KIND_LABEL, type PaymentMethod } from "@/lib/bot/invoice";
+import { billingOverview, billingPreviewHref, billingSections } from "@/lib/dashboard/billing-sections";
 import { cn } from "cn";
 
 // Operasional billing di aplikasi NOC: cara bayar untuk invoice WhatsApp, log/antrian invoice WhatsApp beserta
-// pratinjau gambarnya (QR verifikasi), riwayat sinkron RunsNet, dan akun RunsNet. Server tetap memeriksa izin.
+// pratinjau gambarnya (QR verifikasi), riwayat sinkron RunsNet, dan akun RunsNet. Tiap bagian = halaman /app/billing/<slug>
+// (lihat billing-sections.ts). Server tetap memeriksa izin.
 
-type Tab = "methods" | "queue" | "log" | "preview" | "sync-log" | "settings";
 type Method = PaymentMethod & { id: string };
 type Notice = { invoiceCode: string; kind: "reminder" | "paid"; phone: string; sentAt?: string; custName?: string | null; amount?: number | null };
 type SyncLog = { id: string; status: string; customersCount: number; invoicesCount: number; paymentsCount: number; errorMessage: string | null; startedAt: string; completedAt: string | null };
+type RunsnetInvoice = { invoiceCode: string; custName: string | null; periode: string | null; status: string; amount: number | null };
 type Settings = { source: "env" | "database"; url: string; username: string; target: string; updatedAt: string | null };
 
 const cell = "px-3 py-2";
@@ -265,54 +269,104 @@ function LogPanel({ onView }: { onView: (code: string) => void }) {
 }
 
 function PreviewPanel({ initial }: { initial: string }) {
-  const [code, setCode] = useState(initial);
+  // Kolom = cari/ketik kode; memilih dari daftar tidak mengisinya (supaya daftar tidak ikut tersaring).
+  const [code, setCode] = useState("");
   const [preview, setPreview] = useState<{ code: string; at: number } | null>(initial ? { code: initial, at: 0 } : null);
   const [imgError, setImgError] = useState(false);
-  const show = (c: string) => {
+  const [list, setList] = useState<RunsnetInvoice[] | null>(null);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const show = useCallback((c: string) => {
     setImgError(false);
     setPreview({ code: c.trim(), at: Date.now() });
-  };
+  }, []);
+  // Invoice RunsNet terbaru (data sinkron); tanpa kode dari URL, yang terbaru langsung ditampilkan.
+  useEffect(() => {
+    api<RunsnetInvoice[]>("/api/billing/runsnet?tab=invoices&limit=50")
+      .then((rows) => {
+        setList(rows);
+        if (!initial && rows[0]) show(rows[0].invoiceCode);
+      })
+      .catch((e) => setMsg({ ok: false, text: errText(e) }));
+  }, [initial, show]);
+  const q = code.trim().toLowerCase();
+  const shown = list?.filter((i) => !q || i.invoiceCode.toLowerCase().includes(q) || (i.custName ?? "").toLowerCase().includes(q)) ?? [];
   return (
     <div className="flex flex-col gap-3 p-4">
       <p className="text-sm text-muted-foreground">
         Gambar persis seperti yang diterima pelanggan: invoice (merah) atau bukti lunas (hijau) dengan QR tanda tangan CS untuk verifikasi.
-        Status dibaca saat ini dari data RunsNet.
+        Status dibaca saat ini dari data RunsNet. Pilih invoice dari daftar atau ketik kodenya.
       </p>
-      <form
-        className="flex max-w-md gap-2"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (code.trim()) show(code);
-        }}
-      >
-        <Input value={code} onChange={(e) => setCode(e.target.value)} placeholder="Kode invoice, mis. INVRT2026…" aria-label="Kode invoice" />
-        <Button type="submit" disabled={!code.trim()}>
-          <QrCode className="size-4" aria-hidden />
-          Tampilkan
-        </Button>
-      </form>
-      {preview &&
-        (imgError ? (
-          <p className="text-sm text-destructive">Gambar tidak bisa dimuat: invoice tidak ditemukan atau akun ini tidak punya izin kelola CPE.</p>
-        ) : (
-          <div className="flex flex-col gap-2">
-            {/* eslint-disable-next-line @next/next/no-img-element -- PNG dinamis dari API, bukan aset statis */}
-            <img
-              src={`/api/bot/invoices/${encodeURIComponent(preview.code)}/image?t=${preview.at}`}
-              alt={`Invoice ${preview.code}`}
-              className="w-full max-w-md rounded-lg border"
-              onError={() => setImgError(true)}
-            />
-            <a
-              href={`/api/bot/invoices/${encodeURIComponent(preview.code)}/image`}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-sm text-primary hover:underline"
-            >
-              Buka gambar ukuran penuh
-            </a>
-          </div>
-        ))}
+      <div className="grid gap-4 lg:grid-cols-[minmax(0,24rem)_minmax(0,1fr)]">
+        <div className="flex min-w-0 flex-col gap-2">
+          <form
+            className="flex gap-2"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (code.trim()) show(code);
+            }}
+          >
+            <Input value={code} onChange={(e) => setCode(e.target.value)} placeholder="Kode invoice atau nama pelanggan" aria-label="Kode invoice" />
+            <Button type="submit" disabled={!code.trim()}>
+              <QrCode className="size-4" aria-hidden />
+              Tampilkan
+            </Button>
+          </form>
+          <Msg msg={msg} />
+          <ul aria-label="Invoice RunsNet terbaru" className="max-h-[28rem] divide-y overflow-y-auto rounded-lg border">
+            {shown.map((i) => (
+              <li key={i.invoiceCode}>
+                <button
+                  type="button"
+                  aria-current={preview?.code === i.invoiceCode ? "true" : undefined}
+                  onClick={() => show(i.invoiceCode)}
+                  className={cn(
+                    "flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-muted/60",
+                    preview?.code === i.invoiceCode && "bg-muted",
+                  )}
+                >
+                  <span className="flex min-w-0 flex-1 flex-col">
+                    <span className="truncate font-medium">{i.custName ?? "—"}</span>
+                    <span className="truncate font-mono text-xs text-muted-foreground">
+                      {i.invoiceCode} · {i.periode ?? "—"}
+                    </span>
+                  </span>
+                  <span className="shrink-0 text-right">
+                    <Badge className={cn("text-white", i.status === "paid" ? "bg-emerald-600" : "bg-red-600")}>
+                      {i.status === "paid" ? "Lunas" : i.status === "partial" ? "Sebagian" : "Belum lunas"}
+                    </Badge>
+                    <span className="block text-xs tabular-nums text-muted-foreground">{rupiah(i.amount)}</span>
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+          <Empty show={list?.length === 0} text="Belum ada invoice RunsNet. Jalankan sinkron RunsNet dulu." />
+          <Empty show={list !== null && list.length > 0 && shown.length === 0} text="Tidak ada di 50 invoice terbaru; tekan Tampilkan untuk mencari kode lengkap." />
+          <Empty show={list === null && !msg} text="Memuat…" />
+        </div>
+        {preview &&
+          (imgError ? (
+            <p className="text-sm text-destructive">Gambar tidak bisa dimuat: invoice tidak ditemukan atau akun ini tidak punya izin kelola CPE.</p>
+          ) : (
+            <div className="flex min-w-0 flex-col gap-2">
+              {/* eslint-disable-next-line @next/next/no-img-element -- PNG dinamis dari API, bukan aset statis */}
+              <img
+                src={`/api/bot/invoices/${encodeURIComponent(preview.code)}/image?t=${preview.at}`}
+                alt={`Invoice ${preview.code}`}
+                className="w-full max-w-md rounded-lg border"
+                onError={() => setImgError(true)}
+              />
+              <a
+                href={`/api/bot/invoices/${encodeURIComponent(preview.code)}/image`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-sm text-primary hover:underline"
+              >
+                Buka gambar ukuran penuh
+              </a>
+            </div>
+          ))}
+      </div>
     </div>
   );
 }
@@ -460,58 +514,55 @@ function SettingsPanel() {
   );
 }
 
-export function BillingOpsBoard() {
+const tabClass = (active: boolean) =>
+  cn(
+    "-mb-px inline-flex min-h-10 shrink-0 items-center gap-2 border-b-2 px-3 py-2 text-sm whitespace-nowrap transition-colors",
+    active ? "border-primary font-medium text-foreground" : "border-transparent text-muted-foreground hover:text-foreground",
+  );
+
+/** Tab halaman Billing di header; bagian yang butuh billing:manage disembunyikan (halaman & server tetap memeriksa). */
+export function BillingNav() {
+  const pathname = usePathname();
   const canManage = useCanDo("manageBilling");
-  const [tab, setTab] = useState<Tab>("methods");
-  const [previewCode, setPreviewCode] = useState("");
-  const view = (code: string) => {
-    setPreviewCode(code);
-    setTab("preview");
-  };
-  // Tiap bagian punya tombol & ikon sendiri; tombol yang butuh izin billing:manage disembunyikan (server tetap memeriksa).
-  const tabs: { id: Tab; label: string; icon: typeof Wallet; manage?: boolean }[] = [
-    { id: "methods", label: "Metode Pembayaran", icon: Wallet },
-    { id: "queue", label: "Antrian Kirim", icon: Send, manage: true },
-    { id: "log", label: "Log Pengiriman", icon: ScrollText, manage: true },
-    { id: "preview", label: "Pratinjau & Bukti QR", icon: QrCode, manage: true },
-    { id: "sync-log", label: "Riwayat Sinkron", icon: History },
-    { id: "settings", label: "Pengaturan RunsNet", icon: Settings, manage: true },
+  const items = [
+    { href: "/app/billing", label: billingOverview.label, icon: billingOverview.icon },
+    ...billingSections.filter((s) => !s.manage || canManage).map((s) => ({ href: `/app/billing/${s.slug}`, label: s.label, icon: s.icon })),
   ];
   return (
-    <section className="rounded-xl border bg-card" aria-labelledby="billing-ops-title">
-      <div className="flex flex-col gap-2 border-b px-3 py-3">
-        <h2 id="billing-ops-title" className="px-1 text-sm font-semibold">
-          Operasional Billing
-        </h2>
-        <div role="tablist" aria-label="Operasional Billing" className="flex flex-wrap gap-2">
-          {tabs
-            .filter((t) => !t.manage || canManage)
-            .map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                role="tab"
-                aria-selected={tab === t.id}
-                onClick={() => setTab(t.id)}
-                className={cn(
-                  "inline-flex min-h-9 items-center gap-2 rounded-lg border px-3 py-1.5 text-sm transition-colors",
-                  tab === t.id
-                    ? "border-primary bg-primary text-primary-foreground"
-                    : "bg-background text-muted-foreground hover:border-primary/50 hover:text-foreground",
-                )}
-              >
-                <t.icon className="size-4" aria-hidden />
-                {t.label}
-              </button>
-            ))}
-        </div>
-      </div>
-      {tab === "methods" && <MethodsPanel canManage={canManage} />}
-      {tab === "queue" && canManage && <QueuePanel onView={view} />}
-      {tab === "log" && canManage && <LogPanel onView={view} />}
-      {tab === "preview" && canManage && <PreviewPanel key={previewCode} initial={previewCode} />}
-      {tab === "sync-log" && <SyncLogPanel />}
-      {tab === "settings" && canManage && <SettingsPanel />}
+    <nav aria-label="Halaman Billing" className="-mb-px overflow-x-auto">
+      <ul className="flex gap-1">
+        {items.map((t) => (
+          <li key={t.href}>
+            <Link
+              href={t.href}
+              aria-current={pathname === t.href ? "page" : undefined}
+              className={tabClass(pathname === t.href)}
+              // Layar sempit: bar tab digulir ke samping, tab aktif dibawa ke layar.
+              ref={pathname === t.href ? (el) => el?.scrollIntoView({ block: "nearest", inline: "nearest" }) : undefined}
+            >
+              <t.icon className="size-4" aria-hidden />
+              {t.label}
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </nav>
+  );
+}
+
+/** Isi satu halaman operasional billing (/app/billing/<slug>); slug sudah divalidasi & izinnya diperiksa di page.tsx. */
+export function BillingOpsSection({ slug, invoice }: { slug: string; invoice: string }) {
+  const canManage = useCanDo("manageBilling");
+  const router = useRouter();
+  const view = (code: string) => router.push(billingPreviewHref(code));
+  return (
+    <section className="rounded-xl border bg-card">
+      {slug === "metode-pembayaran" && <MethodsPanel canManage={canManage} />}
+      {slug === "antrian-kirim" && <QueuePanel onView={view} />}
+      {slug === "log-pengiriman" && <LogPanel onView={view} />}
+      {slug === "pratinjau" && <PreviewPanel key={invoice} initial={invoice} />}
+      {slug === "riwayat-sinkron" && <SyncLogPanel />}
+      {slug === "pengaturan-runsnet" && <SettingsPanel />}
     </section>
   );
 }

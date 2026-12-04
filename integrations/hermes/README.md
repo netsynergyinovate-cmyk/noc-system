@@ -220,6 +220,8 @@ terpandu (tombol hapus per nomor, tombol tambah lalu ketik nomor, ✖️ Batal).
 - `patches/patch_whatsapp_bridge_wait.py` — adapter menunggu bridge 60 dtk (bawaan 15 dtk). Root, di kontainer.
 - `patches/patch_whatsapp_owner_forward.py` — balasan petugas dari HP bot diteruskan untuk semua chat pelanggan (bawaan: hanya chat operator). Plus `WHATSAPP_FORWARD_OWNER_MESSAGES=true` di `.env`.
 - `patches/patch_noc_keyboard.py <path __init__.py plugin noc> write` — keyboard Telegram + tombol Pengaturan.
+- `patches/patch_noc_offline_5min.py` — notifikasi pelanggan offline hanya bila putus >= 5 menit (kedipan singkat tidak
+  diumumkan/diverifikasi, jadi juga tanpa kabar pulih); durasi pakai jam mulai 60 menit ("1 jam 15 mnt").
 - Plugin `noc`: notifikasi "Server NOC tidak terjangkau" baru dikirim bila mati >= 5 menit (`_NOC_DOWN_AFTER_S`).
 - `.env` Hermes: `WHATSAPP_DM_POLICY=pairing`, `GATEWAY_ALLOW_ALL_USERS=false`.
 - Skill `noc/noc-data-api` + `noc-pelanggan` (`/opt/data/skills`): kunci `NOC_API_KEY` read-write (akun developer), jadi

@@ -416,7 +416,7 @@ import asyncio, io as _io, urllib.request as _ur
 os.environ["GOOGLE_API_KEY"] = "k-test"
 gem = {"text": ""}
 def fake_urlopen(req, timeout=0):
-    assert req.full_url.endswith("gemini-2.5-flash:generateContent") and req.get_header("X-goog-api-key") == "k-test"
+    assert req.full_url.endswith("gemini-flash-lite-latest:generateContent") and req.get_header("X-goog-api-key") == "k-test"
     return _io.BytesIO(json.dumps({"candidates": [{"content": {"parts": [{"text": gem["text"]}]}}]}).encode())
 _ur.urlopen = fake_urlopen
 gem["text"] = json.dumps({"isReceipt": True, "success": True, "amount": "Rp250.000", "recipientName": "JEFRI AFRIANSYAH MAU",
@@ -461,5 +461,24 @@ os.environ.pop("GOOGLE_API_KEY")
 ad2 = Ad()
 asyncio.run(bp._handle_image(ad2, "62811@s.whatsapp.net", {"phone": "62811", "text": ""}, str(img), "image/jpeg"))
 assert "gagal dibaca otomatis" in ad2.out[0][1] and len(handled) == 2, "model gagal: petugas diberi tahu, pesan tetap diproses"
+# Gemini sibuk (503) sesaat: dicoba ulang sekali, lalu tetap diproses sebagai bukti
+os.environ["GOOGLE_API_KEY"] = "k-test"
+busy = {"n": 0}
+def busy_urlopen(req, timeout=0):
+    busy["n"] += 1
+    if busy["n"] == 1:
+        raise _ur.HTTPError(req.full_url, 503, "high demand", {}, None)
+    return fake_urlopen(req, timeout)
+_ur.urlopen = busy_urlopen
+gem["text"] = json.dumps({"isReceipt": True, "success": True, "amount": 250000, "reference": "R123456", "paidAt": "2026-11-18T15:02"})
+_sleep = bp.asyncio.sleep
+async def no_sleep(_s): return None
+bp.asyncio.sleep = no_sleep
+calls.clear()
+ad3 = Ad()
+asyncio.run(bp._handle_image(ad3, "62811@s.whatsapp.net", {"phone": "62811", "text": ""}, str(img), "image/jpeg"))
+bp.asyncio.sleep = _sleep
+assert busy["n"] == 2 and any(p_ == "/api/bot/payment-proof" for _, p_, _b in calls), (busy, calls)
+assert not any("gagal dibaca" in t for _, t in ad3.out), "503 sekali tidak dilaporkan ke petugas"
 bp._noc_request = _noc
 print("bukti transfer ok")

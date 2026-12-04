@@ -42,3 +42,12 @@ Tabel baru `bot_payment_claims` (migrasi `0057_bot_payment_claims.sql`): `image_
 - Produksi belum punya rekening di Metode bayar (0 baris) → semua bukti jatuh ke petugas sampai rekening BRI ditambahkan.
 - Pembacaan Gemini belum diuji pada foto contoh asli (gambar dari chat tidak tersimpan di disk).
 - Bila Aplikasi Kasir juga memverifikasi bukti transfer dari `wa_inbox`, pelanggan bisa menerima dua bukti lunas.
+
+## Deploy (2026-12-04)
+- PR #41 di-merge (d21a9ac); autodeploy Coolify jalan, `bot_payment_claims` ada di produksi.
+- Plugin + `soul.md` disalin ke Hermes (cadangan `*.bak-20261204`), `__pycache__` dihapus, Hermes restart, bridge WA
+  tersambung. `POST /api/bot/payment-proof`: tanpa key 401, dengan key + isi salah 422.
+- Uji kunci Gemini dengan gambar kosong 1x1: `gemini-2.5-flash` = **404** (dicabut untuk kunci baru),
+  `gemini-flash-latest`/`gemini-3.5-flash` = 503 (sibuk), `gemini-flash-lite-latest` = ok `{"isReceipt": false}`.
+  Produksi: `NOC_BOT_VISION_MODEL=gemini-flash-lite-latest` di `/opt/data/.env` (cadangan `.env.bak-20261204-vision`).
+- Lanjutan: bawaan kode jadi `gemini-flash-lite-latest` + coba ulang sekali bila 503/429 (PR terpisah).

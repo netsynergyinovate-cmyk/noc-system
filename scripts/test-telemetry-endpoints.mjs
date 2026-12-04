@@ -16,11 +16,7 @@ async function main() {
     console.log(`[REQ FAILED] ${req.url()}: ${req.failure()?.errorText}`),
   );
   page.on("response", async (res) => {
-    if (
-      res.url().includes("/api/network/latency") ||
-      res.url().includes("/api/olts/critical-optics") ||
-      res.url().includes("/api/alerts")
-    ) {
+    if (res.url().includes("/api/alerts")) {
       try {
         const text = await res.text();
         console.log(

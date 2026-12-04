@@ -24,7 +24,7 @@ export const PAGE_DATA_SOURCES: readonly PageDataSourceMapping[] = [
     primaryModuleId: "dashboard-kpi-metrics",
     status: "dummy",
     envKey: "DASHBOARD_DATA",
-    readPath: "src/services/dashboard-metrics.service.ts",
+    readPath: "src/lib/dashboard/store.ts (snapshot hub Go + telemetri)",
     writePath: "-",
     goLiveCriterion: "Terkoneksi ke agregator data perangkat aktif",
   },

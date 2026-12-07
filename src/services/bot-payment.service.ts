@@ -1,13 +1,15 @@
 import "server-only";
-import { and, asc, desc, eq, gt, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, ne, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { botPaymentClaims, botPhones, botSessions, customers, runsnetCustomers, runsnetInvoices } from "@/db/schema";
 import { amountGap, amountOnly, checkProof, gapText, invoicesForAmount, PROOF_MAX_AGE_DAYS, type ReceiptRead } from "@/lib/bot/payment-proof";
+import { formatKasirSyncNotice, triggerKasirPayment, type KasirPaymentTriggerResult } from "@/lib/bot/kasir-payment";
 import { rupiah } from "@/lib/bot/invoice";
 import { listPaymentMethods } from "./payment-methods.service";
 import { receiptMessageForWa } from "./bot-invoice.service";
 import { queueWaMessage } from "./wa-messages.service";
 import { findCustomerByCodeAny } from "./bot.service";
+import { refreshRunsnetInvoicesAny } from "./runsnet-billing.service";
 
 // Bukti transfer dari WhatsApp (dibaca model vision di Hermes). Lolos cek = bukti lunas langsung diantrekan ke
 // wa_outbox (keputusan pemilik: otomatis penuh); gagal = diteruskan ke petugas. Nomor belum terdaftar = bot
@@ -132,6 +134,26 @@ async function settle(claimId: string, c: Customer, phone: string, r: ReceiptRea
       .update(botPaymentClaims)
       .set({ status: "verified", reasons: [], invoiceCodes: check.invoices, paidAt: check.paidAt })
       .where(eq(botPaymentClaims.id, p.id));
+
+  // Trigger API Kasir agar transaksi LUNAS dicatat & langsung melunasi invoice di RunsNet (membuka isolir).
+  const invoiceItems = check.invoices.map((code) => ({
+    code,
+    amount: Math.round(Number(unpaid.find((u) => u.code === code)?.remaining ?? 0)),
+  }));
+  const kasirSync = await triggerKasirPayment({
+    claimId,
+    customerCode: c.code,
+    customerName: c.name,
+    nocCustomerId: c.id,
+    phone,
+    invoices: invoiceItems,
+    amount: paid,
+    bank: r.bank || "",
+    bankRef: ref,
+    paidAt: check.paidAt.toISOString(),
+  });
+  await applyPaidBillingLocally(c, check.invoices, kasirSync);
+
   const receipt = await receiptMessageForWa(
     {
       kind: "transfer",
@@ -154,9 +176,96 @@ async function settle(claimId: string, c: Customer, phone: string, r: ReceiptRea
   });
   return {
     done: true,
-    text: `✅ Terima kasih banyak, Kak ${c.name}! Pembayaran ${rupiah(paid)} sudah kami cek dan *cocok*.\n🧾 Bukti lunasnya kami kirim sebentar lagi ya. 🙏`,
-    adminNotice: `✅ BUKTI TRANSFER terverifikasi otomatis — ${who}, ${amount} via ${r.bank || "?"} (no. ${ref})${joined} untuk ${check.invoices.join(", ")}. Mohon catat pembayarannya di RunsNet (isolir baru terbuka setelah tercatat).${"skip" in receipt ? ` Gambar bukti lunas gagal: ${receipt.skip}.` : ""}${note}`,
+    text: kasirSync.allPaid
+      ? `✅ Terima kasih banyak, Kak ${c.name}! Pembayaran ${rupiah(paid)} sudah kami cek, *cocok*, dan sudah tercatat lunas di sistem billing kami.\n🧾 Bukti lunasnya kami kirim sebentar lagi ya. 🙏`
+      : `✅ Terima kasih banyak, Kak ${c.name}! Pembayaran ${rupiah(paid)} sudah kami cek dan *cocok*.\n🧾 Bukti lunasnya kami kirim sebentar lagi ya. 🙏`,
+    adminNotice: `✅ BUKTI TRANSFER terverifikasi otomatis — ${who}, ${amount} via ${r.bank || "?"} (no. ${ref})${joined} untuk ${check.invoices.join(", ")}. ${formatKasirSyncNotice(kasirSync)}${"skip" in receipt ? ` Gambar bukti lunas gagal: ${receipt.skip}.` : ""}${note}`,
   };
+}
+
+/**
+ * Setelah Kasir membuktikan invoice berstatus PAID di RunsNet, perbarui cache billing NOC segera
+ * (runsnet_invoices -> paid, dan customers.billing_status -> lunas jika tidak ada tunggakan lain)
+ * agar status isolir & notifikasi Hermes langsung terbarui tanpa menunggu cron sinkron berikutnya.
+ */
+async function applyPaidBillingLocally(c: Customer, invoiceCodes: string[], kasirSync: KasirPaymentTriggerResult) {
+  const paidCodes = kasirSync.results.filter((r) => r.runsnetStatus === "success").map((r) => r.invoiceCode);
+  if (!paidCodes.length) return;
+  try {
+    await db
+      .update(runsnetInvoices)
+      .set({ status: "paid", remainingAmount: 0 })
+      .where(inArray(runsnetInvoices.invoiceCode, paidCodes));
+
+    const stillUnpaid = await db
+      .select({ code: runsnetInvoices.invoiceCode })
+      .from(runsnetInvoices)
+      .where(and(sql`lower(${runsnetInvoices.custId}) = ${c.code.toLowerCase()}`, ne(runsnetInvoices.status, "paid"), gt(runsnetInvoices.remainingAmount, 0)))
+      .limit(1);
+
+    if (stillUnpaid.length === 0) {
+      await db.update(customers).set({ billingStatus: "lunas" }).where(eq(customers.id, c.id));
+      await db
+        .update(runsnetCustomers)
+        .set({ status: "Active", connectivity: "Terhubung" })
+        .where(and(sql`lower(${runsnetCustomers.custId}) = ${c.code.toLowerCase()}`, sql`lower(${runsnetCustomers.status}) = 'isolir'`));
+    }
+
+    // Segarkan riwayat invoice & pembayaran RunsNet pelanggan ini di latar belakang (best-effort).
+    refreshRunsnetInvoicesAny(c.code).catch(() => {});
+  } catch (err) {
+    console.warn("Gagal memperbarui cache billing lokal setelah pembayaran Kasir:", err);
+  }
+}
+
+/**
+ * Trigger ulang sinkronisasi Kasir + RunsNet untuk klaim terverifikasi (satu klaim berdasarkan claimId,
+ * atau semua klaim terverifikasi yang invoicenya masih unpaid di NOC).
+ */
+export async function syncVerifiedClaimsToKasirAny(claimId?: string) {
+  const claims = claimId
+    ? await db.select().from(botPaymentClaims).where(and(eq(botPaymentClaims.id, claimId), eq(botPaymentClaims.status, "verified")))
+    : await db.select().from(botPaymentClaims).where(eq(botPaymentClaims.status, "verified")).orderBy(desc(botPaymentClaims.createdAt)).limit(20);
+
+  const out: Array<{ claimId: string; customer: string; invoiceCodes: string[]; result: KasirPaymentTriggerResult }> = [];
+  for (const cl of claims) {
+    if (!cl.customerId || !cl.invoiceCodes.length) continue;
+    const c = await customerById(cl.customerId);
+    if (!c) continue;
+    if (!claimId) {
+      const stillUnpaid = await db
+        .select({ code: runsnetInvoices.invoiceCode })
+        .from(runsnetInvoices)
+        .where(and(inArray(runsnetInvoices.invoiceCode, cl.invoiceCodes), ne(runsnetInvoices.status, "paid")))
+        .limit(1);
+      if (stillUnpaid.length === 0) continue;
+    }
+    const invRows = await db
+      .select({ code: runsnetInvoices.invoiceCode, amount: runsnetInvoices.amount, remaining: runsnetInvoices.remainingAmount })
+      .from(runsnetInvoices)
+      .where(inArray(runsnetInvoices.invoiceCode, cl.invoiceCodes));
+    const invoices = cl.invoiceCodes.map((code) => {
+      const row = invRows.find((r) => r.code === code);
+      const amt = Math.round(Number(row?.remaining || row?.amount || 0));
+      return { code, amount: amt > 0 ? amt : Math.round((cl.amount ?? 0) / cl.invoiceCodes.length) };
+    });
+    const read = (cl.read ?? {}) as Partial<ReceiptRead>;
+    const result = await triggerKasirPayment({
+      claimId: cl.id,
+      customerCode: c.code,
+      customerName: c.name,
+      nocCustomerId: c.id,
+      phone: cl.phone,
+      invoices,
+      amount: cl.amount ?? invoices.reduce((s, i) => s + i.amount, 0),
+      bank: String(read.bank || ""),
+      bankRef: cl.bankRef || "",
+      paidAt: (cl.paidAt ?? cl.createdAt).toISOString(),
+    });
+    await applyPaidBillingLocally(c, cl.invoiceCodes, result);
+    out.push({ claimId: cl.id, customer: c.name, invoiceCodes: cl.invoiceCodes, result });
+  }
+  return out;
 }
 
 /** Bukti transfer masuk dari WhatsApp. */

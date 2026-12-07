@@ -59,6 +59,9 @@ services:
       GENIEACS_URL: http://genieacs:7557
       # Domain publik untuk QR verifikasi invoice (mis. Tailscale Funnel); kosong = BETTER_AUTH_URL.
       INVOICE_PUBLIC_URL: ${INVOICE_PUBLIC_URL:-}
+      # Trigger pembayaran otomatis ke Aplikasi Kasir saat bukti transfer WhatsApp terverifikasi di NOC.
+      KASIR_API_URL: ${KASIR_API_URL:-}
+      KASIR_WEBHOOK_SECRET: ${KASIR_WEBHOOK_SECRET:-}
       # Snap jalur kabel ke jalan (POST /api/snap). Tanpa ini app memanggil 127.0.0.1:5000 = dirinya sendiri.
       OSRM_BASE_URL: http://osrm:5000
     depends_on:

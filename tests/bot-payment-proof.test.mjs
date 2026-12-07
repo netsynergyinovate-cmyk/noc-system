@@ -71,3 +71,53 @@ test("selisih nominal: kurang/lebih dari tagihan tertua, hanya alasan nominal ya
   assert.equal(amountOnly(["nominal Rp1 tidak sama dengan tagihan", "no. transaksi sudah pernah dipakai"]), false);
   assert.equal(amountOnly([]), false);
 });
+
+test("triggerKasirPayment: kirim action noc-verified-payment ke Kasir dan tangani sukses/gagal/belum dikonfigurasi", async () => {
+  const { triggerKasirPayment, formatKasirSyncNotice } = await import("../src/lib/bot/kasir-payment.ts");
+  const payload = {
+    claimId: "claim-1",
+    customerCode: "17060001721",
+    customerName: "SUPRIYONO",
+    nocCustomerId: "cid-1",
+    phone: "6285268034072",
+    invoices: [{ code: "INVRT202612001721", amount: 200000 }],
+    amount: 200000,
+    bank: "BRImo",
+    bankRef: "REF999999",
+    paidAt: "2026-12-07T04:52:00.000Z",
+  };
+
+  const uncfg = await triggerKasirPayment(payload, { url: "", secret: "" });
+  assert.equal(uncfg.configured, false);
+  assert.equal(uncfg.allPaid, false);
+  assert.match(formatKasirSyncNotice(uncfg), /belum aktif/);
+
+  let seenUrl = "";
+  let seenSecret = "";
+  let seenBody = null;
+  const fakeFetch = async (url, init) => {
+    seenUrl = String(url);
+    seenSecret = init.headers["x-noc-secret"];
+    seenBody = JSON.parse(init.body);
+    return new Response(
+      JSON.stringify({
+        ok: true,
+        allPaid: true,
+        results: [{ invoiceCode: "INVRT202612001721", runsnetStatus: "success", runsnetRef: "INVRT202612001721" }],
+      }),
+      { status: 200, headers: { "Content-Type": "application/json" } },
+    );
+  };
+  const okRes = await triggerKasirPayment(payload, { url: "https://kasirnetsi.vercel.app/", secret: "sec-1" }, fakeFetch);
+  assert.equal(seenUrl, "https://kasirnetsi.vercel.app/api/whatsapp");
+  assert.equal(seenSecret, "sec-1");
+  assert.equal(seenBody.action, "noc-verified-payment");
+  assert.deepEqual(seenBody.invoiceCodes, ["INVRT202612001721"]);
+  assert.equal(okRes.allPaid, true);
+  assert.match(formatKasirSyncNotice(okRes), /LUNAS otomatis di Kasir \+ RunsNet/);
+
+  const failFetch = async () => new Response(JSON.stringify({ ok: false, error: "Secret salah" }), { status: 401 });
+  const failRes = await triggerKasirPayment(payload, { url: "https://kasirnetsi.vercel.app", secret: "bad" }, failFetch);
+  assert.equal(failRes.allPaid, false);
+  assert.match(failRes.message, /Secret salah/);
+});

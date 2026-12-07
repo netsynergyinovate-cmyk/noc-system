@@ -273,6 +273,35 @@ async function runsnetInvoiceForReceipt(custId: string) {
 }
 
 /**
+ * Cek apakah bukti pembayaran untuk pelanggan & nominal (atau kode invoice) yang sama sudah pernah
+ * dikirim lewat WhatsApp dalam 24 jam terakhir — mencegah pengiriman bukti bayar 2x saat NOC sudah
+ * melunasi otomatis lalu Kasir ikut memicu kirim struk.
+ */
+export async function findRecentDuplicateReceiptAny(
+  r: { code: string; custId?: string | null; amount: number },
+  phone: string,
+  windowHours = 24,
+): Promise<{ id: string; code: string } | null> {
+  const since = new Date(Date.now() - windowHours * 3600_000);
+  const custId = String(r.custId || "").trim().toLowerCase();
+  const cleanPhone = String(phone || "").replace(/\D+/g, "");
+  const conds = [eq(waReceipts.code, r.code)];
+  if (custId && r.amount > 0) {
+    conds.push(and(sql`lower(coalesce(${waReceipts.custId}, '')) = ${custId}`, eq(waReceipts.amount, r.amount))!);
+  }
+  if (cleanPhone && r.amount > 0) {
+    conds.push(and(eq(waReceipts.phone, cleanPhone), eq(waReceipts.amount, r.amount))!);
+  }
+  const [hit] = await db
+    .select({ id: waReceipts.id, code: waReceipts.code })
+    .from(waReceipts)
+    .where(and(gte(waReceipts.createdAt, since), or(...conds)))
+    .orderBy(desc(waReceipts.createdAt))
+    .limit(1);
+  return hit ?? null;
+}
+
+/**
  * Pesan bukti lunas dari struk Kasir (tanpa menunggu RunsNet mencatat bayarnya): teks format Kasir + gambar.
  * Nominal/tanggal/metode dari Kasir; paket, periode, jatuh tempo dari RunsNet. Struk disimpan di wa_receipts (QR =
  * id-nya). Gambar gagal = `skip` berisi alasannya, teks tetap ada.

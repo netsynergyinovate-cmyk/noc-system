@@ -1,5 +1,5 @@
 import { ApiError, readJson, withApiPermission } from "@/lib/api";
-import { invoiceImageForWaAny, receiptMessageForWa } from "@/services/bot-invoice.service";
+import { findRecentDuplicateReceiptAny, invoiceImageForWaAny, receiptMessageForWa } from "@/services/bot-invoice.service";
 import { queueWaMessage } from "@/services/wa-messages.service";
 import { waSendSchema } from "@/validators/wa-messages";
 
@@ -17,6 +17,15 @@ const CAPTION_MAX = 1024;
 export function POST(request: Request) {
   return withApiPermission(request, { billing: ["manage"] }, async (session) => {
     const { invoice, receipt, ...parsed } = waSendSchema.parse(await readJson(request));
+    if (receipt) {
+      const dup = await findRecentDuplicateReceiptAny(receipt, parsed.to);
+      if (dup) {
+        return Response.json(
+          { data: { id: dup.id, deduplicated: true, image: `bukti lunas sudah terkirim sebelumnya (${dup.code})` } },
+          { status: 202 },
+        );
+      }
+    }
     const fromReceipt = receipt ? await receiptMessageForWa(receipt, parsed.to, session.user.id) : null;
     const img = fromReceipt ?? (invoice ? await invoiceImageForWaAny(invoice) : null);
     const input = { ...parsed, text: parsed.text || fromReceipt?.caption };

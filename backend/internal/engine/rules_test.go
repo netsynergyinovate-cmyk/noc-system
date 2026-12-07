@@ -47,6 +47,21 @@ func TestOfflineRuleProducesConditionsOnlyForOfflineCustomers(t *testing.T) {
 	}
 }
 
+func TestOfflineRuleSkipsIsolatedCustomers(t *testing.T) {
+	isoTrue := true
+	isoFalse := false
+	obs := Observation{Customers: []state.Customer{
+		{ID: "c1", Name: "Aktif Offline", PPPoEUsername: "aktif", RouterID: "r1", BillingStatus: state.BillingLunas, IsOnline: false, StatusSince: at(-60)},
+		{ID: "c2", Name: "Isolir Billing", PPPoEUsername: "iso1", RouterID: "r1", BillingStatus: state.BillingIsolir, IsOnline: false, StatusSince: at(-60)},
+		{ID: "c3", Name: "Isolir Billing RouterFalse", PPPoEUsername: "iso2", RouterID: "r1", BillingStatus: state.BillingIsolir, IsolirRouter: &isoFalse, IsOnline: false, StatusSince: at(-60)},
+		{ID: "c4", Name: "Isolir Router", PPPoEUsername: "iso3", RouterID: "r1", BillingStatus: state.BillingLunas, IsolirRouter: &isoTrue, IsOnline: false, StatusSince: at(-60)},
+	}}
+	conds := OfflineRule{}.Evaluate(obs, at(0))
+	if len(conds) != 1 || conds[0].CustomerID != "c1" {
+		t.Fatalf("OfflineRule harus melewati pelanggan isolir; got %+v", conds)
+	}
+}
+
 // Dari state sungguhan: pelanggan putus, lewat 30 detik menjadi event, tersambung
 // lagi menjadi event selesai; putus sebentar tidak menjadi apa-apa.
 func TestOfflineAlertLifecycleAgainstTheStateManager(t *testing.T) {

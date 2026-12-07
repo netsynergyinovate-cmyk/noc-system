@@ -1,13 +1,19 @@
 package engine
 
-import "time"
+import (
+	"time"
+
+	"noc-isp/backend/internal/state"
+)
 
 // DefaultOfflineAfter adalah batas pelanggan dianggap offline lama (PRD: 30 detik).
 const DefaultOfflineAfter = 30 * time.Second
 
 // OfflineRule menandai pelanggan yang terputus lebih lama dari After. Pelanggan
 // yang hanya terputus sebentar lalu tersambung lagi tidak pernah menjadi event,
-// jadi koneksi yang berkedip tidak membunyikan alert.
+// jadi koneksi yang berkedip tidak membunyikan alert. Pelanggan berstatus isolir
+// (billing NOC atau router isolir) dilewati agar redial PPPoE di log MikroTik
+// tidak memicu alert offline putus-nyambung.
 type OfflineRule struct {
 	// After adalah lama terputus sebelum menjadi gangguan; 0 memakai
 	// DefaultOfflineAfter.
@@ -17,9 +23,10 @@ type OfflineRule struct {
 // Name mengenali aturan di log.
 func (OfflineRule) Name() string { return "offline" }
 
-// Evaluate mengembalikan satu kondisi untuk tiap pelanggan yang sedang offline.
-// Lamanya dihitung dari kapan pelanggan benar-benar putus (StatusSince), bukan
-// dari kapan engine mulai berjalan.
+// Evaluate mengembalikan satu kondisi untuk tiap pelanggan aktif yang sedang offline.
+// Pelanggan terisolir (BillingStatus == isolir atau IsolirRouter == true) tidak
+// dihitung sebagai gangguan offline. Lamanya dihitung dari kapan pelanggan
+// benar-benar putus (StatusSince), bukan dari kapan engine mulai berjalan.
 func (r OfflineRule) Evaluate(obs Observation, now time.Time) []Condition {
 	after := r.After
 	if after <= 0 {
@@ -28,6 +35,9 @@ func (r OfflineRule) Evaluate(obs Observation, now time.Time) []Condition {
 	var conds []Condition
 	for _, c := range obs.Customers {
 		if c.IsOnline {
+			continue
+		}
+		if c.BillingStatus == state.BillingIsolir || (c.IsolirRouter != nil && *c.IsolirRouter) {
 			continue
 		}
 		conds = append(conds, Condition{

@@ -82,6 +82,12 @@ func (w *OnlineWriter) writeChange(ctx context.Context, c state.Change) {
 		w.logger.Warn("status online pelanggan gagal disimpan", "pelanggan", c.After.ID, "error", err)
 	}
 
+	// Pelanggan berstatus isolir sering redial berulang di log MikroTik; jangan
+	// catat sebagai riwayat putus-nyambung koneksi agar tidak memicu deteksi flapping.
+	if c.After.BillingStatus == state.BillingIsolir || (c.After.IsolirRouter != nil && *c.After.IsolirRouter) {
+		return
+	}
+
 	kind := "down"
 	if c.After.IsOnline {
 		kind = "up"

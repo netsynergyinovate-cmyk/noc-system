@@ -198,3 +198,25 @@ func TestOnlineWriterNeverBlocksAndSurvivesErrors(t *testing.T) {
 		t.Fatalf("galat database tidak boleh menghentikan penulis, count=%d", db.count())
 	}
 }
+
+func TestOnlineWriterSkipsConnectionEventsForIsolatedCustomers(t *testing.T) {
+	db := &recExec{}
+	w := NewOnlineWriter(db, discard)
+	isoTrue := true
+
+	c1 := change("iso-bill", true, false)
+	c1.After.BillingStatus = state.BillingIsolir
+	w.writeChange(context.Background(), c1)
+
+	c2 := change("iso-router", true, false)
+	c2.After.BillingStatus = state.BillingLunas
+	c2.After.IsolirRouter = &isoTrue
+	w.writeChange(context.Background(), c2)
+
+	if updates := db.callsFor("UPDATE customers"); len(updates) != 2 {
+		t.Fatalf("UPDATE is_online harus tetap berjalan, got %d", len(updates))
+	}
+	if events := db.callsFor("INSERT INTO customer_connection_events"); len(events) != 0 {
+		t.Fatalf("pelanggan isolir tidak boleh menulis riwayat putus-nyambung, got %d", len(events))
+	}
+}

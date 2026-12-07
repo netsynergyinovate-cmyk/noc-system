@@ -248,9 +248,10 @@ const DICTIONARY: Record<Intent, [string, number][]> = {
     ["berlangganan", 2], ["pemasangan", 3], ["pasang", 2],
   ],
   menu: [
-    ["menu", 3], ["halo", 1], ["hallo", 1], ["hai", 1], ["hi", 1], ["hello", 1],
-    ["pagi", 1], ["siang", 1], ["sore", 1], ["malam", 1], ["permisi", 1],
-    ["assalamualaikum", 1], ["p", 1], ["min", 1], ["bantuan", 2], ["help", 2],
+    ["menu", 3], ["halo", 1], ["haloo", 1], ["hallo", 1], ["hlo", 1], ["helo", 1], ["hai", 1], ["hi", 1], ["hello", 1],
+    ["selamat pagi", 2], ["selamat siang", 2], ["selamat sore", 2], ["selamat malam", 2],
+    ["pagi", 1], ["pgi", 1], ["siang", 1], ["siank", 1], ["sore", 1], ["sre", 1], ["malam", 1], ["mlm", 1], ["permisi", 1],
+    ["assalamualaikum", 1], ["asslm", 1], ["p", 1], ["min", 1], ["bantuan", 2], ["help", 2],
   ],
   human: [
     ["admin", 3], ["cs", 3], ["operator", 3], ["manusia", 3], ["orang asli", 3],
@@ -715,7 +716,24 @@ const ADDR = "(?: (?:kak|min|mas|mbak|pak|bu|bang|ya|nih|dong))*";
 // Frasa percakapan umum yang sering tidak sengaja diketik pelanggan saat diminta sandi WiFi.
 const NOT_A_PASSWORD =
   /^(?:itu\s+(?:(?:sandi|password|pasword)(?:\s+baru(?:nya)?)?|sandinya|passwordnya|sama|aja|saja|baru(?:nya)?)|(?:(?:iya|ya)\s+)?sama(?:\s+(?:aja|saja|kok))?|(?:sudah|udah)(?:\s+sama)?|(?:sandi|password|pasword)\s+baru(?:nya)?)$/i;
-const GREET_ONLY = /^(halo|hallo|hai|hi|hello|pagi|siang|sore|malam|permisi|p|min|assalamualaikum|assalamu alaikum|asalamualaikum|salam)( (min|kak|mas|mbak|pak|bu|admin))?$/;
+const titleName = (raw?: string): string | undefined => {
+  const s = (raw ?? "").trim();
+  if (!s || !/\p{L}/u.test(s)) return undefined;
+  return s
+    .slice(0, 32)
+    .split(/\s+/)
+    .map((w) => (w === w.toUpperCase() && w.length > 1 ? w[0] + w.slice(1).toLowerCase() : w))
+    .join(" ");
+};
+
+const customerGreeting = (now: Date, displayName: string | undefined, hasSalam: boolean): string => {
+  const w = greeting(now);
+  if (hasSalam) return `${w}${displayName ? `, Kak ${displayName}` : ""}.\nAda yang bisa dibantu?`;
+  return `Halo, ${displayName ? `Kak ${displayName}` : "Bapak/Ibu"} 👋\n${w}.\nAda yang bisa dibantu?`;
+};
+
+const GREET_ONLY =
+  /^(?:selamat )?(?:halo|haloo|hallo|hlo|helo|hai|hi|hello|pagi|pgi|siang|siank|sore|sre|malam|mlm|permisi|p|min|assalamualaikum|assalamu alaikum|asalamualaikum|asslm|salam)(?: (?:min|kak|mas|mbak|pak|bu|admin))?$/;
 
 const SMALLTALK: [RegExp, string[]][] = [
   [
@@ -817,6 +835,16 @@ async function decide(input: BotInput, deps: BotDeps): Promise<BotResult> {
 
   // Layer 3: alur bertahap yang sedang berjalan.
   switch (session.state) {
+    case "greeted": {
+      if (cmd === "0" || detectIntent(text) === "human") return escalate(text.slice(0, 200));
+      if (["tidak", "gak", "ga", "nggak", "gak jadi", "ga jadi", "tidak jadi", "cukup", "belum"].includes(cmd))
+        return reply("Baik, Kak 🙏 Silakan kabari kembali bila nanti ada yang perlu dibantu.", toIdle());
+      if (menuPick(sender, cmd) || ["daftar nomor", "hubungkan akun", "hubungkan nomor"].includes(cmd)) {
+        session = toIdle();
+        break;
+      }
+      return reply(menuText(sender, deps.config.brand, "Baik Kak, untuk keluhannya bisa melalui menu ini 🙏"), toIdle());
+    }
     case "bind_id": {
       if (session.pinLockedUntil && session.pinLockedUntil > now)
         return reply("Terlalu banyak ID salah. Coba lagi 30 menit lagi.", toIdle());
@@ -1073,8 +1101,12 @@ async function decide(input: BotInput, deps: BotDeps): Promise<BotResult> {
       return escalate(text.slice(0, 200));
     case "menu":
       if (wordCount(text) <= 4) {
-        const showOpen = GREET_ONLY.test(cmd) && !salam;
-        return reply(menuText(sender, deps.config.brand, showOpen ? opener(now, seed, name, history.length > 0) : undefined));
+        if (GREET_ONLY.test(cmd)) {
+          const f = sender.kind === "customer" ? await deps.facts(sender.customerId) : null;
+          const displayName = titleName(f?.name) ?? titleName(name);
+          return reply(customerGreeting(now, displayName, Boolean(salam)), { ...session, state: "greeted", data: {} });
+        }
+        return reply(menuText(sender, deps.config.brand));
       }
       break;
     case "package":

@@ -260,20 +260,34 @@ test("kunci sesi 15 menit: aktif selama <=15 menit, off & konteks reset setelah 
   assert.equal(off.session.history.length, 1, "hanya pesan baru yang tersimpan di sesi baru");
 });
 
-test("sapaan mengikuti jam WIB dan menu bernomor sesuai jenis pengirim", async () => {
+test("sapaan 2 tahap mengikuti jam WIB dan menu bernomor sesuai jenis pengirim", async () => {
   assert.equal(greeting(new Date("2026-12-01T00:00:00Z")), "Selamat pagi"); // 07.00 WIB
   assert.equal(greeting(new Date("2026-12-01T06:00:00Z")), "Selamat siang"); // 13.00 WIB
   assert.equal(greeting(new Date("2026-12-01T09:30:00Z")), "Selamat sore"); // 16.30 WIB
   assert.equal(greeting(new Date("2026-12-01T14:00:00Z")), "Selamat malam"); // 21.00 WIB
   const { deps } = makeDeps();
-  const c = await runBot({ phone: "62822", text: "halo", name: "Budi", sender: customer, session: idleSession(T0), now: T0 }, deps);
-  assert.match(c.text, /^[^\n]*[Pp]agi, Kak Budi/); // T0 = 03:00Z = 10.00 WIB
-  assert.match(c.text, /8️⃣/, "nomor utama melihat Kelola nomor");
+  // Tahap 1: sapaan awal rapi & ramping ("Halo, Kak Budi / Selamat pagi / Ada yang bisa dibantu?")
+  const c1 = await runBot({ phone: "62822", text: "halo", name: "Budi", sender: customer, session: idleSession(T0), now: T0 }, deps);
+  assert.equal(c1.session.state, "greeted");
+  assert.match(c1.text, /^Halo, Kak Budi 👋\nSelamat pagi\.\nAda yang bisa dibantu\?$/);
+  // Tahap 2: pelanggan jawab "ada" / "wifi saya bermasalah" -> baru tampil menu dan mulai sesi.
+  const c2 = await runBot({ phone: "62822", text: "wifi saya bermasalah", name: "Budi", sender: customer, session: c1.session, now: T0 }, deps);
+  assert.equal(c2.session.state, "idle");
+  assert.match(c2.text, /^Baik Kak, untuk keluhannya bisa melalui menu ini 🙏\n\n📋 \*Menu Layanan/);
+  assert.match(c2.text, /8️⃣/, "nomor utama melihat Kelola nomor");
+  // Pilih angka setelah menu -> langsung jalan.
+  const c3 = await runBot({ phone: "62822", text: "2", name: "Budi", sender: customer, session: c2.session, now: T0 }, deps);
+  assert.match(c3.text, /Cek Koneksi Internet/);
+  // Ketik "menu" langsung tampil menu sesuai role.
   const m = await runBot({ phone: "62822", text: "menu", sender: member, session: idleSession(T0), now: T0 }, deps);
   assert.doesNotMatch(m.text, /8️⃣/, "anggota keluarga tidak");
   assert.match(m.text, /7️⃣ 📊 \*Pemakaian/, "anggota tetap bisa lihat data modem");
-  const g = await runBot({ phone: "62822", text: "halo", sender: guest, session: idleSession(T0), now: T0 }, deps);
-  assert.match(g.text, /Pasang baru/);
+  // Tamu: sapaan awal -> jawab "ada" -> tampil menu tamu (Pasang baru).
+  const g1 = await runBot({ phone: "62822", text: "halo", sender: guest, session: idleSession(T0), now: T0 }, deps);
+  assert.equal(g1.session.state, "greeted");
+  assert.match(g1.text, /^Halo, Bapak\/Ibu 👋\nSelamat pagi\.\nAda yang bisa dibantu\?$/);
+  const g2 = await runBot({ phone: "62822", text: "ada", sender: guest, session: g1.session, now: T0 }, deps);
+  assert.match(g2.text, /Baik Kak, untuk keluhannya bisa melalui menu ini[\s\S]*Pasang baru/);
 });
 
 test("balasan angka menjalankan menu", async () => {

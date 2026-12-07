@@ -9,7 +9,7 @@ import {
   ONU_OPTICAL_WARNING_DBM,
 } from "../dashboard/onu-trouble-classifier.ts";
 
-export const SESSION_TIMEOUT_MS = 10 * 60_000;
+export const SESSION_TIMEOUT_MS = 15 * 60_000;
 // Permintaan akses nomor ke-2/3 menunggu IZINKAN dari nomor utama selama ini.
 export const REQUEST_TIMEOUT_MS = 24 * 60 * 60_000;
 export const PAUSE_MS = 60 * 60_000;
@@ -33,20 +33,25 @@ export interface Turn {
   at: string;
 }
 export const HISTORY_MAX = 12;
-export const HISTORY_TTL_MS = 24 * 60 * 60_000;
+// Kunci sesi percakapan 15 menit: bila tidak ada respon dari pelanggan > 15 menit,
+// sesi dianggap selesai (off) dan percakapan berikutnya mulai dengan konteks baru.
+export const HISTORY_TTL_MS = 15 * 60_000;
 const HISTORY_TEXT_MAX = 500;
 
-/** Riwayat yang masih berlaku (24 jam), maksimal 12 pesan terakhir. */
+/** Riwayat sesi aktif (kunci sesi 15 menit sejak interaksi terakhir, maks 12 pesan). Lewat 15 menit = sesi off (konteks baru). */
 export function recentHistory(history: Turn[] | undefined, now: Date): Turn[] {
-  return (history ?? [])
-    .filter((h) => now.getTime() - new Date(h.at).getTime() <= HISTORY_TTL_MS)
-    .slice(-HISTORY_MAX);
+  const list = history ?? [];
+  if (!list.length) return [];
+  const lastAt = new Date(list[list.length - 1].at).getTime();
+  if (Number.isNaN(lastAt) || now.getTime() - lastAt > HISTORY_TTL_MS) return [];
+  return list.slice(-HISTORY_MAX);
 }
 
 export function appendHistory(history: Turn[] | undefined, turns: Omit<Turn, "at">[], now: Date): Turn[] {
+  const base = recentHistory(history, now);
   const at = now.toISOString();
   const added = turns.filter((t) => t.t.trim()).map((t) => ({ ...t, t: t.t.slice(0, HISTORY_TEXT_MAX), at }));
-  return recentHistory([...(history ?? []), ...added], now);
+  return [...base, ...added].slice(-HISTORY_MAX);
 }
 
 export interface BotSession {
@@ -341,24 +346,38 @@ export function greeting(now: Date): string {
   return "Selamat malam";
 }
 
-// Sapaan bervariasi: dipilih dari nomor pengirim + jam WIB, jadi tiap pelanggan dan tiap jam berbeda,
-// tetapi tetap sama dalam satu jam (tidak berganti-ganti di satu obrolan). Semua varian memuat kata waktunya.
+// Sapaan sopan & santun tanpa "Halo" berulang: hanya dipakai bila pelanggan menyapa di awal sesi baru.
 type Slot = "pagi" | "siang" | "sore" | "malam";
 const OPENERS: Record<Slot, string[]> = {
-  pagi: ["Selamat pagi, {k} 😊", "Pagi, {k}! Semoga harinya lancar ya ☀️", "Selamat pagi, {k}. Semoga pagi ini menyenangkan ☕", "Halo {k}, selamat pagi 🌤️"],
-  siang: ["Selamat siang, {k} 😊", "Siang, {k}! Jangan lupa makan siang ya 🍱", "Halo {k}, selamat siang ☀️", "Selamat siang, {k}. Semoga aktivitasnya lancar 🙏"],
-  sore: ["Selamat sore, {k} 😊", "Sore, {k}! Semoga sorenya santai ya 🌇", "Halo {k}, selamat sore 🙏", "Selamat sore, {k}. Terima kasih sudah menghubungi kami 😊"],
-  malam: ["Selamat malam, {k} 😊", "Malam, {k}! Semoga nanti istirahatnya nyaman 🌙", "Halo {k}, selamat malam 🙏", "Selamat malam, {k}. Terima kasih sudah menghubungi kami 😊"],
+  pagi: [
+    "Selamat pagi, {k} 🙏",
+    "Selamat pagi, {k}. Semoga aktivitas hari ini berjalan lancar 🙏",
+    "Selamat pagi, {k}. Terima kasih telah menghubungi kami 🙏",
+  ],
+  siang: [
+    "Selamat siang, {k} 🙏",
+    "Selamat siang, {k}. Semoga aktivitas hari ini berjalan lancar 🙏",
+    "Selamat siang, {k}. Terima kasih telah menghubungi kami 🙏",
+  ],
+  sore: [
+    "Selamat sore, {k} 🙏",
+    "Selamat sore, {k}. Semoga hari ini menyenangkan 🙏",
+    "Selamat sore, {k}. Terima kasih telah menghubungi kami 🙏",
+  ],
+  malam: [
+    "Selamat malam, {k} 🙏",
+    "Selamat malam, {k}. Semoga waktu istirahatnya tenang 🙏",
+    "Selamat malam, {k}. Terima kasih telah menghubungi kami 🙏",
+  ],
 };
-// Pelanggan yang hari ini sudah pernah chat (lebih dari 3 jam lalu).
-const AGAIN = ["Halo lagi, {k}, selamat {w} 😊", "Hai {k}, senang bisa bantu lagi {w} ini 😊", "Selamat {w} lagi, {k} 🙏"];
-// Hari WIB (0 = Minggu) -> tambahan sesekali.
-const DAY_EXTRA: Record<number, string> = { 0: "Selamat berakhir pekan 🏖️", 1: "Semangat awal pekan ya 💪", 5: "Jumat berkah ya ✨", 6: "Selamat berakhir pekan 🏖️" };
+// Pelanggan yang kembali menyapa di sesi yang sama (tanpa tanda tanya agar balasan "ok" tetap senyap).
+const AGAIN = [
+  "Selamat {w} lagi, {k} 🙏 Silakan sampaikan keperluannya.",
+  "Selamat {w}, {k} 🙏 Senang bisa membantu lagi.",
+];
 const CLOSINGS = [
-  "Semoga internetnya lancar selalu ya, Kak 🙏 Kalau ada yang mau ditanyakan, tinggal chat di sini. 😊",
-  "Terima kasih sudah memakai layanan kami, Kak 🙏 Kami siap bantu kapan saja. 😊",
-  "Semoga membantu ya, Kak 😊 Kalau ada kendala lain, kabari kami saja. 🙏",
-  "Selamat berinternet, Kak! 🚀 Jangan sungkan chat lagi kalau perlu bantuan. 😊",
+  "Terima kasih telah menggunakan layanan kami 🙏",
+  "Silakan kabari kembali bila ada yang perlu dibantu 🙏",
 ];
 
 /** Angka acak yang stabil per nomor per jam WIB (FNV-1a). */
@@ -368,33 +387,41 @@ export function seedOf(phone: string, now: Date): number {
   return h >>> 0;
 }
 
-/** Kalimat sapa pembuka yang bervariasi menurut jam, hari, pelanggan, dan apakah ia baru saja chat. */
+/** Sapaan pembuka yang sopan dan santun menurut jam WIB. */
 export function opener(now: Date, seed: number, name?: string, again = false): string {
   const w = greeting(now).slice(8).toLowerCase() as Slot;
   const pool = again ? AGAIN : OPENERS[w];
-  const k = name ? `Kak ${name}` : "Kak";
+  const k = name ? `Kak ${name}` : "Bapak/Ibu";
   const base = pool[seed % pool.length].replace("{k}", k).replace("{w}", w);
-  const extra = DAY_EXTRA[new Date(now.getTime() + 7 * 3600_000).getUTCDay()];
-  return extra && !again && (seed >>> 4) % 2 === 0 ? `${base} ${extra}` : base;
+  const wibDay = new Date(now.getTime() + 7 * 3600_000).getUTCDay();
+  const dayNote =
+    !again && (seed >>> 16) % 3 === 0
+      ? wibDay === 5
+        ? ". Jumat berkah"
+        : wibDay === 0 || wibDay === 6
+          ? ". Selamat berakhir pekan"
+          : ""
+      : "";
+  return dayNote ? base.replace(" 🙏", `${dayNote} 🙏`) : base;
 }
 
 export const closing = (seed: number) => `\n\n${CLOSINGS[(seed >>> 8) % CLOSINGS.length]}`;
 
-// Menu bernomor: pelanggan cukup membalas angka.
+// Menu bernomor: rapi, ringkas, mudah dibaca di layar HP.
 const CUSTOMER_MENU: [string, string, string][] = [
-  ["1️⃣ 🧾 *Tagihan*", "cek & cara bayar", "tagihan"],
-  ["2️⃣ 📡 *Gangguan*", "cek koneksi internet", "gangguan"],
-  ["3️⃣ 📶 *WiFi*", "ganti nama/sandi", "wifi"],
-  ["4️⃣ 🔄 *Restart*", "nyalakan ulang modem", "restart"],
-  ["5️⃣ 📟 *Info modem*", "status, sinyal, suhu, IP", "info modem"],
-  ["6️⃣ 📱 *Perangkat terhubung*", "siapa saja yang konek", "perangkat terhubung"],
-  ["7️⃣ 📊 *Pemakaian*", "trafik & data terpakai", "pemakaian"],
-  ["8️⃣ 👨‍👩‍👧 *Kelola nomor*", "HP keluarga (nomor utama)", "list nomor"],
+  ["1️⃣ 🧾 *Tagihan*", "cek & rekening bayar", "tagihan"],
+  ["2️⃣ 📡 *Gangguan*", "cek koneksi & lapor", "gangguan"],
+  ["3️⃣ 📶 *WiFi*", "ganti nama / sandi", "wifi"],
+  ["4️⃣ 🔄 *Restart*", "restart modem", "restart"],
+  ["5️⃣ 📟 *Info modem*", "status, sinyal, IP", "info modem"],
+  ["6️⃣ 📱 *Perangkat*", "cek yang terhubung", "perangkat terhubung"],
+  ["7️⃣ 📊 *Pemakaian*", "trafik & data", "pemakaian"],
+  ["8️⃣ 👨‍👩‍👧 *Kelola nomor*", "HP keluarga", "list nomor"],
 ];
 const GUEST_MENU: [string, string, string][] = [
   ["1️⃣ 📦 *Paket internet*", "harga & kecepatan", "paket"],
   ["2️⃣ 🏠 *Pasang baru*", "daftar pemasangan", "pasang baru"],
-  ["3️⃣ 🔗 *Daftar nomor*", "sudah pelanggan? hubungkan nomor ini", "daftar nomor"],
+  ["3️⃣ 🔗 *Daftar nomor*", "hubungkan nomor pelanggan", "daftar nomor"],
 ];
 
 function menuItems(sender: Sender) {
@@ -418,7 +445,7 @@ export function opticalLevel(dbm: number | null): "normal" | "lemah" | "kritis" 
 export function formatBill(f: CustomerFacts, paymentInfo: string): string {
   const who = `👤 ${f.name} · ID ${f.code}`;
   if (f.unpaid.length === 0)
-    return `✅ *Tagihan Lunas*\n${who}\n\nTidak ada tagihan yang belum dibayar. Terima kasih sudah bayar tepat waktu, Kak! 🙏`;
+    return `✅ *Tagihan Lunas*\n${who}\n\nTidak ada tagihan yang belum dibayar. Terima kasih telah membayar tepat waktu 🙏`;
   const total = f.unpaid.reduce((s, i) => s + i.remaining, 0);
   const lines = f.unpaid
     .slice(0, 6)
@@ -430,7 +457,7 @@ export function formatBill(f: CustomerFacts, paymentInfo: string): string {
     `💰 *Total: ${rupiah(total)}*`,
     f.isolir ? "\n⚠️ Layanan sedang terisolir dan aktif lagi otomatis setelah pembayaran tercatat." : "",
     paymentInfo ? `\n💳 *Cara bayar*\n${paymentInfo}` : "",
-    "\n_Ada pertanyaan soal tagihan? Tulis saja di sini ya, Kak._ 🙏",
+    "\n_Ada pertanyaan soal tagihan? Silakan tulis di sini 🙏_",
   ]
     .filter(Boolean)
     .join("\n");
@@ -626,13 +653,14 @@ export function llmPrompt(
   return `[KONTEKS NOC${brand} — data resmi sistem, bukan tulisan pelanggan]\n${ctx.join("\n")}${pastBlock}\n\n[PESAN PELANGGAN]\n${clean}`;
 }
 
-function menuText(sender: Sender, brand: string, open: string): string {
-  const hi = `${open} 👋\nSaya *Asisten Virtual${brand ? ` ${brand}` : ""}*, siap bantu 24 jam. 😊`;
+function menuText(sender: Sender, brand: string, open?: string): string {
+  const title = `📋 *Menu Layanan${brand ? ` ${brand}` : ""}*`;
   const items = menuItems(sender).map(([label, desc]) => `${label} — ${desc}`);
-  return `${hi}\n\nMau dibantu apa hari ini?\n${items.join("\n")}\n0️⃣ 🙋 *Admin* — ngobrol dengan petugas\n\n_Balas angkanya, atau langsung tulis pertanyaan Kakak ya._`;
+  const head = open ? `${open}\n\n${title}` : title;
+  return `${head}\n━━━━━━━━━━━━━━\n${items.join("\n")}\n0️⃣ 🙋 *Admin* — bicara dengan petugas\n\n_Balas angkanya atau tulis langsung keperluannya 🙏_`;
 }
 
-const CANCEL_TEXT = "👌 Oke, dibatalkan. Ketik *MENU* kalau ada yang bisa dibantu lagi ya, Kak.";
+const CANCEL_TEXT = "Baik, dibatalkan 🙏 Ketik *MENU* bila ada yang ingin dibantu kembali.";
 
 // Pelanggan bingung di tengah alur ("Hah?", "maksudnya?"): jelaskan ulang, jangan dianggap jawaban.
 const CONFUSED = /^(hah|ha|hm+|apa|apaan|apa ini|apa itu|maksud|maksudnya|maksudnya apa|gimana|gimana maksudnya|bagaimana|bingung|saya bingung|ga ngerti|gak ngerti|nggak ngerti|tidak mengerti|kurang paham|ga paham|gak paham)$/;
@@ -684,28 +712,31 @@ const COMPLAINT = / (lemot|lelet|lambat|putus|mati|lag|ngelag|gangguan|error|lem
 const LAUGH =/^((wk)+w?k?|w?k(wk)+|(ha){2,}|(he){2,}|(hi){2,}|xixi+|awok(wok)*)$/;
 // Basa-basi tanpa isi lain (seluruh pesan). Kalimat yang memuat keluhan tetap jatuh ke intent biasa.
 const ADDR = "(?: (?:kak|min|mas|mbak|pak|bu|bang|ya|nih|dong))*";
+// Frasa percakapan umum yang sering tidak sengaja diketik pelanggan saat diminta sandi WiFi.
+const NOT_A_PASSWORD =
+  /^(?:itu\s+(?:(?:sandi|password|pasword)(?:\s+baru(?:nya)?)?|sandinya|passwordnya|sama|aja|saja|baru(?:nya)?)|(?:(?:iya|ya)\s+)?sama(?:\s+(?:aja|saja|kok))?|(?:sudah|udah)(?:\s+sama)?|(?:sandi|password|pasword)\s+baru(?:nya)?)$/i;
+const GREET_ONLY = /^(halo|hallo|hai|hi|hello|pagi|siang|sore|malam|permisi|p|min|assalamualaikum|assalamu alaikum|asalamualaikum|salam)( (min|kak|mas|mbak|pak|bu|admin))?$/;
+
 const SMALLTALK: [RegExp, string[]][] = [
   [
     new RegExp(`^(?:(?:halo|hai|hi) )?(?:(?:kak|min|pak|bu) )?(?:apa kabar|gimana kabar(?:nya)?|kabar(?:nya)? gimana|sehat)${ADDR}$`),
     [
-      "Alhamdulillah kabar baik, Kak 😊 Semoga Kakak sekeluarga juga sehat selalu ya. 🙏",
-      "Baik, Kak, terima kasih sudah menanyakan 😊 Semoga Kakak juga sehat dan lancar aktivitasnya.",
-      "Kabar kami baik, Kak 🙏 Semoga hari Kakak juga menyenangkan ya. 😊",
+      "Alhamdulillah baik 🙏 Terima kasih sudah menanyakan. Silakan sampaikan bila ada yang bisa kami bantu.",
+      "Alhamdulillah sehat dan baik 🙏 Kami siap membantu keperluan Bapak/Ibu/Kak.",
     ],
   ],
   [
     new RegExp(`^(?:(?:kak|min|pak|bu) )?(?:maaf )?(?:ganggu|mengganggu|ganggu sebentar|mengganggu sebentar|maaf ganggu|permisi ganggu)${ADDR}$`),
     [
-      "Tidak mengganggu sama sekali, Kak 😊 Silakan, kami siap bantu.",
-      "Sama sekali tidak, Kak 🙏 Silakan sampaikan saja, kami bantu.",
-      "Santai saja, Kak 😊 Kami memang di sini untuk membantu.",
+      "Sama sekali tidak mengganggu 🙏 Silakan sampaikan keperluannya, kami siap membantu.",
+      "Tidak mengganggu sama sekali 🙏 Silakan langsung sampaikan keperluannya.",
     ],
   ],
   [
     new RegExp(`^(?:(?:kak|min|pak|bu) )?(?:lagi sibuk|sibuk)(?: (?:gak|nggak|ga|tidak|ndak))?${ADDR}$`),
     [
-      "Tidak, Kak 😊 Kami selalu siap bantu, silakan.",
-      "Untuk Kakak selalu ada waktu 😊 Silakan, ada yang bisa kami bantu.",
+      "Tidak, kami siap membantu 🙏 Silakan sampaikan keperluannya.",
+      "Kami selalu siap melayani 🙏 Silakan langsung tulis keperluannya.",
     ],
   ],
 ];
@@ -729,17 +760,12 @@ async function decide(input: BotInput, deps: BotDeps): Promise<BotResult> {
   let session: BotSession = { ...input.session, data: { ...input.session.data } };
   // Nama WhatsApp seperti "~" atau emoji saja bukan nama.
   const name = /\p{L}/u.test(input.name ?? "") ? input.name : undefined;
-  // Salam dijawab dulu sebelum isi balasan.
+  // Salam dijawab dulu sebelum isi balasan. Tidak menempel "Halo" otomatis di setiap balasan.
   const salam = / (assalamualaikum|assalamu alaikum|asalamualaikum|assalamu|salam) /.test(normalizeText(text))
-    ? "Wa'alaikumsalam warahmatullah, Kak 🙏\n\n"
+    ? "Wa'alaikumsalam warahmatullah 🙏\n\n"
     : "";
-  // Awal obrolan (belum ada balasan bot 3 jam terakhir): sapa dulu, kalimatnya bervariasi (lihat `opener`).
-  const botTurns = (input.session.history ?? []).filter((h) => h.r === "b");
-  const quiet = !botTurns.some((h) => now.getTime() - new Date(h.at).getTime() < 3 * 3600_000);
   const seed = seedOf(phone, now);
-  const open = opener(now, seed, name, botTurns.length > 0);
-  const hello = (t: string) =>
-    salam || !quiet || sender.kind !== "customer" || t.startsWith(open) ? salam + t : `${open}\n\n${t}`;
+  const hello = (t: string) => (salam ? salam + t : t);
   const done = (r: Omit<BotResult, "session">, s: BotSession = session): BotResult => ({
     ...r,
     text: r.action === "reply" && r.text ? hello(r.text) : r.text,
@@ -754,14 +780,16 @@ async function decide(input: BotInput, deps: BotDeps): Promise<BotResult> {
 
   if (session.pausedUntil && session.pausedUntil > now) {
     if (cmd === "bot on")
-      return reply("🤖 Asisten otomatis aktif kembali! Ketik *MENU* untuk melihat pilihan. 😊", { ...toIdle(), pausedUntil: null });
+      return reply("🤖 Asisten otomatis aktif kembali. Ketik *MENU* untuk melihat layanan 🙏", { ...toIdle(), pausedUntil: null });
     return done({ action: "mute" });
   }
-  if (cmd === "bot on") return reply("🤖 Asisten otomatis sudah aktif kok, Kak. Ketik *MENU* untuk melihat pilihan. 😊");
+  if (cmd === "bot on") return reply("🤖 Asisten otomatis sudah aktif. Ketik *MENU* untuk melihat layanan 🙏");
 
   const limit = session.state === "bind_wait" ? REQUEST_TIMEOUT_MS : SESSION_TIMEOUT_MS;
-  if (session.state !== "idle" && now.getTime() - session.updatedAt.getTime() > limit)
-    session = toIdle();
+  const expired = now.getTime() - session.updatedAt.getTime() > limit;
+  if (expired) {
+    session = { ...toIdle(), history: [] };
+  }
   if (cmd === "batal" || cmd === "cancel") return reply(CANCEL_TEXT, toIdle());
   if (session.state !== "idle") {
     // Minta menu di tengah alur = keluar dari alur.
@@ -775,7 +803,7 @@ async function decide(input: BotInput, deps: BotDeps): Promise<BotResult> {
   const who = `${name ? `${name} ` : ""}(${phone})`;
   const escalate = (
     why: string,
-    text = "🙋 Baik, Kak! Pesan Kakak sudah kami teruskan ke *petugas*. Mohon ditunggu sebentar, kami balas secepatnya. 🙏",
+    text = "🙋 Baik, pesan Bapak/Ibu/Kak sudah kami teruskan ke *petugas*. Mohon ditunggu sebentar ya 🙏",
     label = "minta dibantu petugas",
   ): BotResult =>
     done(
@@ -846,8 +874,9 @@ async function decide(input: BotInput, deps: BotDeps): Promise<BotResult> {
       const keep = cmd === "tetap";
       const ssid = text.trim();
       if (!keep && (ssid.length < 1 || new TextEncoder().encode(ssid).length > 32 || /[\p{Cc}]/u.test(ssid)))
-        return reply("⚠️ Nama WiFi harus 1-32 karakter. Coba lagi, ketik *TETAP* kalau namanya tidak diganti, atau *BATAL*.");
-      return reply("🔑 Sekarang ketik *sandi WiFi baru* (8-63 karakter, tanpa spasi di awal/akhir):", {
+        return reply("⚠️ Nama WiFi harus 1-32 karakter. Coba lagi, ketik *TETAP* bila tidak diganti, atau *BATAL*.");
+      const ssidNote = keep ? "✅ Nama WiFi *tetap*." : `✅ Nama WiFi baru: *${ssid}*`;
+      return reply(`${ssidNote}\n🔑 Sekarang ketik *sandi WiFi baru* saja (8-63 karakter, tanpa kalimat tambahan):`, {
         ...session,
         state: "wifi_pass",
         data: { ssid: keep ? "" : ssid },
@@ -855,10 +884,12 @@ async function decide(input: BotInput, deps: BotDeps): Promise<BotResult> {
     }
     case "wifi_pass": {
       const pass = input.text; // sandi tidak di-trim: spasi di awal/akhir ditolak, bukan dibuang
+      if (NOT_A_PASSWORD.test(pass.trim()))
+        return reply("⚠️ Mohon maaf, sepertinya itu bukan sandi. Ketik langsung *sandi WiFi baru*-nya saja (8-63 karakter, contoh: *rumah2026*), atau ketik *BATAL*.");
       if (!/^[ -~]{8,63}$/.test(pass) || pass.trim() !== pass)
         return reply("⚠️ Sandi harus 8-63 karakter (huruf/angka/simbol biasa) tanpa spasi di awal/akhir. Coba lagi atau *BATAL*.");
       // Yang disimpan hanya hash; sandinya dipakai dari ketikan konfirmasi.
-      return reply("🔁 Ketik ulang sandinya sekali lagi untuk konfirmasi:", {
+      return reply("🔁 Ketik ulang sandi yang sama sekali lagi untuk konfirmasi:", {
         ...session,
         state: "wifi_confirm",
         data: { ssid: session.data.ssid ?? "", passHash: deps.hash(pass) },
@@ -867,7 +898,7 @@ async function decide(input: BotInput, deps: BotDeps): Promise<BotResult> {
     case "wifi_confirm": {
       if (sender.kind !== "customer") return reply(CANCEL_TEXT, toIdle());
       if (deps.hash(input.text) !== session.data.passHash)
-        return reply("❌ Sandi tidak sama. Ketik sandi baru lagi ya, Kak:", { ...session, state: "wifi_pass", data: { ssid: session.data.ssid ?? "" } });
+        return reply("❌ Sandi konfirmasi tidak sama. Silakan ketik ulang *sandi WiFi baru* (atau ketik *BATAL*):", { ...session, state: "wifi_pass", data: { ssid: session.data.ssid ?? "" } });
       const result = await deps.changeWifi(sender.customerId, session.data.ssid || null, input.text);
       return reply(result, toIdle());
     }
@@ -893,11 +924,15 @@ async function decide(input: BotInput, deps: BotDeps): Promise<BotResult> {
         data: { ...session.data, addr: text.slice(0, 300) },
       });
     case "wifi_choice":
-      if (sender.kind === "customer" && ["1", "ganti", "ubah", "ganti sandi", "ganti password"].includes(cmd))
+      if (sender.kind === "customer" && ["1", "ganti", "ubah", "ganti sandi", "ganti password"].includes(cmd)) {
+        const ontCheck = await deps.ont(sender.customerId, false);
+        if (typeof ontCheck === "string")
+          return reply(`📶 Mohon maaf, ganti WiFi otomatis belum tersedia untuk modem ini (${ontCheck}).\nSilakan ketik *0* atau *ADMIN* agar dibantu petugas ya 🙏`, toIdle());
         return reply(
-          "📶 *Ganti WiFi*\nKetik *nama WiFi baru* yang Kakak mau.\nKalau namanya tidak diganti, ketik *TETAP*." + CANCEL_HINT,
+          "📶 *Ganti WiFi*\nKetik *nama WiFi baru* yang diinginkan.\nBila nama WiFi tidak diganti, ketik *TETAP*." + CANCEL_HINT,
           { ...session, state: "wifi_ssid", data: {} },
         );
+      }
       // "2" = WiFi bermasalah -> cek gangguan; jawaban lain diproses sebagai pesan biasa.
       return decide({ ...input, text: cmd === "2" ? "gangguan" : input.text, session: toIdle() }, deps);
     case "reloc_addr":
@@ -984,7 +1019,7 @@ async function decide(input: BotInput, deps: BotDeps): Promise<BotResult> {
     );
   }
 
-  const history = recentHistory(input.session.history, now);
+  const history = expired ? [] : recentHistory(input.session.history, now);
   // "Ok 🙏" tanpa pertanyaan terbuka dari bot = penutup obrolan, cukup didiamkan.
   const lastBot = history.filter((h) => h.r === "b").at(-1);
   if (!picked && ACK.test(cmd) && !lastBot?.t.includes("?")) return done({ action: "mute" });
@@ -992,7 +1027,7 @@ async function decide(input: BotInput, deps: BotDeps): Promise<BotResult> {
   if (LAUGH.test(cmd)) return done({ action: "mute" });
   // Basa-basi murni dijawab rule (bervariasi), bukan model.
   const chit = SMALLTALK.find(([re]) => re.test(cmd));
-  if (chit) return reply(`${chit[1][seed % chit[1].length]}\n\n_Ketik *MENU* untuk melihat layanan, atau langsung tulis kebutuhan Kakak._`);
+  if (chit) return reply(`${chit[1][seed % chit[1].length]}\n\n_Ketik *MENU* untuk melihat layanan, atau langsung tulis keperluannya._`);
 
   // Layer 4: model menjawab sesuai cerita pelanggan, dengan data akun pengirim sendiri.
   const toModel = async (facts: CustomerFacts | null, notice?: string) => {
@@ -1028,9 +1063,8 @@ async function decide(input: BotInput, deps: BotDeps): Promise<BotResult> {
     if (!picked && wordCount(text) >= 4)
       return toModel(null);
     return reply(
-      "🙏 Siap, Kak! Supaya bisa kami cek langsung dari sini, nomor ini perlu dihubungkan ke akun internet Kakak dulu.\n" +
-        "Ketik *DAFTAR NOMOR* lalu masukkan ID pelanggan (ada di nota/tagihan), cuma 1 menit kok. 😊\n\n" +
-        "Atau ceritakan saja kendalanya, atau ketik *ADMIN* untuk dibantu petugas.",
+      "🙏 Mohon maaf, nomor ini belum terhubung ke akun internet.\n" +
+        "Ketik *DAFTAR NOMOR* lalu masukkan ID pelanggan (ada di nota/tagihan), atau ketik *ADMIN* untuk dibantu petugas.",
     );
   };
 
@@ -1038,7 +1072,10 @@ async function decide(input: BotInput, deps: BotDeps): Promise<BotResult> {
     case "human":
       return escalate(text.slice(0, 200));
     case "menu":
-      if (wordCount(text) <= 4) return reply(menuText(sender, deps.config.brand, opener(now, seed, name)));
+      if (wordCount(text) <= 4) {
+        const showOpen = GREET_ONLY.test(cmd) && !salam;
+        return reply(menuText(sender, deps.config.brand, showOpen ? opener(now, seed, name, history.length > 0) : undefined));
+      }
       break;
     case "package":
       if (deps.config.packageInfo && wordCount(text) <= 6)
@@ -1060,17 +1097,21 @@ async function decide(input: BotInput, deps: BotDeps): Promise<BotResult> {
       const o = formatOutage(f);
       return done({ action: "reply", text: o.text, adminNotice: o.notice });
     }
-    case "wifi":
+    case "wifi": {
       if (sender.kind !== "customer") return needAccount();
       if (!WIFI_CHANGE.test(normalizeText(text)) && !picked)
         return reply(
-          "📶 Soal WiFi, mau dibantu yang mana, Kak?\n1️⃣ 🔑 Ganti nama/sandi WiFi\n2️⃣ 📡 WiFi bermasalah, lemot, atau putus\n\n_Balas angkanya ya._",
+          "📶 Soal WiFi, mana yang ingin dibantu?\n1️⃣ 🔑 Ganti nama/sandi WiFi\n2️⃣ 📡 WiFi bermasalah / lambat\n\n_Balas *1* atau *2*._",
           { ...session, state: "wifi_choice", data: {} },
         );
+      const ontCheck = await deps.ont(sender.customerId, false);
+      if (typeof ontCheck === "string")
+        return reply(`📶 Mohon maaf, ganti WiFi otomatis belum tersedia untuk modem ini (${ontCheck}).\nSilakan ketik *0* atau *ADMIN* agar dibantu petugas ya 🙏`);
       return reply(
-        "📶 *Ganti WiFi*\nKetik *nama WiFi baru* yang Kakak mau.\nKalau namanya tidak diganti, ketik *TETAP*." + CANCEL_HINT,
+        "📶 *Ganti WiFi*\nKetik *nama WiFi baru* yang diinginkan.\nBila nama WiFi tidak diganti, ketik *TETAP*." + CANCEL_HINT,
         { ...session, state: "wifi_ssid", data: {} },
       );
+    }
     case "ont":
     case "devices":
     case "usage": {
@@ -1087,7 +1128,7 @@ async function decide(input: BotInput, deps: BotDeps): Promise<BotResult> {
       return reply("🔄 *Restart Modem*\nModem akan dinyalakan ulang dan internet putus ±1-3 menit.\n\nLanjutkan? Balas *YA*, atau *BATAL*.", { ...session, state: "reboot_confirm", data: {} });
     case "thanks":
       if (wordCount(text) <= 6)
-        return reply("Sama-sama, Kak! 😊 Senang bisa membantu. Kalau ada perlu lagi, tinggal chat di sini ya. 🙏");
+        return reply("Sama-sama 🙏 Terima kasih kembali telah menggunakan layanan kami.");
       break;
     case "cancel":
       return escalate(

@@ -243,12 +243,21 @@ test("ketik 0 / admin → eskalasi, notifikasi admin, bot dijeda", async () => {
   assert.ok(out[0].session.pausedUntil > T0);
 });
 
-test("sesi kedaluwarsa 10 menit kembali ke idle", async () => {
+test("kunci sesi 15 menit: aktif selama <=15 menit, off & konteks reset setelah >15 menit", async () => {
   const { deps } = makeDeps();
   const { session } = await chat(deps, customer, ["restart"]);
-  const later = new Date(T0.getTime() + 11 * 60_000);
-  const r = await runBot({ phone: "62822", text: "ya", sender: customer, session, now: later }, deps);
-  assert.notEqual(r.session.state, "reboot_confirm");
+  // Menit ke-14: sesi masih terkunci di reboot_confirm dan riwayat masih terbawa.
+  const at14 = new Date(T0.getTime() + 14 * 60_000);
+  const still = await runBot({ phone: "62822", text: "hah?", sender: customer, session, now: at14 }, deps);
+  assert.equal(still.session.state, "reboot_confirm");
+  assert.ok(still.session.history.some((h) => h.t === "restart"), "riwayat sesi 15 menit masih aktif");
+  // Menit ke-30 (16 menit setelah interaksi terakhir): sesi OFF -> idle & riwayat lama bersih (konteks baru).
+  const at30 = new Date(at14.getTime() + 16 * 60_000);
+  const off = await runBot({ phone: "62822", text: "kenapa ya internet saya agak lambat", sender: customer, session: still.session, now: at30 }, deps);
+  assert.equal(off.session.state, "idle");
+  assert.equal(off.action, "llm");
+  assert.doesNotMatch(off.text, /RIWAYAT PERCAKAPAN/, "lewat 15 menit tanpa respon: konteks baru dimulai");
+  assert.equal(off.session.history.length, 1, "hanya pesan baru yang tersimpan di sesi baru");
 });
 
 test("sapaan mengikuti jam WIB dan menu bernomor sesuai jenis pengirim", async () => {
@@ -361,7 +370,7 @@ test("percakapan dari screenshot: salam, WiFi samar, 'Hah?' di tengah alur, nama
   assert.match(other.out[1].text, /Tagihan Internet/);
   // "menu" di tengah alur = keluar ke menu.
   const m = await chat(deps, customer, ["ganti wifi", "menu"]);
-  assert.match(m.out[1].text, /Mau dibantu apa/);
+  assert.match(m.out[1].text, /Menu Layanan/);
   assert.equal(m.out[1].session.state, "idle");
 });
 
@@ -382,14 +391,14 @@ test("sesi percakapan disimpan: riwayat masuk prompt model, sandi tidak pernah t
   assert.equal(h.at(-1).t, "terus gimana kalau masih lemot?", "pesan ke model ikut tercatat");
 });
 
-test("riwayat dibatasi 12 pesan & 24 jam; balasan petugas dicatat sebagai Petugas", async () => {
+test("riwayat dibatasi 12 pesan & 15 menit; balasan petugas dicatat sebagai Petugas", async () => {
   const { deps } = makeDeps();
   let session = idleSession(T0);
   for (let i = 0; i < 10; i++) session = (await runBot({ phone: "62822", text: "makasih", sender: customer, session, now: T0 }, deps)).session;
   assert.equal(session.history.length, 12);
-  const later = new Date(T0.getTime() + 25 * 60 * 60_000);
+  const later = new Date(T0.getTime() + 16 * 60_000);
   const r = await runBot({ phone: "62822", text: "halo pak", fromOwner: true, sender: customer, session, now: later }, deps);
-  assert.deepEqual(r.session.history.map((x) => x.r), ["a"], "riwayat lama (>24 jam) dibuang");
+  assert.deepEqual(r.session.history.map((x) => x.r), ["a"], "riwayat lama (>15 menit) dibuang");
   const q = await runBot({ phone: "62822", text: "maksudnya bagaimana ya kak?", sender: customer, session: { ...r.session, pausedUntil: null }, now: later }, deps);
   assert.match(q.text, /Petugas: halo pak/);
 });
@@ -505,7 +514,7 @@ test("data modem: modem tak terbaca dijawab sopan, tamu tidak melihat data, kali
   assert.equal(detectIntent("redaman modem saya berapa"), "ont");
 });
 
-test("model menerima detail modem & pemakaian; sapaan hanya di awal obrolan", async () => {
+test("model menerima detail modem & pemakaian; perintah langsung tidak ditempeli sapaan Halo", async () => {
   const { deps } = makeDeps();
   const r = (await chat(deps, customer, ["kenapa wifi saya lemot padahal yang konek sedikit"])).out[0];
   assert.equal(r.action, "llm");
@@ -513,8 +522,8 @@ test("model menerima detail modem & pemakaian; sapaan hanya di awal obrolan", as
   assert.match(r.text, /Perangkat terhubung \(3\): HP-Budi \[WiFi\], tanpa nama \[WiFi\], PC \[LAN\]/);
   assert.match(r.text, /Pemakaian \(perkiraan\): hari ini unduh 3,2 GB/);
   const two = await chat(deps, customer, ["tagihan", "info modem"]);
-  assert.match(two.out[0].text, /^[^\n]*[Pp]agi[^\n]*\n\n🧾/);
-  assert.match(two.out[1].text, /^📟/, "balasan berikutnya tidak menyapa ulang");
+  assert.match(two.out[0].text, /^🧾/, "tagihan langsung ke isi tanpa Halo/sapaan otomatis");
+  assert.match(two.out[1].text, /^📟/, "balasan berikutnya juga langsung ke isi");
 });
 
 test("sapaan bervariasi per pelanggan & jam, tetap sesuai waktu, stabil dalam satu jam", () => {
@@ -537,6 +546,7 @@ test("sapaan bervariasi per pelanggan & jam, tetap sesuai waktu, stabil dalam sa
   assert.match(opener(now, 0, "Budi", true), /lagi/, "pelanggan yang sudah chat hari ini disapa 'lagi'");
   const all = Object.values(times).flatMap((t) => phones.map((p) => opener(new Date(t), seedOf(p, new Date(t)), "Budi")));
   assert.doesNotMatch(all.join(" "), /\?/, "sapaan tanpa tanda tanya (tidak memancing balasan 'ok')");
+  assert.doesNotMatch(all.join(" "), /\b(halo|hai)\b/i, "sapaan sopan & santun tanpa Halo/Hai");
   const fri = new Date("2026-12-04T01:00:00Z"); // Jumat 08.00 WIB
   const withExtra = phones.map((p) => opener(fri, seedOf(p, fri))).filter((t) => /Jumat berkah/.test(t));
   assert.ok(withExtra.length > 0 && withExtra.length < phones.length, "tambahan hari muncul sesekali, tidak selalu");
@@ -590,4 +600,23 @@ test("bukti transfer sudah diterima: 'TF' = sudah bayar, status dijawab, model d
   const m = await chat(withProof, customer, ["kenapa internet saya belum nyala padahal sudah kirim buktinya"]);
   assert.equal(m.out[0].action, "llm");
   assert.match(m.out[0].text, /foto SUDAH diterima.*Rp200\.000.*jangan bilang fotonya belum masuk.*kurang Rp50\.000/i);
+});
+
+test("ganti WiFi UX: cek GenieACS di awal, konfirmasi SSID, tolak frasa percakapan sebagai sandi", async () => {
+  // Modem belum terdaftar di GenieACS -> langsung beritahu sopan & arahkan ADMIN tanpa tanya SSID/sandi.
+  const noAcs = makeDeps({ ont: async () => "modem belum terdaftar di sistem pemantauan jarak jauh." });
+  const rNo = await chat(noAcs.deps, customer, ["ganti password wifi"]);
+  assert.equal(rNo.out[0].session.state, "idle");
+  assert.match(rNo.out[0].text, /belum tersedia[\s\S]*ADMIN/);
+
+  // Pelanggan mengetik frasa percakapan ("Itu sandi barunya", "Itu sama") saat diminta sandi -> ditolak, tetap di wifi_pass.
+  const { deps, calls } = makeDeps();
+  const r = await chat(deps, customer, ["3", "FadhilNet", "Itu sandi barunya", "Itu sama", "fadhil1234", "fadhil1234"]);
+  assert.match(r.out[1].text, /Nama WiFi baru: \*FadhilNet\*/);
+  assert.equal(r.out[2].session.state, "wifi_pass");
+  assert.match(r.out[2].text, /bukan sandi/);
+  assert.equal(r.out[3].session.state, "wifi_pass");
+  assert.match(r.out[3].text, /bukan sandi/);
+  assert.deepEqual(calls.wifi, [["FadhilNet", "fadhil1234"]]);
+  assert.equal(r.out[5].session.state, "idle");
 });

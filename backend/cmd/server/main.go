@@ -28,6 +28,7 @@ import (
 	"noc-isp/backend/internal/customers"
 	"noc-isp/backend/internal/diagnostics"
 	"noc-isp/backend/internal/engine"
+	"noc-isp/backend/internal/fase1"
 	"noc-isp/backend/internal/httpapi"
 	"noc-isp/backend/internal/hub"
 	"noc-isp/backend/internal/netflow"
@@ -218,6 +219,12 @@ func run() error {
 		thresholdDB = pool
 		alertDB = pool
 	}
+
+	// Endpoint internal Fase 1 (proxy tipis Next di belakang flag
+	// FASE1_GO_* bawaan mati). Tanpa pool, service tetap dibuat dengan
+	// repository kosong agar semantik error per endpoint yang memutuskan;
+	// tanpa REALTIME_TOKEN_SECRET rutenya tidak terdaftar sama sekali.
+	apiOptions.Fase1 = fase1.NewService(pool, apiOptions.Routers, cfg.DashboardMode, logger)
 
 	if apiOptions.Data != nil {
 		go telemetrySvc.Run(ctx)

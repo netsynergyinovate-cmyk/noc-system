@@ -85,6 +85,7 @@ func (a *AuthAPI) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/auth/change-password", a.handleChangePassword)
 	mux.HandleFunc("POST /api/v1/auth/admin/set-user-password", a.handleAdminSetUserPassword)
 	mux.HandleFunc("POST /api/v1/auth/admin/create-user", a.handleAdminCreateUser)
+	mux.HandleFunc("GET /api/v1/auth/tailscale", a.handleTailscaleLogin)
 	mux.HandleFunc("GET /api/v1/auth/github", a.handleGithubLogin)
 	mux.HandleFunc("GET /api/v1/auth/github/callback", a.handleGithubCallback)
 }

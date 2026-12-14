@@ -504,6 +504,19 @@ export function AuthForm({
                   {signingUp ? "Daftar dengan GitHub" : "Masuk dengan GitHub"}
                 </span>
               </Button>
+              {!signingUp && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="w-full h-10 text-xs font-medium gap-2.5 border-border bg-card text-foreground hover:bg-accent shadow-xs"
+                  onClick={() => {
+                    window.location.href = process.env.NEXT_PUBLIC_TAILSCALE_LOGIN_URL || `${AUTH_API_BASE}/auth/tailscale`;
+                  }}
+                >
+                  <Globe className="size-4 shrink-0" aria-hidden="true" />
+                  <span>Masuk dengan Tailscale (Developer)</span>
+                </Button>
+              )}
             </div>
           </div>
           </div>

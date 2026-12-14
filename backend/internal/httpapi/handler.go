@@ -14,6 +14,7 @@ import (
 
 	"noc-isp/backend/internal/auth"
 	"noc-isp/backend/internal/diagnostics"
+	"noc-isp/backend/internal/fase1"
 	"noc-isp/backend/internal/netflow"
 	"noc-isp/backend/internal/routerproxy"
 	"noc-isp/backend/internal/wire"
@@ -135,6 +136,10 @@ type Options struct {
 	Diagnostics DiagnosticsService
 	// RouterPreflight menguji koneksi router sebelum disimpan.
 	RouterPreflight RouterPreflight
+	// Fase1 melayani endpoint internal /internal/fase1/... untuk proxy
+	// tipis Next (tiket perm "fase1:proxy"). Terdaftar hanya bila Verifier
+	// juga terisi; tanpa REALTIME_TOKEN_SECRET endpoint itu tidak ada.
+	Fase1 *fase1.Service
 	// Auth melayani endpoint autentikasi native JWT (/api/v1/auth/login, logout, me).
 	Auth *AuthAPI
 	// Now adalah jam untuk jawaban yang memuat waktu (nextRunAt pada endpoint
@@ -194,6 +199,10 @@ func NewHandler(opts Options) http.Handler {
 		authMux := http.NewServeMux()
 		opts.Auth.Register(authMux)
 		mux.Handle("/api/v1/auth/", withCORSMethods(opts.AllowedOrigins, "GET, HEAD, POST, OPTIONS", authMux))
+	}
+
+	if opts.Verifier != nil && opts.Fase1 != nil {
+		registerFase1(mux, opts)
 	}
 
 	if opts.Data != nil && opts.Verifier != nil {

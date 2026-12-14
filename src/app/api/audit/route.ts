@@ -1,4 +1,5 @@
 import { withApiSession } from "@/lib/api";
+import { fase1Flag, proxyFase1 } from "@/lib/fase1-proxy";
 import { mockAuditLog } from "@/lib/dashboard/audit";
 import { env } from "@/lib/env";
 import { getAuditEntries } from "@/services/audit.service";
@@ -6,7 +7,9 @@ import { getAuditEntries } from "@/services/audit.service";
 export const runtime = "nodejs";
 
 export async function GET(request: Request) {
-  return withApiSession(request, async () => {
+  return withApiSession(request, async (session) => {
+    if (fase1Flag("audit"))
+      return proxyFase1(session.user.id, "audit", request);
     const url = new URL(request.url);
     const limitRaw = url.searchParams.get("limit");
     const beforeRaw = url.searchParams.get("before");

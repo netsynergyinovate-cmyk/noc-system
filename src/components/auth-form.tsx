@@ -69,7 +69,10 @@ async function send(
       const data = await res.json().catch(() => ({}));
       if (data?.token) {
         localStorage.setItem("noc_token", data.token);
-        document.cookie = `noc_token=${encodeURIComponent(data.token)}; Path=/; Max-Age=604800; SameSite=Lax`;
+        // Secure hanya di https supaya login LAN http tidak patah.
+        // HttpOnly tidak bisa dari JS; refactor cookie HttpOnly penuh
+        // (Pilihan B) adalah PR tersendiri, lihat setSessionCookie di backend.
+        document.cookie = `noc_token=${encodeURIComponent(data.token)}; Path=/; Max-Age=604800; SameSite=Lax${window.location.protocol === "https:" ? "; Secure" : ""}`;
         return null;
       }
       return { kind: "response", status: 500, code: "SERVER_ERROR" };
@@ -504,6 +507,19 @@ export function AuthForm({
                   {signingUp ? "Daftar dengan GitHub" : "Masuk dengan GitHub"}
                 </span>
               </Button>
+              {!signingUp && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="w-full h-10 text-xs font-medium gap-2.5 border-border bg-card text-foreground hover:bg-accent shadow-xs"
+                  onClick={() => {
+                    window.location.href = process.env.NEXT_PUBLIC_TAILSCALE_LOGIN_URL || `${AUTH_API_BASE}/auth/tailscale`;
+                  }}
+                >
+                  <Globe className="size-4 shrink-0" aria-hidden="true" />
+                  <span>Masuk dengan Tailscale (Developer)</span>
+                </Button>
+              )}
             </div>
           </div>
           </div>

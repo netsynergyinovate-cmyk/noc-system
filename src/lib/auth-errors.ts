@@ -164,6 +164,11 @@ const githubMessages: Record<string, string> = {
   "pendaftaran akun publik dimatikan":
     "Akun GitHub ini belum terdaftar. Minta admin menambahkan username GitHub Anda.",
   user_banned: "Akun ini ditangguhkan.",
+  tailscale_not_allowed:
+    "Masuk dengan Tailscale ditolak. Buka aplikasi lewat Tailscale Serve (https://noc-server.tail9dd267.ts.net:8443) dari device yang terhubung tailnet, lalu coba lagi.",
+  tailscale_failed: "Masuk dengan Tailscale gagal. Coba lagi, atau masuk dengan email.",
+  database_unavailable: "Server sedang tidak bisa dihubungi. Coba lagi sebentar lagi.",
+  internal_error: "Terjadi kesalahan di server. Coba lagi sebentar lagi.",
 };
 
 export function githubFailureMessage(raw: unknown): string | null {

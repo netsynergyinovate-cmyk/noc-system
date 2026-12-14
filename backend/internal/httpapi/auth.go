@@ -453,38 +453,135 @@ type oauthState struct {
 	Frontend  string `json:"frontend"`
 }
 
+// requestRemoteIP: IP pengirim langsung (RemoteAddr), bukan header terusan.
+func requestRemoteIP(r *http.Request) net.IP {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	return net.ParseIP(strings.TrimSpace(host))
+}
+
+// isTrustedForwardedProtoProxy menentukan apakah X-Forwarded-Proto dari
+// pengirim langsung boleh dipercaya. Tepercaya hanya: loopback (Tailscale
+// Serve / proxy di mesin yang sama), IP bridge Serve terdaftar
+// (TAILSCALE_SERVE_TRUSTED_PROXY_IPS), dan IP/CIDR di TRUSTED_PROXIES —
+// env yang sama dengan yang dipakai frontend untuk batas laju login
+// (src/lib/auth-security.ts), supaya operator mendaftarkan proxy sekali.
+//
+// Ini SENGAJA lebih longgar daripada isTrustedServeProxy: yang ini hanya
+// menentukan skema (http/https) untuk redirect dan flag Secure cookie,
+// bukan identitas. Header identitas Tailscale tetap hanya dipercaya dari
+// loopback/bridge Serve terdaftar; TRUSTED_PROXIES tidak pernah memberi
+// hak itu. Jangan gabungkan kedua pemeriksaan ini.
+func isTrustedForwardedProtoProxy(r *http.Request) bool {
+	ip := requestRemoteIP(r)
+	if ip == nil {
+		return false
+	}
+	if isTrustedServeProxy(ip) {
+		return true
+	}
+	for _, item := range strings.Split(os.Getenv("TRUSTED_PROXIES"), ",") {
+		item = strings.TrimSpace(item)
+		if item == "" {
+			continue
+		}
+		if trusted := net.ParseIP(item); trusted != nil {
+			if trusted.Equal(ip) {
+				return true
+			}
+			continue
+		}
+		if _, network, err := net.ParseCIDR(item); err == nil && network.Contains(ip) {
+			return true
+		}
+	}
+	return false
+}
+
+// effectiveHTTPS: apakah permintaan ini secara efektif https, untuk skema
+// redirect dan flag Secure cookie sesi. Benar bila salah satu:
+//   - TLS langsung ke backend (r.TLS), atau
+//   - X-Forwarded-Proto persis "https" dari proxy tepercaya (lihat
+//     isTrustedForwardedProtoProxy; nilai rantai "https, http" tidak
+//     dipercaya karena isi kirinya bisa dikarang klien), atau
+//   - origin kanonis di env berawalan https:// (APP_URL,
+//     NEXT_PUBLIC_APP_URL, BETTER_AUTH_URL, atau BACKEND_URL): TLS
+//     diterminasi proxy di depan yang mungkin tidak terdaftar, dan env
+//     adalah pernyataan operator bahwa origin publiknya https — pola yang
+//     sama dengan cookie sesi frontend yang mengikuti BETTER_AUTH_URL.
+//     Bila env campuran http/https, https menang (gagal ke arah aman).
+//
+// Di luar itu http: login LAN/dev http polos tetap bekerja tanpa Secure.
+func effectiveHTTPS(r *http.Request) bool {
+	if r.TLS != nil {
+		return true
+	}
+	if isTrustedForwardedProtoProxy(r) &&
+		strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")), "https") {
+		return true
+	}
+	for _, envKey := range []string{"APP_URL", "NEXT_PUBLIC_APP_URL", "BETTER_AUTH_URL", "BACKEND_URL"} {
+		if strings.HasPrefix(strings.ToLower(strings.TrimSpace(os.Getenv(envKey))), "https://") {
+			return true
+		}
+	}
+	return false
+}
+
+func requestScheme(r *http.Request) string {
+	if effectiveHTTPS(r) {
+		return "https"
+	}
+	return "http"
+}
+
+// setSessionCookie memasang cookie sesi noc_token (login GitHub & Tailscale).
+//
+// HttpOnly SENGAJA belum dipasang — utang sadar (Pilihan A PR #55):
+// src/app/auth/callback/page.tsx membaca noc_token dari document.cookie
+// lalu menyimpannya ke localStorage, dan backend hanya menerima token
+// Bearer, tidak membaca cookie. HttpOnly sekarang pasti mematahkan login
+// GitHub/Tailscale. Refactor cookie HttpOnly penuh (backend membaca
+// cookie, callback tidak lagi membaca token dari JS, localStorage token
+// dihapus) adalah PR tersendiri (Pilihan B), bukan diam-diam di sini.
+// Secure kondisional skema efektif https (effectiveHTTPS) supaya login
+// LAN http tidak patah.
+func setSessionCookie(w http.ResponseWriter, r *http.Request, token string) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     "noc_token",
+		Value:    token,
+		Path:     "/",
+		MaxAge:   604800,
+		SameSite: http.SameSiteLaxMode,
+		Secure:   effectiveHTTPS(r),
+	})
+}
+
+// getFrontendURL: origin frontend untuk redirect sesudah login. Env selalu
+// menang (dev split-port). Cadangannya hanya skema efektif + Host
+// permintaan: X-Forwarded-Host TIDAK pernah dipakai, karena header itu
+// bisa dikirim klien mana pun dan menjadi open redirect ke host asing.
 func (a *AuthAPI) getFrontendURL(r *http.Request) string {
 	for _, envKey := range []string{"APP_URL", "NEXT_PUBLIC_APP_URL", "BETTER_AUTH_URL"} {
 		if val := strings.TrimSpace(os.Getenv(envKey)); val != "" {
 			return strings.TrimRight(val, "/")
 		}
 	}
-	scheme := "http"
-	if r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https" {
-		scheme = "https"
-	}
-	if host := r.Header.Get("X-Forwarded-Host"); host != "" {
-		return fmt.Sprintf("%s://%s", scheme, host)
-	}
 	if r.Host != "" {
-		return fmt.Sprintf("%s://%s", scheme, r.Host)
+		return fmt.Sprintf("%s://%s", requestScheme(r), r.Host)
 	}
 	return "http://localhost:3001"
 }
 
+// getBackendURL: origin backend untuk redirect_uri GitHub. Aturan sama
+// dengan getFrontendURL: BACKEND_URL menang, X-Forwarded-Host diabaikan.
 func (a *AuthAPI) getBackendURL(r *http.Request) string {
 	if val := strings.TrimSpace(os.Getenv("BACKEND_URL")); val != "" {
 		return strings.TrimRight(val, "/")
 	}
-	scheme := "http"
-	if r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https" {
-		scheme = "https"
-	}
-	host := r.Host
-	if fHost := r.Header.Get("X-Forwarded-Host"); fHost != "" {
-		host = fHost
-	}
-	return fmt.Sprintf("%s://%s", scheme, host)
+	return fmt.Sprintf("%s://%s", requestScheme(r), r.Host)
 }
 
 // isGithubDeveloper: login ada di daftar GITHUB_DEVELOPER_LOGINS (dipisah koma).
@@ -731,13 +828,7 @@ func (a *AuthAPI) handleGithubCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	http.SetCookie(w, &http.Cookie{
-		Name:     "noc_token",
-		Value:    token,
-		Path:     "/",
-		MaxAge:   604800,
-		SameSite: http.SameSiteLaxMode,
-	})
+	setSessionCookie(w, r, token)
 
 	http.Redirect(w, r, frontendURL+"/auth/callback", http.StatusTemporaryRedirect)
 }

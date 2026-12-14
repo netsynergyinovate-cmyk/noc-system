@@ -69,7 +69,10 @@ async function send(
       const data = await res.json().catch(() => ({}));
       if (data?.token) {
         localStorage.setItem("noc_token", data.token);
-        document.cookie = `noc_token=${encodeURIComponent(data.token)}; Path=/; Max-Age=604800; SameSite=Lax`;
+        // Secure hanya di https supaya login LAN http tidak patah.
+        // HttpOnly tidak bisa dari JS; refactor cookie HttpOnly penuh
+        // (Pilihan B) adalah PR tersendiri, lihat setSessionCookie di backend.
+        document.cookie = `noc_token=${encodeURIComponent(data.token)}; Path=/; Max-Age=604800; SameSite=Lax${window.location.protocol === "https:" ? "; Secure" : ""}`;
         return null;
       }
       return { kind: "response", status: 500, code: "SERVER_ERROR" };

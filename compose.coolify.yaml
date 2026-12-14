@@ -69,6 +69,10 @@ services:
         condition: service_healthy
       migrator:
         condition: service_completed_successfully
+    networks:
+      default:
+        aliases:
+          - app
 
   # OSRM self-host untuk snap jalur kabel. Data disiapkan SEKALI lewat scripts/osrm-server-prepare.sh;
   # sebelum data ada, kontainer menunggu (tanpa crash-loop) dan snap jatuh ke garis lurus, seperti sebelumnya.
@@ -117,6 +121,10 @@ services:
         condition: service_healthy
       migrator:
         condition: service_completed_successfully
+    networks:
+      default:
+        aliases:
+          - backend
 
   genieacs-mongo:
     image: ${GENIEACS_MONGO_IMAGE:-mongo:6.0}

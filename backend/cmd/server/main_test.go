@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"strings"
@@ -143,5 +144,62 @@ func TestOpenArchivePoolErrorDoesNotLeakThePassword(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), "rahasia-sekali") {
 		t.Errorf("error membocorkan kata sandi: %v", err)
+	}
+}
+
+// Batas baca server: header 5 detik, permintaan utuh (body slow-drip
+// jalur langsung) 30 detik, idle 60 detik; tanpa WriteTimeout agar
+// handler lama/respons tidak dipotong batas baca.
+func TestNewHTTPServerTimeouts(t *testing.T) {
+	srv := newHTTPServer("127.0.0.1:0", http.NotFoundHandler(), slog.New(slog.DiscardHandler))
+	if srv.ReadHeaderTimeout != 5*time.Second {
+		t.Errorf("ReadHeaderTimeout = %s, want 5s", srv.ReadHeaderTimeout)
+	}
+	if srv.ReadTimeout != 30*time.Second {
+		t.Errorf("ReadTimeout = %s, want 30s", srv.ReadTimeout)
+	}
+	if srv.IdleTimeout != 60*time.Second {
+		t.Errorf("IdleTimeout = %s, want 60s", srv.IdleTimeout)
+	}
+	if srv.WriteTimeout != 0 {
+		t.Errorf("WriteTimeout = %s, want 0 (tidak dipasang)", srv.WriteTimeout)
+	}
+}
+
+// Slow-drip body nyata dipotong ReadTimeout (dipendekkan di tes):
+// handler membaca body, klien mengirim 1 dari 10 byte lalu diam;
+// koneksi harus berakhir jauh sebelum batas diam klien.
+func TestHTTPServerReadTimeoutCutsSlowDripBody(t *testing.T) {
+	srv := newHTTPServer("127.0.0.1:0", http.HandlerFunc(
+		func(w http.ResponseWriter, r *http.Request) {
+			if _, err := io.ReadAll(r.Body); err != nil {
+				http.Error(w, "baca gagal", http.StatusBadRequest)
+				return
+			}
+			_, _ = io.WriteString(w, "utuh")
+		}), slog.New(slog.DiscardHandler))
+	srv.ReadTimeout = 150 * time.Millisecond
+	listener := listenLocal(t)
+	defer srv.Close()
+	go func() { _ = srv.Serve(listener) }()
+
+	conn, err := net.Dial("tcp", listener.Addr().String())
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer conn.Close()
+	started := time.Now()
+	_, err = io.WriteString(conn,
+		"POST /api/notes HTTP/1.1\r\nHost: x\r\nContent-Length: 10\r\n\r\nx")
+	if err != nil {
+		t.Fatalf("tulis permintaan: %v", err)
+	}
+	_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+	data, _ := io.ReadAll(conn)
+	if elapsed := time.Since(started); elapsed > 2*time.Second {
+		t.Fatalf("slow-drip baru berakhir sesudah %s, want dipotong ReadTimeout", elapsed)
+	}
+	if strings.Contains(string(data), "utuh") {
+		t.Errorf("body tidak utuh dijawab sukses: %q", data)
 	}
 }

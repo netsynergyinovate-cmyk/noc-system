@@ -31,6 +31,17 @@ export function goFlagEnabled(value: string | undefined): boolean {
 // tanpa batas. Sama dengan timeout fetch ke Go.
 export const GO_BODY_READ_TIMEOUT_MS = 12_000;
 
+// Content-Length terdeklarasi > cap: tolak dini 413 tanpa membaca body.
+// Nilai absen/bukan angka utuh = false; cap streaming readBodyCapped
+// tetap penjaga untuk chunked/deklarasi berbohong.
+export function contentLengthExceedsCap(
+  value: string | null,
+  cap: number,
+): boolean {
+  if (!value || !/^\d+$/.test(value.trim())) return false;
+  return Number(value) > cap;
+}
+
 // Baca body stream dengan batas cap+1 agar body raksasa tanpa auth
 // tidak menumpuk di memori Next, dan batas waktu keseluruhan agar
 // slow-drip dibatalkan. null = melewati cap; timeout = throw (proxy

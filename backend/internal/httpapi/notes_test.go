@@ -389,8 +389,9 @@ func TestNotesListQueryValidation(t *testing.T) {
 
 func TestNotesCreateValidation(t *testing.T) {
 	f := newBatch2Fixture(t)
-	emoji80 := strings.Repeat("😀", 80)
-	emoji81 := strings.Repeat("😀", 81)
+	// zod 4 menghitung code point: emoji astral = 1, batas title
+	// 160/161 dan content 10000/10001 emoji (bukan 80/81 ala UTF-16).
+	emoji := "😀"
 	cases := []struct {
 		name string
 		body string
@@ -402,9 +403,14 @@ func TestNotesCreateValidation(t *testing.T) {
 		{"title spasi", `{"title":"   "}`, []validationDetail{{"title", "title minimal 1 karakter."}}},
 		{"title 161", `{"title":"` + strings.Repeat("a", 161) + `"}`,
 			[]validationDetail{{"title", "title maksimal 160 karakter."}}},
-		{"title 81 emoji", `{"title":"` + emoji81 + `"}`,
+		{"title 80 emoji", `{"title":"` + strings.Repeat(emoji, 80) + `"}`, nil},
+		{"title 81 emoji", `{"title":"` + strings.Repeat(emoji, 81) + `"}`, nil},
+		{"title 160 emoji", `{"title":"` + strings.Repeat(emoji, 160) + `"}`, nil},
+		{"title 161 emoji", `{"title":"` + strings.Repeat(emoji, 161) + `"}`,
 			[]validationDetail{{"title", "title maksimal 160 karakter."}}},
-		{"title 80 emoji", `{"title":"` + emoji80 + `"}`, nil},
+		{"title 159 ascii + 1 emoji", `{"title":"` + strings.Repeat("a", 159) + emoji + `"}`, nil},
+		{"title 160 ascii + 1 emoji", `{"title":"` + strings.Repeat("a", 160) + emoji + `"}`,
+			[]validationDetail{{"title", "title maksimal 160 karakter."}}},
 		{"content bukan string", `{"title":"x","content":5}`,
 			[]validationDetail{{"content", "content harus teks."}}},
 		{"content null", `{"title":"x","content":null}`,
@@ -412,6 +418,10 @@ func TestNotesCreateValidation(t *testing.T) {
 		{"content 10001", `{"title":"x","content":"` + strings.Repeat("a", 10001) + `"}`,
 			[]validationDetail{{"content", "content maksimal 10000 karakter."}}},
 		{"content 10000", `{"title":"x","content":"` + strings.Repeat("a", 10000) + `"}`, nil},
+		{"content 6000 emoji", `{"title":"x","content":"` + strings.Repeat(emoji, 6000) + `"}`, nil},
+		{"content 10000 emoji", `{"title":"x","content":"` + strings.Repeat(emoji, 10000) + `"}`, nil},
+		{"content 10001 emoji", `{"title":"x","content":"` + strings.Repeat(emoji, 10001) + `"}`,
+			[]validationDetail{{"content", "content maksimal 10000 karakter."}}},
 		{"field asing", `{"title":"x","userId":"user-2"}`,
 			[]validationDetail{{"", `Field tidak dikenal: "userId".`}}},
 		{"asing banyak urutan", `{"title":"x","b":1,"a":2}`,
@@ -445,6 +455,22 @@ func TestNotesCreateValidation(t *testing.T) {
 				t.Errorf("%s: detail[%d] %v want %v", tc.name, i, got[i], tc.want[i])
 			}
 		}
+	}
+}
+
+// PATCH memakai skema title/content yang sama: batas astral code point.
+func TestNotesPatchAstralLength(t *testing.T) {
+	f := newBatch2Fixture(t)
+	emoji := "😀"
+	ok := `{"title":"` + strings.Repeat(emoji, 160) +
+		`","content":"` + strings.Repeat(emoji, 10000) + `"}`
+	if rec := f.do("PATCH", "/api/notes/"+noteID1, ok, jsonHeaders("user-1")); rec.Code != 200 {
+		t.Errorf("patch 160/10000 emoji: %d %s", rec.Code, rec.Body.String())
+	}
+	over := `{"title":"` + strings.Repeat(emoji, 161) + `"}`
+	rec := f.do("PATCH", "/api/notes/"+noteID1, over, jsonHeaders("user-1"))
+	if rec.Code != 422 {
+		t.Errorf("patch 161 emoji: %d %s", rec.Code, rec.Body.String())
 	}
 }
 
@@ -822,3 +848,39 @@ func TestNotesDotSegmentID422(t *testing.T) {
 		t.Errorf("id dot-segment tidak boleh audit, dapat %d", len(f.recorder.entries))
 	}
 }
+
+// Content-Length terdeklarasi > cap ditolak dini: body tidak disentuh
+// sama sekali. Deklarasi absen (chunked, -1) tetap dijaga cap streaming.
+func TestReadCappedBodyContentLengthEarlyReject(t *testing.T) {
+	reads := 0
+	req := httptest.NewRequest("POST", "/api/notes", nil)
+	req.ContentLength = notesBodyCap + 1
+	req.Body = io.NopCloser(readerFunc(func([]byte) (int, error) {
+		reads++
+		return 0, errors.New("body tidak boleh dibaca")
+	}))
+	if _, tooLarge, err := readCappedBody(req, notesBodyCap); !tooLarge || err != nil {
+		t.Errorf("CL > cap: tooLarge=%v err=%v, want true/nil", tooLarge, err)
+	}
+	if reads != 0 {
+		t.Errorf("body dibaca %d kali, want 0 (tolak dini)", reads)
+	}
+	// Chunked tanpa deklarasi: isi melewati cap tetap tooLarge.
+	req = httptest.NewRequest("POST", "/api/notes",
+		strings.NewReader(strings.Repeat("a", notesBodyCap+1)))
+	req.ContentLength = -1
+	if _, tooLarge, err := readCappedBody(req, notesBodyCap); !tooLarge || err != nil {
+		t.Errorf("chunked > cap: tooLarge=%v err=%v, want true/nil", tooLarge, err)
+	}
+	// Tepat cap lolos utuh.
+	req = httptest.NewRequest("POST", "/api/notes",
+		strings.NewReader(strings.Repeat("a", notesBodyCap)))
+	body, tooLarge, err := readCappedBody(req, notesBodyCap)
+	if tooLarge || err != nil || len(body) != notesBodyCap {
+		t.Errorf("tepat cap: len=%d tooLarge=%v err=%v", len(body), tooLarge, err)
+	}
+}
+
+type readerFunc func([]byte) (int, error)
+
+func (f readerFunc) Read(p []byte) (int, error) { return f(p) }

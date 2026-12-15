@@ -283,21 +283,6 @@ func (api *notesAPI) get(w http.ResponseWriter, r *http.Request) {
 	}{toNoteJSON(*note)})
 }
 
-// utf16Len menghitung panjang UTF-16 code unit (semantik string JS/zod):
-// rune di atas U+FFFF dihitung 2. fase1.JSStringLength menghitung code
-// point dan tidak diubah agar Fase 1 tidak bergeser.
-func utf16Len(s string) int {
-	n := 0
-	for _, r := range s {
-		if r > 0xFFFF {
-			n += 2
-		} else {
-			n++
-		}
-	}
-	return n
-}
-
 // parseOrderedJSONObject mem-parse body JSON sambil mempertahankan
 // urutan kunci (kemunculan pertama) dan nilai terakhir untuk duplikat,
 // persis objek JS. ok=false berarti JSON tidak valid (termasuk trailing
@@ -347,7 +332,12 @@ func parseOrderedJSONObject(body []byte) (values map[string]json.RawMessage, ord
 }
 
 // readCappedBody membaca body sampai cap+1; tooLarge bila melewati cap.
+// Content-Length terdeklarasi > cap ditolak dini tanpa membaca body;
+// deklarasi absen/berbohong (chunked) tetap dijaga cap streaming di bawah.
 func readCappedBody(r *http.Request, capBytes int64) (body []byte, tooLarge bool, err error) {
+	if r.ContentLength > capBytes {
+		return nil, true, nil
+	}
 	if r.Body == nil {
 		return nil, false, nil
 	}
@@ -405,6 +395,9 @@ type noteInput struct {
 }
 
 // validateNoteBody meniru createNoteSchema/updateNoteSchema strict.
+// Panjang title/content dihitung code point (fase1.JSStringLength),
+// sama dengan zod 4 z.string().max(); karakter astral (emoji) = 1,
+// bukan 2 UTF-16 code unit.
 // Urutan detail: title, content, field asing, refine (update).
 func validateNoteBody(values map[string]json.RawMessage, order []string, isObject, create bool) (noteInput, []validationDetail) {
 	var input noteInput
@@ -416,9 +409,9 @@ func validateNoteBody(values map[string]json.RawMessage, order []string, isObjec
 		input.fields = append(input.fields, "title")
 		if s, isString := jsonString(raw); !isString {
 			details = append(details, validationDetail{"title", "title harus teks."})
-		} else if trimmed := fase1.JSTrim(s); utf16Len(trimmed) < 1 {
+		} else if trimmed := fase1.JSTrim(s); fase1.JSStringLength(trimmed) < 1 {
 			details = append(details, validationDetail{"title", "title minimal 1 karakter."})
-		} else if utf16Len(trimmed) > 160 {
+		} else if fase1.JSStringLength(trimmed) > 160 {
 			details = append(details, validationDetail{"title", "title maksimal 160 karakter."})
 		} else {
 			input.title = &trimmed
@@ -430,7 +423,7 @@ func validateNoteBody(values map[string]json.RawMessage, order []string, isObjec
 		input.fields = append(input.fields, "content")
 		if s, isString := jsonString(raw); !isString {
 			details = append(details, validationDetail{"content", "content harus teks."})
-		} else if utf16Len(s) > 10_000 {
+		} else if fase1.JSStringLength(s) > 10_000 {
 			details = append(details, validationDetail{"content", "content maksimal 10000 karakter."})
 		} else {
 			input.content = &s

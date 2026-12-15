@@ -497,13 +497,7 @@ func run() error {
 		}
 	}
 
-	srv := &http.Server{
-		Addr:              cfg.HTTPAddr,
-		Handler:           httpapi.NewHandler(apiOptions),
-		ReadHeaderTimeout: 5 * time.Second,
-		IdleTimeout:       60 * time.Second,
-		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelError),
-	}
+	srv := newHTTPServer(cfg.HTTPAddr, httpapi.NewHandler(apiOptions), logger)
 
 	// Bind lebih dulu supaya alamat yang salah atau terpakai langsung gagal.
 	listener, err := net.Listen("tcp", cfg.HTTPAddr)
@@ -536,6 +530,24 @@ func openArchivePool(ctx context.Context, databaseURL string) (*pgxpool.Pool, er
 		return nil, fmt.Errorf("siapkan koneksi arsip: %w", err)
 	}
 	return pool, nil
+}
+
+// newHTTPServer memasang batas baca server Go. ReadTimeout membatasi
+// pembacaan permintaan utuh (header+body) jalur langsung: body slow-drip
+// tidak menahan koneksi tanpa batas. Semua body backend ber-cap kecil
+// (terbesar tutorial 256 KiB) dan proxy Next mengirim body ter-buffer
+// utuh, jadi 30 detik longgar. Tanpa WriteTimeout: handler diagnostik/
+// perangkat boleh lama dan ReadTimeout tidak memotong pemrosesan/respons.
+// WebSocket hub memasang deadline baca/tulisnya sendiri sesudah upgrade.
+func newHTTPServer(addr string, handler http.Handler, logger *slog.Logger) *http.Server {
+	return &http.Server{
+		Addr:              addr,
+		Handler:           handler,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelError),
+	}
 }
 
 // serve menjalankan srv sampai ctx dibatalkan, lalu memberi permintaan yang

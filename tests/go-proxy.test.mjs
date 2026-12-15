@@ -197,3 +197,23 @@ test("baca body proxy: cap, isi utuh, dan timeout slow-drip", async () => {
   const drip = new ReadableStream({ pull() {} });
   await assert.rejects(core.readBodyCapped(drip, 1024, 20), /timeout/);
 });
+
+test("tolak dini Content-Length > cap; absen/invalid dijaga cap streaming", () => {
+  const cap = core.GO_BODY_CAPS.notes;
+  assert.equal(core.contentLengthExceedsCap(String(cap + 1), cap), true);
+  assert.equal(core.contentLengthExceedsCap("99999999999999999999", cap), true);
+  assert.equal(core.contentLengthExceedsCap(String(cap), cap), false);
+  assert.equal(core.contentLengthExceedsCap("0", cap), false);
+  for (const v of [null, "", "abc", "-5", "12.5", "1e6", "12, 12"])
+    assert.equal(
+      core.contentLengthExceedsCap(v, cap),
+      false,
+      JSON.stringify(v),
+    );
+  // Proxy memasang cek deklarasi sebelum membaca body.
+  const src = read("../src/lib/go-proxy.ts");
+  assert.ok(
+    src.indexOf("contentLengthExceedsCap(") < src.indexOf("readBodyCapped("),
+    "cek Content-Length sebelum readBodyCapped",
+  );
+});

@@ -15,9 +15,13 @@ test("peta grup -> nama flag env + cap body", () => {
   assert.deepEqual(core.GO_GROUPS, {
     notes: "GO_NOTES",
     tutorial: "GO_TUTORIAL",
+    thresholds: "GO_THRESHOLDS",
+    "feature-markers": "GO_FEATURE_MARKERS",
   });
   assert.equal(core.GO_BODY_CAPS.notes, 128 * 1024);
   assert.equal(core.GO_BODY_CAPS.tutorial, 256 * 1024);
+  assert.equal(core.GO_BODY_CAPS.thresholds, 16 * 1024);
+  assert.equal(core.GO_BODY_CAPS["feature-markers"], 512 * 1024);
 });
 
 test("URL tujuan: path konstanta + query mentah tidak mengubah host/path", () => {
@@ -114,12 +118,23 @@ test("413 per grup sesuai bentuk error domain", () => {
   assert.deepEqual(core.goPayloadTooLargeBody("tutorial"), {
     error: "Payload terlalu besar",
   });
+  for (const group of ["thresholds", "feature-markers"])
+    assert.deepEqual(core.goPayloadTooLargeBody(group), {
+      error: {
+        code: "PAYLOAD_TOO_LARGE",
+        message: "Body permintaan terlalu besar.",
+      },
+    });
 });
 
 test("proxy membaca flag literal per grup dan timeout 12 detik", () => {
   const src = read("../src/lib/go-proxy.ts");
   assert.match(src, /process\.env\.GO_NOTES/);
   assert.match(src, /process\.env\.GO_TUTORIAL/);
+  assert.match(src, /process\.env\.GO_THRESHOLDS/);
+  assert.match(src, /process\.env\.GO_FEATURE_MARKERS/);
+  // Body PUT diteruskan (thresholds), GET/DELETE tetap dibuang.
+  assert.match(src, /request\.method === "PUT"/);
   assert.match(src, /AbortSignal\.timeout\(12_000\)/);
   assert.match(src, /redirect: "manual"/);
 });
@@ -216,4 +231,23 @@ test("tolak dini Content-Length > cap; absen/invalid dijaga cap streaming", () =
     src.indexOf("contentLengthExceedsCap(") < src.indexOf("readBodyCapped("),
     "cek Content-Length sebelum readBodyCapped",
   );
+});
+
+test("route Batch 3 memasang flag sebelum guard + id ter-encode", () => {
+  const thresholds = read("../src/app/api/thresholds/route.ts");
+  assert.equal(thresholds.match(/goFlag\("thresholds"\)/g).length, 3);
+  assert.ok(
+    thresholds.indexOf('goFlag("thresholds")') <
+      thresholds.indexOf("return withApiSession"),
+  );
+  const fm = read("../src/app/api/feature-markers/route.ts");
+  assert.equal(fm.match(/goFlag\("feature-markers"\)/g).length, 2);
+  const fmId = read("../src/app/api/feature-markers/[id]/route.ts");
+  assert.equal(fmId.match(/goFlag\("feature-markers"\)/g).length, 3);
+  assert.match(fmId, /encodeGoPathSegment\(\(await props\.params\)\.id\)/);
+  for (const compose of ["../compose.yaml", "../compose.coolify.yaml"]) {
+    const src = read(compose);
+    assert.match(src, /GO_THRESHOLDS: \$\{GO_THRESHOLDS:-\}/);
+    assert.match(src, /GO_FEATURE_MARKERS: \$\{GO_FEATURE_MARKERS:-\}/);
+  }
 });

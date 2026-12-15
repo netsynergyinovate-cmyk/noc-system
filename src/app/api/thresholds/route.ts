@@ -5,6 +5,7 @@ import {
   withApiSession,
 } from "@/lib/api";
 import { withAudit } from "@/lib/audit-middleware";
+import { goFlag, proxyGo } from "@/lib/go-proxy";
 import {
   getThresholds,
   resetThresholds,
@@ -16,12 +17,16 @@ import { updateThresholdsSchema } from "@/validators/thresholds";
 export const runtime = "nodejs";
 
 export function GET(request: Request) {
+  if (goFlag("thresholds"))
+    return proxyGo(request, "thresholds", "/api/thresholds");
   return withApiSession(request, async () =>
     Response.json({ data: await getThresholds() }),
   );
 }
 
 export function PUT(request: Request) {
+  if (goFlag("thresholds"))
+    return proxyGo(request, "thresholds", "/api/thresholds");
   const audit = withAudit({
     action: "threshold-changed",
     getTarget: () => "/api/thresholds",
@@ -47,6 +52,8 @@ export function PUT(request: Request) {
 }
 
 export function DELETE(request: Request) {
+  if (goFlag("thresholds"))
+    return proxyGo(request, "thresholds", "/api/thresholds");
   const audit = withAudit({
     action: "threshold-reset",
     getTarget: () => "/api/thresholds",

@@ -1,4 +1,6 @@
 import { ApiError, readJson, withApiSession } from "@/lib/api";
+import { goFlag, proxyGo } from "@/lib/go-proxy";
+import { encodeGoPathSegment } from "@/lib/go-proxy-core";
 import { isDeveloper, isSuperAdmin } from "@/lib/roles";
 import {
   deleteFeatureMarker,
@@ -11,10 +13,16 @@ import {
 } from "@/validators/feature-markers";
 
 export const runtime = "nodejs";
-export function GET(
+export async function GET(
   request: Request,
   props: { params: Promise<{ id: string }> },
 ) {
+  if (goFlag("feature-markers"))
+    return proxyGo(
+      request,
+      "feature-markers",
+      `/api/feature-markers/${encodeGoPathSegment((await props.params).id)}`,
+    );
   return withApiSession(request, async () => {
     const { id } = await props.params;
     featureMarkerIdSchema.parse(id);
@@ -26,10 +34,16 @@ export function GET(
   });
 }
 
-export function PATCH(
+export async function PATCH(
   request: Request,
   props: { params: Promise<{ id: string }> },
 ) {
+  if (goFlag("feature-markers"))
+    return proxyGo(
+      request,
+      "feature-markers",
+      `/api/feature-markers/${encodeGoPathSegment((await props.params).id)}`,
+    );
   return withApiSession(request, async (session) => {
     const role = session.user.role;
     if (!isDeveloper(role) && !isSuperAdmin(role)) {
@@ -55,10 +69,16 @@ export function PATCH(
   });
 }
 
-export function DELETE(
+export async function DELETE(
   request: Request,
   props: { params: Promise<{ id: string }> },
 ) {
+  if (goFlag("feature-markers"))
+    return proxyGo(
+      request,
+      "feature-markers",
+      `/api/feature-markers/${encodeGoPathSegment((await props.params).id)}`,
+    );
   return withApiSession(request, async (session) => {
     const role = session.user.role;
     if (!isDeveloper(role) && !isSuperAdmin(role)) {

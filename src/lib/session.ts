@@ -67,6 +67,17 @@ function verifyToken(token: string): { user_id: string; sub: string; role: strin
   }
 }
 
+// Decode nilai cookie sesi. Persen-malformed (mis. "%", "%zz") bukan
+// token sah: kembalikan null agar sesi kosong (401/redirect), bukan
+// URIError yang naik menjadi 500. "+" tetap "+" (decodeURIComponent).
+export function decodeSessionCookieValue(value: string): string | null {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return null;
+  }
+}
+
 export const getSession = cache(async (): Promise<SessionData | null> => {
   const headerList = await headers();
   let token: string | null = null;
@@ -77,7 +88,7 @@ export const getSession = cache(async (): Promise<SessionData | null> => {
   if (!token) {
     const cookieHeader = headerList.get("cookie") || "";
     const match = cookieHeader.match(/(?:^|;\s*)noc_token=([^;]+)/);
-    if (match) token = decodeURIComponent(match[1]);
+    if (match) token = decodeSessionCookieValue(match[1]);
   }
   if (!token) return null;
 

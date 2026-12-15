@@ -6,6 +6,8 @@ import {
   filterGoRequestHeaders,
   filterGoResponseHeaders,
   GO_BODY_CAPS,
+  GO_BODY_READ_TIMEOUT_MS,
+  GO_PROXY_TIMEOUTS_MS,
   goBackendUnreachableBody,
   goFlagEnabled,
   goPayloadTooLargeBody,
@@ -33,6 +35,10 @@ export function goFlag(group: GoGroup): boolean {
       return goFlagEnabled(process.env.GO_THRESHOLDS);
     case "feature-markers":
       return goFlagEnabled(process.env.GO_FEATURE_MARKERS);
+    case "devices":
+      return goFlagEnabled(process.env.GO_DEVICES);
+    case "alignment":
+      return goFlagEnabled(process.env.GO_ALIGNMENT);
   }
 }
 
@@ -78,9 +84,13 @@ export async function proxyGo(
     ) {
       return payloadTooLarge();
     }
-    const read = await readBodyCapped(request.body, GO_BODY_CAPS[group]).catch(
-      () => undefined,
-    );
+    // Baca body selalu 12 detik (sebelum guard); timeout per grup
+    // (alignment 30 detik) hanya untuk fetch ke Go di bawah.
+    const read = await readBodyCapped(
+      request.body,
+      GO_BODY_CAPS[group],
+      GO_BODY_READ_TIMEOUT_MS,
+    ).catch(() => undefined);
     if (read === undefined) return backendUnreachable(group, path, "body");
     if (read === null) return payloadTooLarge();
     if (read.byteLength > 0) body = read;
@@ -96,7 +106,7 @@ export async function proxyGo(
       // alamat backend salah konfigurasi dan dipetakan ke 502, bukan
       // diikuti (kredensial tidak diteruskan ke tujuan redirect).
       redirect: "manual",
-      signal: AbortSignal.timeout(12_000),
+      signal: AbortSignal.timeout(GO_PROXY_TIMEOUTS_MS[group]),
     });
   } catch (err) {
     // Hanya kelas kegagalan yang dicatat; pesan error bisa memuat URL.

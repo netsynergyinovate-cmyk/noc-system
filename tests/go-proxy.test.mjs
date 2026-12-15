@@ -17,11 +17,25 @@ test("peta grup -> nama flag env + cap body", () => {
     tutorial: "GO_TUTORIAL",
     thresholds: "GO_THRESHOLDS",
     "feature-markers": "GO_FEATURE_MARKERS",
+    devices: "GO_DEVICES",
+    alignment: "GO_ALIGNMENT",
   });
   assert.equal(core.GO_BODY_CAPS.notes, 128 * 1024);
   assert.equal(core.GO_BODY_CAPS.tutorial, 256 * 1024);
   assert.equal(core.GO_BODY_CAPS.thresholds, 16 * 1024);
   assert.equal(core.GO_BODY_CAPS["feature-markers"], 512 * 1024);
+  assert.equal(core.GO_BODY_CAPS.devices, 256 * 1024);
+  assert.equal(core.GO_BODY_CAPS.alignment, 16 * 1024);
+  // Timeout per grup Q7: alignment 30 detik, sisanya 12.
+  assert.equal(core.GO_PROXY_TIMEOUTS_MS.alignment, 30_000);
+  for (const group of [
+    "notes",
+    "tutorial",
+    "thresholds",
+    "feature-markers",
+    "devices",
+  ])
+    assert.equal(core.GO_PROXY_TIMEOUTS_MS[group], 12_000, group);
 });
 
 test("URL tujuan: path konstanta + query mentah tidak mengubah host/path", () => {
@@ -118,7 +132,7 @@ test("413 per grup sesuai bentuk error domain", () => {
   assert.deepEqual(core.goPayloadTooLargeBody("tutorial"), {
     error: "Payload terlalu besar",
   });
-  for (const group of ["thresholds", "feature-markers"])
+  for (const group of ["thresholds", "feature-markers", "devices", "alignment"])
     assert.deepEqual(core.goPayloadTooLargeBody(group), {
       error: {
         code: "PAYLOAD_TOO_LARGE",
@@ -127,15 +141,24 @@ test("413 per grup sesuai bentuk error domain", () => {
     });
 });
 
-test("proxy membaca flag literal per grup dan timeout 12 detik", () => {
+test("proxy membaca flag literal per grup dan timeout per grup", () => {
   const src = read("../src/lib/go-proxy.ts");
   assert.match(src, /process\.env\.GO_NOTES/);
   assert.match(src, /process\.env\.GO_TUTORIAL/);
   assert.match(src, /process\.env\.GO_THRESHOLDS/);
   assert.match(src, /process\.env\.GO_FEATURE_MARKERS/);
+  assert.match(src, /process\.env\.GO_DEVICES/);
+  assert.match(src, /process\.env\.GO_ALIGNMENT/);
   // Body PUT diteruskan (thresholds), GET/DELETE tetap dibuang.
   assert.match(src, /request\.method === "PUT"/);
-  assert.match(src, /AbortSignal\.timeout\(12_000\)/);
+  assert.match(src, /AbortSignal\.timeout\(GO_PROXY_TIMEOUTS_MS\[group\]\)/);
+  // Baca body tetap 12 detik semua grup (alignment fetch 30 detik
+  // tidak memperpanjang jendela slow-drip sebelum guard).
+  assert.match(
+    src,
+    /readBodyCapped\(\s*request\.body,\s*GO_BODY_CAPS\[group\],\s*GO_BODY_READ_TIMEOUT_MS,\s*\)/,
+  );
+  assert.doesNotMatch(src, /readBodyCapped\([^)]*GO_PROXY_TIMEOUTS_MS/);
   assert.match(src, /redirect: "manual"/);
 });
 
@@ -249,5 +272,39 @@ test("route Batch 3 memasang flag sebelum guard + id ter-encode", () => {
     const src = read(compose);
     assert.match(src, /GO_THRESHOLDS: \$\{GO_THRESHOLDS:-\}/);
     assert.match(src, /GO_FEATURE_MARKERS: \$\{GO_FEATURE_MARKERS:-\}/);
+  }
+});
+
+test("route Batch 4 memasang flag sebelum guard + id ter-encode", () => {
+  const routes = [
+    ["../src/app/api/devices/route.ts", "devices", 1],
+    ["../src/app/api/devices/status/route.ts", "devices", 1],
+    ["../src/app/api/devices/hierarchy/tree/route.ts", "devices", 1],
+    ["../src/app/api/devices/relations/route.ts", "devices", 2],
+    ["../src/app/api/devices/relations/[id]/route.ts", "devices", 2],
+    ["../src/app/api/devices/test/route.ts", "devices", 1],
+    ["../src/app/api/alignment/route.ts", "alignment", 2],
+    ["../src/app/api/alignment/status/route.ts", "alignment", 1],
+  ];
+  for (const [path, group, count] of routes) {
+    const src = read(path);
+    assert.equal(
+      src.match(new RegExp(`goFlag\\("${group}"\\)`, "g")).length,
+      count,
+      path,
+    );
+    const guardAt = Math.min(
+      ...["return withApiSession", "return withApiPermission"]
+        .map((needle) => src.indexOf(needle))
+        .filter((i) => i >= 0),
+    );
+    assert.ok(src.indexOf(`goFlag("${group}")`) < guardAt, path);
+  }
+  const relId = read("../src/app/api/devices/relations/[id]/route.ts");
+  assert.match(relId, /encodeGoPathSegment\(\(await params\)\.id\)/);
+  for (const compose of ["../compose.yaml", "../compose.coolify.yaml"]) {
+    const src = read(compose);
+    assert.match(src, /GO_DEVICES: \$\{GO_DEVICES:-\}/);
+    assert.match(src, /GO_ALIGNMENT: \$\{GO_ALIGNMENT:-\}/);
   }
 });

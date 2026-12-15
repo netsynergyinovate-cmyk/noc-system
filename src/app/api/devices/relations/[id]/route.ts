@@ -5,12 +5,20 @@ import {
   deleteDeviceRelation,
   updateDeviceRelation,
 } from "@/services/device-relations.service";
+import { goFlag, proxyGo } from "@/lib/go-proxy";
+import { encodeGoPathSegment } from "@/lib/go-proxy-core";
 
 interface RouteParams {
   params: Promise<{ id: string }>;
 }
 
 export async function PATCH(request: Request, { params }: RouteParams) {
+  if (goFlag("devices"))
+    return proxyGo(
+      request,
+      "devices",
+      `/api/devices/relations/${encodeGoPathSegment((await params).id)}`,
+    );
   return withApiSession(request, async () => {
     try {
       const { id } = await params;
@@ -60,6 +68,12 @@ export async function PATCH(request: Request, { params }: RouteParams) {
 }
 
 export async function DELETE(request: Request, { params }: RouteParams) {
+  if (goFlag("devices"))
+    return proxyGo(
+      request,
+      "devices",
+      `/api/devices/relations/${encodeGoPathSegment((await params).id)}`,
+    );
   return withApiSession(request, async () => {
     try {
       const { id } = await params;

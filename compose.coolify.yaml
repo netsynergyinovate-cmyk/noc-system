@@ -106,8 +106,10 @@ services:
       DEVICE_SECRET: ${DEVICE_SECRET:?Wajib isi DEVICE_SECRET persis 32 karakter (openssl rand -hex 16)}
       DASHBOARD_DATA: live
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:3000}
-      # Origin aplikasi untuk guard mutasi Go: sama persis dengan app.
-      BETTER_AUTH_URL: ${BETTER_AUTH_URL:-http://localhost:3000}
+      # Origin aplikasi untuk guard mutasi Go. Default kosong: bila
+      # BETTER_AUTH_URL tidak diisi, perilaku lama backend (effectiveHTTPS
+      # dan redirect frontend) tidak berubah; guard mutasi Go nonaktif.
+      BETTER_AUTH_URL: ${BETTER_AUTH_URL:-}
       # Fitur CPE di backend Go membaca GenieACS lewat NBI (antar-kontainer).
       GENIEACS_NBI_URL: http://genieacs:7557
       # Ikat profil TR-069 ke SEMUA ONU online yang belum terikat (backend MENULIS ke OLT),

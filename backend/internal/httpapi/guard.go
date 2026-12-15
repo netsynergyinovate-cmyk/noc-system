@@ -1,17 +1,20 @@
 package httpapi
 
 import (
+	"bufio"
 	"context"
 	"crypto/rand"
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"reflect"
-	"regexp"
+	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"noc-isp/backend/internal/audit"
 	"noc-isp/backend/internal/auth"
@@ -22,16 +25,31 @@ import (
 // mutasi berikutnya. Belum ada rute yang memakainya; Options.Guard hanya
 // dikonstruksi di cmd/server agar konfigurasi terbukti valid sejak start.
 //
+// Komposisi wajib: guard di LUAR, audit di dalam, handler paling dalam:
+//
+//	guard.RequirePermission(perms)(guard.WithAuditRequired(opts)(handler))
+//
+// WithAudit/WithAuditRequired yang dipasang di luar guard menolak
+// permintaan dengan 500 sebelum handler berjalan (aktor belum ada di
+// context), agar mutasi tidak pernah jalan tanpa audit.
+//
 // Urutan pemeriksaan terkunci:
-//  1. requestId + Cache-Control pada semua respons;
-//  2. autentikasi (Bearer/cookie -> JWT sesi ketat, atau noc_ -> api-key);
+//  1. requestId (dibuat server) + Cache-Control pada semua respons;
+//  2. autentikasi (api-key noc_ HANYA dari Authorization Bearer; JWT sesi
+//     ketat dari Bearer atau cookie noc_token);
 //  3. api-key: touch lastUsedAt lalu read-only; sesi: origin untuk method
 //     non-aman;
 //  4. permission;
 //  5. SessionOnly;
 //  6. handler.
 
+// guardQueryTimeout membatasi tiap query guard (lookup sesi/api-key dan
+// touch) agar database lambat tidak menggantung permintaan.
+const guardQueryTimeout = 5 * time.Second
+
 // GuardStore adalah kebutuhan data guard; *store.GuardStore memenuhinya.
+// TouchAPIKey mengembalikan store.ErrNoRows bila key sudah dicabut di
+// antara lookup dan touch (0 baris ter-update).
 type GuardStore interface {
 	LookupSessionUser(ctx context.Context, userID string) (*store.GuardUser, error)
 	LookupAPIKey(ctx context.Context, keyHash string) (*store.APIKeyRecord, error)
@@ -42,10 +60,11 @@ type GuardStore interface {
 type GuardConfig struct {
 	Store GuardStore
 	Audit audit.Recorder
-	// JWTSecret adalah JWT_SECRET (sudah di-trim config); kosong = error.
+	// JWTSecret adalah JWT_SECRET (sudah di-trim config); kurang dari 32
+	// karakter = error, sama dengan syarat env aplikasi Next.js.
 	JWTSecret string
 	// AppOrigin adalah BETTER_AUTH_URL mentah; dinormalisasi menjadi
-	// scheme://host[:port] di NewGuard. Invalid = error.
+	// origin setara new URL().origin di NewGuard. Invalid = error.
 	AppOrigin string
 	// Logger untuk kegagalan audit gagal-aman; nil = slog.Default().
 	Logger *slog.Logger
@@ -73,8 +92,8 @@ func NewGuard(cfg GuardConfig) (*Guard, error) {
 		return nil, errors.New("guard: audit recorder wajib diisi")
 	}
 	secret := strings.TrimSpace(cfg.JWTSecret)
-	if secret == "" {
-		return nil, errors.New("guard: JWT_SECRET kosong")
+	if utf8.RuneCountInString(secret) < 32 {
+		return nil, errors.New("guard: JWT_SECRET kurang dari 32 karakter")
 	}
 	origin, err := normalizeAppOrigin(cfg.AppOrigin)
 	if err != nil {
@@ -111,16 +130,51 @@ func isNil(v any) bool {
 	}
 }
 
-// normalizeAppOrigin mengubah BETTER_AUTH_URL menjadi scheme://host[:port].
-// Path dibuang; userinfo/query/fragment dan skema selain http/https ditolak.
+// normalizeAppOrigin mengubah BETTER_AUTH_URL menjadi origin setara
+// new URL().origin di JavaScript: skema dan host huruf kecil, port
+// bawaan (443 untuk https, 80 untuk http) dibuang, port lain dinormalisasi
+// tanpa nol di depan. Path dibuang; userinfo/query/fragment, skema selain
+// http/https, dan port invalid (bukan angka atau > 65535) ditolak.
 func normalizeAppOrigin(raw string) (string, error) {
+	invalid := errors.New("guard: BETTER_AUTH_URL bukan origin yang valid")
 	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") ||
-		u.Host == "" || u.Hostname() == "" || u.User != nil ||
-		u.RawQuery != "" || u.Fragment != "" || u.Opaque != "" {
-		return "", errors.New("guard: BETTER_AUTH_URL bukan origin yang valid")
+	if err != nil {
+		return "", invalid
 	}
-	return u.Scheme + "://" + u.Host, nil
+	scheme := strings.ToLower(u.Scheme)
+	host := strings.ToLower(u.Hostname())
+	if (scheme != "http" && scheme != "https") ||
+		u.Host == "" || host == "" || u.User != nil ||
+		u.RawQuery != "" || u.Fragment != "" || u.Opaque != "" {
+		return "", invalid
+	}
+	origin := scheme + "://"
+	if strings.Contains(host, ":") {
+		origin += "[" + host + "]" // IPv6
+	} else {
+		origin += host
+	}
+	if portText := u.Port(); portText != "" {
+		port, err := strconv.Atoi(portText)
+		if err != nil || port < 0 || port > 65535 {
+			return "", invalid
+		}
+		isDefault := (scheme == "https" && port == 443) ||
+			(scheme == "http" && port == 80)
+		if !isDefault {
+			origin += ":" + strconv.Itoa(port)
+		}
+	} else if strings.HasSuffix(u.Host, ":") {
+		// "https://host:" — port kosong dibuang new URL() juga. Host tanpa
+		// port tetapi berakhiran ":" hanya bentuk ini; IPv6 tanpa port
+		// berakhiran "]".
+	} else if colon := strings.LastIndex(u.Host, ":"); colon >= 0 &&
+		!strings.HasSuffix(u.Host, "]") {
+		// Ada ":" port tetapi Port() kosong dan bukan di ujung: bentuk
+		// yang tidak ditangkap url.Parse sebagai error di semua kasus.
+		return "", invalid
+	}
+	return origin, nil
 }
 
 // GuardOption mengatur satu pemakaian RequireSession/RequirePermission.
@@ -164,19 +218,10 @@ func (g *Guard) RequirePermission(perms []auth.Permission, opts ...GuardOption) 
 	return g.wrap(perms, opts)
 }
 
-var requestIDPattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,128}$`)
-
-// requestIDFromHeader mengambil X-Request-Id yang berbentuk aman, atau
-// membuat UUID baru. Nilai dari klien tidak pernah diteruskan apa adanya
-// bila bentuknya di luar pola (mencegah injeksi log/header).
-func requestIDFromHeader(r *http.Request) string {
-	if id := r.Header.Get("X-Request-Id"); requestIDPattern.MatchString(id) {
-		return id
-	}
-	return newUUID()
-}
-
-func newUUID() string {
+// newRequestID membuat requestId server (UUID v4). Header X-Request-Id
+// dari klien TIDAK pernah dipakai, untuk header respons maupun audit:
+// klien tidak boleh menentukan identitas jejak permintaannya sendiri.
+func newRequestID() string {
 	var b [16]byte
 	if _, err := rand.Read(b[:]); err != nil {
 		// crypto/rand gagal berarti sistem rusak; UUID nol tetap berbentuk
@@ -208,6 +253,45 @@ func RequestIDFromContext(ctx context.Context) string {
 	return id
 }
 
+// guardHeaderWriter mengunci header guard pada jalur pass-through:
+// Cache-Control private, no-store dan X-Request-Id server dipasang ulang
+// tepat sebelum header diteruskan (WriteHeader 1xx maupun final, Write,
+// Flush, Hijack), jadi handler yang menimpanya tetap kalah. Header lain
+// handler diteruskan apa adanya, termasuk kemampuan Flusher/Hijacker
+// lewat ResponseController/Unwrap.
+type guardHeaderWriter struct {
+	http.ResponseWriter
+	requestID string
+}
+
+func (w *guardHeaderWriter) forceHeaders() {
+	header := w.ResponseWriter.Header()
+	header.Set("Cache-Control", "private, no-store")
+	header.Set("X-Request-Id", w.requestID)
+}
+
+func (w *guardHeaderWriter) WriteHeader(status int) {
+	w.forceHeaders()
+	w.ResponseWriter.WriteHeader(status)
+}
+
+func (w *guardHeaderWriter) Write(p []byte) (int, error) {
+	w.forceHeaders()
+	return w.ResponseWriter.Write(p)
+}
+
+func (w *guardHeaderWriter) Flush() {
+	w.forceHeaders()
+	_ = http.NewResponseController(w.ResponseWriter).Flush()
+}
+
+func (w *guardHeaderWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	w.forceHeaders()
+	return http.NewResponseController(w.ResponseWriter).Hijack()
+}
+
+func (w *guardHeaderWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
 func (g *Guard) wrap(perms []auth.Permission, opts []GuardOption) func(http.Handler) http.Handler {
 	var options guardOptions
 	for _, opt := range opts {
@@ -215,57 +299,74 @@ func (g *Guard) wrap(perms []auth.Permission, opts []GuardOption) func(http.Hand
 	}
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			requestID := requestIDFromHeader(r)
-			w.Header().Set("X-Request-Id", requestID)
-			w.Header().Set("Cache-Control", "private, no-store")
+			requestID := newRequestID()
+			locked := &guardHeaderWriter{ResponseWriter: w, requestID: requestID}
+			locked.forceHeaders()
 			ctx := context.WithValue(r.Context(), requestIDContextKey, requestID)
 			r = r.WithContext(ctx)
 
-			actor, failure := g.authenticate(w, r, options)
+			actor, failure := g.authenticate(locked, r, options)
 			if failure {
 				return
 			}
 			if len(perms) > 0 && !actor.Can(perms...) {
-				writeGuardError(w, http.StatusForbidden, "FORBIDDEN",
+				writeGuardError(locked, http.StatusForbidden, "FORBIDDEN",
 					"Akun Anda tidak dapat melakukan tindakan ini.")
 				return
 			}
 			if options.sessionOnly && actor.IsAPIKey() {
-				writeGuardError(w, http.StatusForbidden, "SESSION_REQUIRED",
+				writeGuardError(locked, http.StatusForbidden, "SESSION_REQUIRED",
 					"Tindakan ini harus lewat sesi login.")
 				return
 			}
 			ctx = context.WithValue(r.Context(), actorContextKey, actor)
-			next.ServeHTTP(w, r.WithContext(ctx))
+			next.ServeHTTP(locked, r.WithContext(ctx))
+			// Handler yang tidak menulis apa pun (implicit 200) atau yang
+			// mengubah header sesudah WriteHeader: nilai guard tetap yang
+			// tercatat. Di kawat, forceHeaders saat WriteHeader yang menang.
+			locked.forceHeaders()
 		})
 	}
 }
+
+// credentialSource menandai dari mana token datang. Sumber menentukan
+// jalur: api-key noc_ hanya sah dari Authorization Bearer.
+type credentialSource int
+
+const (
+	credentialNone credentialSource = iota
+	credentialBearer
+	credentialCookie
+)
 
 // authenticate menjalankan langkah kredensial + api-key touch/read-only
 // atau origin sesi. Bila gagal, respons error sudah ditulis dan failure
 // true.
 func (g *Guard) authenticate(w http.ResponseWriter, r *http.Request, options guardOptions) (auth.Actor, bool) {
-	token, ok := credentialToken(r)
+	token, source, ok := credentialToken(r)
 	if !ok || token == "" {
 		writeGuardError(w, http.StatusUnauthorized, "UNAUTHORIZED",
 			"Silakan masuk untuk melanjutkan.")
 		return auth.Actor{}, true
 	}
-	if auth.IsAPIKeyToken(token) {
+	// Api-key HANYA dari Authorization Bearer. Token noc_ di cookie
+	// noc_token masuk jalur JWT sesi dan gagal di sana (401 UNAUTHORIZED);
+	// ia tidak pernah mendapat jalur api-key maupun bypass origin.
+	if source == credentialBearer && auth.IsAPIKeyToken(token) {
 		return g.authenticateAPIKey(w, r, token, options)
 	}
 	return g.authenticateSession(w, r, token)
 }
 
 // credentialToken mengambil token Bearer non-kosong (awalan persis
-// "Bearer ", peka kapital; token di-trim) dan mengabaikan cookie
-// sepenuhnya. Bearer kosong atau tanpa Bearer jatuh ke cookie noc_token
-// yang diparse manual; PathUnescape gagal berarti kredensial tidak valid
-// (ok=false), bukan jatuh ke jalur lain.
-func credentialToken(r *http.Request) (string, bool) {
+// "Bearer ", peka kapital; token di-trim) beserta sumbernya, dan
+// mengabaikan cookie sepenuhnya bila Bearer ada. Bearer kosong atau tanpa
+// Bearer jatuh ke cookie noc_token yang diparse manual; PathUnescape gagal
+// berarti kredensial tidak valid (ok=false), bukan jatuh ke jalur lain.
+func credentialToken(r *http.Request) (string, credentialSource, bool) {
 	if header := r.Header.Get("Authorization"); strings.HasPrefix(header, "Bearer ") {
 		if token := strings.TrimSpace(strings.TrimPrefix(header, "Bearer ")); token != "" {
-			return token, true
+			return token, credentialBearer, true
 		}
 	}
 	for _, part := range strings.Split(r.Header.Get("Cookie"), ";") {
@@ -275,35 +376,52 @@ func credentialToken(r *http.Request) (string, bool) {
 		}
 		token, err := url.PathUnescape(value)
 		if err != nil {
-			return "", false
+			return "", credentialCookie, false
 		}
-		return token, true
+		return token, credentialCookie, true
 	}
-	return "", true
+	return "", credentialNone, true
 }
 
-// authenticateAPIKey: jalur noc_ terminal. Key tidak sah/dicabut/pemilik
-// banned/access asing -> 401 INVALID_API_KEY; error database lookup/touch
-// -> 500. Touch di-await sebelum pemeriksaan read-only.
+// queryContext memberi timeout pendek pada satu query guard.
+func queryContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(ctx, guardQueryTimeout)
+}
+
+// authenticateAPIKey: jalur noc_ terminal (hanya Bearer). Key tidak
+// sah/dicabut/pemilik banned/access asing -> 401 INVALID_API_KEY; error
+// database lookup/touch -> 500, kecuali touch 0 baris (key dicabut di
+// antara lookup dan touch) -> 401 INVALID_API_KEY. Touch di-await sebelum
+// pemeriksaan read-only.
 func (g *Guard) authenticateAPIKey(w http.ResponseWriter, r *http.Request, token string, options guardOptions) (auth.Actor, bool) {
-	rec, err := g.store.LookupAPIKey(r.Context(), auth.HashAPIKey(token))
-	if err != nil {
-		if errors.Is(err, store.ErrNoRows) {
-			writeGuardError(w, http.StatusUnauthorized, "INVALID_API_KEY",
-				"API key tidak valid atau sudah dicabut.")
-		} else {
-			writeGuardInternalError(w)
-		}
-		return auth.Actor{}, true
-	}
-	now := g.now()
-	if rec.Owner.IsBannedAt(now) || (rec.Access != "read" && rec.Access != "read-write") {
+	invalidKey := func() (auth.Actor, bool) {
 		writeGuardError(w, http.StatusUnauthorized, "INVALID_API_KEY",
 			"API key tidak valid atau sudah dicabut.")
 		return auth.Actor{}, true
 	}
+	ctx, cancel := queryContext(r.Context())
+	rec, err := g.store.LookupAPIKey(ctx, auth.HashAPIKey(token))
+	cancel()
+	if err != nil {
+		if errors.Is(err, store.ErrNoRows) {
+			return invalidKey()
+		}
+		writeGuardInternalError(w)
+		return auth.Actor{}, true
+	}
+	now := g.now()
+	if rec.Owner.IsBannedAt(now) || (rec.Access != "read" && rec.Access != "read-write") {
+		return invalidKey()
+	}
 	if rec.LastUsedAt == nil || now.Sub(*rec.LastUsedAt) > 60*time.Second {
-		if err := g.store.TouchAPIKey(r.Context(), rec.ID, now); err != nil {
+		ctx, cancel := queryContext(r.Context())
+		err := g.store.TouchAPIKey(ctx, rec.ID, now)
+		cancel()
+		if err != nil {
+			if errors.Is(err, store.ErrNoRows) {
+				// Dicabut di antara lookup dan touch.
+				return invalidKey()
+			}
 			writeGuardInternalError(w)
 			return auth.Actor{}, true
 		}
@@ -334,7 +452,9 @@ func (g *Guard) authenticateSession(w http.ResponseWriter, r *http.Request, toke
 	if err != nil {
 		return unauthorized()
 	}
-	user, err := g.store.LookupSessionUser(r.Context(), userID)
+	ctx, cancel := queryContext(r.Context())
+	user, err := g.store.LookupSessionUser(ctx, userID)
+	cancel()
 	if err != nil || user.IsBannedAt(g.now()) {
 		return unauthorized()
 	}
@@ -350,9 +470,10 @@ func (g *Guard) authenticateSession(w http.ResponseWriter, r *http.Request, toke
 	}, false
 }
 
-// originAllowed: header Origin harus persis origin aplikasi dan
-// Sec-Fetch-Site tidak boleh cross-site. Hanya untuk sesi method non-aman
-// (termasuk Bearer JWT); api-key tidak diperiksa origin.
+// originAllowed: header Origin harus persis origin aplikasi (yang sudah
+// dinormalisasi setara new URL().origin) dan Sec-Fetch-Site tidak boleh
+// cross-site. Hanya untuk sesi method non-aman (termasuk Bearer JWT);
+// api-key Bearer tidak diperiksa origin.
 func (g *Guard) originAllowed(r *http.Request) bool {
 	if r.Header.Get("Sec-Fetch-Site") == "cross-site" {
 		return false

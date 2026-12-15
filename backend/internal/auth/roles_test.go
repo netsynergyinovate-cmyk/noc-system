@@ -106,7 +106,7 @@ func TestRoleCanRequiresAllPermissions(t *testing.T) {
 	if RoleCan("admin", PermRouterManage, PermDeployManage) {
 		t.Error("admin tidak boleh lolos bila salah satu izin tidak dipegang")
 	}
-	if RoleCan("tidak-ada") {
-		t.Error("peran tak dikenal tanpa izin pun false")
+	if RoleCan("tidak-ada") || RoleCan("admin") {
+		t.Error("RoleCan tanpa izin harus false, peran dikenal atau tidak")
 	}
 }

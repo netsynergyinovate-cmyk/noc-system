@@ -176,13 +176,177 @@ func TestSanitizeNilAndNonJSONTypes(t *testing.T) {
 		"daftar": []string{"satu", "Bearer abcdefghij"},
 		"peta":   map[string]string{"nama": "Budi"},
 	})
-	if out["byte"] != "halo" {
-		t.Errorf("[]byte = %v", out["byte"])
+	// []byte adalah bentuk JSON-nya: string base64.
+	if out["byte"] != "aGFsbw==" {
+		t.Errorf("[]byte = %v, want base64 JSON", out["byte"])
 	}
 	if !reflect.DeepEqual(out["daftar"], []any{"satu", Redacted}) {
 		t.Errorf("[]string = %v", out["daftar"])
 	}
 	if !reflect.DeepEqual(out["peta"], map[string]any{"nama": "Budi"}) {
 		t.Errorf("map[string]string = %v", out["peta"])
+	}
+}
+
+// --- Regresi putaran perbaikan Batch 1 ---
+
+type typedSecret string
+type typedDetail map[string]any
+
+type routerDetail struct {
+	Nama     string       `json:"nama"`
+	Password string       `json:"password"`
+	PSK      string       `json:"psk"`
+	Inner    *innerDetail `json:"inner"`
+}
+type innerDetail struct {
+	SessionID string `json:"sessionId"`
+	Community string `json:"snmpCommunity"`
+	Nilai     string `json:"nilai"`
+}
+
+func TestSanitizeExpandedSecretKeys(t *testing.T) {
+	out := SanitizeDetail(map[string]any{
+		"pwd": "x", "userPwd": "x", "psk": "x", "wifiPsk": "x",
+		"sessionId": "x", "session": "x", "jwt": "x", "jwtToken": "x",
+		"signature": "x", "privateKey": "x", "private": "x",
+		"community": "x", "snmpCommunity": "x",
+		"nama": "Budi",
+	})
+	for key, value := range out {
+		if key == "nama" {
+			if value != "Budi" {
+				t.Errorf("nama = %v", value)
+			}
+			continue
+		}
+		if value != Redacted {
+			t.Errorf("kunci %q = %v, want [REDACTED]", key, value)
+		}
+	}
+}
+
+func TestSanitizeGoTypesViaJSONRoundTrip(t *testing.T) {
+	secret := typedSecret("Bearer abcdefghij")
+	out, err := SanitizeDetailE(map[string]any{
+		"struct": routerDetail{
+			Nama: "R1", Password: "sandi", PSK: "psk-rahasia",
+			Inner: &innerDetail{SessionID: "sesi", Community: "public", Nilai: "aman"},
+		},
+		"pointer":  &routerDetail{Nama: "R2", Password: "sandi2"},
+		"typed":    secret,
+		"typedPtr": &secret,
+		"daftar":   []typedSecret{"aman", "Bearer abcdefghij"},
+		"peta":     typedDetail{"token": "x", "nama": "Budi"},
+		"structTanpaTag": struct {
+			Password string
+			Nama     string
+		}{Password: "sandi3", Nama: "R3"},
+	})
+	if err != nil {
+		t.Fatalf("SanitizeDetailE: %v", err)
+	}
+	st, ok := out["struct"].(map[string]any)
+	if !ok || st["nama"] != "R1" || st["password"] != Redacted || st["psk"] != Redacted {
+		t.Errorf("struct = %#v", out["struct"])
+	}
+	inner, ok := st["inner"].(map[string]any)
+	if !ok || inner["sessionId"] != Redacted || inner["snmpCommunity"] != Redacted || inner["nilai"] != "aman" {
+		t.Errorf("struct bersarang pointer = %#v", st["inner"])
+	}
+	ptr, ok := out["pointer"].(map[string]any)
+	if !ok || ptr["nama"] != "R2" || ptr["password"] != Redacted {
+		t.Errorf("pointer struct = %#v", out["pointer"])
+	}
+	if out["typed"] != Redacted || out["typedPtr"] != Redacted {
+		t.Errorf("typed-string = %v / %v, want [REDACTED]", out["typed"], out["typedPtr"])
+	}
+	if !reflect.DeepEqual(out["daftar"], []any{"aman", Redacted}) {
+		t.Errorf("[]typed-string = %#v", out["daftar"])
+	}
+	if !reflect.DeepEqual(out["peta"], map[string]any{"token": Redacted, "nama": "Budi"}) {
+		t.Errorf("typed map = %#v", out["peta"])
+	}
+	noTag, ok := out["structTanpaTag"].(map[string]any)
+	if !ok || noTag["Password"] != Redacted || noTag["Nama"] != "R3" {
+		t.Errorf("struct tanpa tag = %#v", out["structTanpaTag"])
+	}
+}
+
+func TestSanitizeUnmarshalableIsError(t *testing.T) {
+	cyclic := map[string]any{}
+	cyclic["diri"] = cyclic
+	for name, detail := range map[string]map[string]any{
+		"chan":   {"kanal": make(chan int)},
+		"func":   {"fungsi": func() {}},
+		"siklik": cyclic,
+	} {
+		if _, err := SanitizeDetailE(detail); err == nil {
+			t.Errorf("%s: SanitizeDetailE tanpa error, want kegagalan audit", name)
+		}
+		out := SanitizeDetail(detail)
+		if len(out) != 1 || out["detail"] != Redacted {
+			t.Errorf("%s: SanitizeDetail = %v, want hanya detail [REDACTED]", name, out)
+		}
+	}
+}
+
+func TestSanitizeSecretValuedKeysDropped(t *testing.T) {
+	longKey := strings.Repeat("a", 40)
+	out := SanitizeDetail(map[string]any{
+		longKey:           "nilai",
+		"Bearer abcdefgh": "nilai",
+		"password=sandi":  "nilai",
+		"aman":            map[string]any{longKey: "nilai", "nama": "Budi"},
+		"nama":            "Budi",
+	})
+	if _, ok := out[longKey]; ok {
+		t.Errorf("kunci pola secret tidak dibuang: %v", out)
+	}
+	if _, ok := out["Bearer abcdefgh"]; ok {
+		t.Errorf("kunci Bearer tidak dibuang: %v", out)
+	}
+	if _, ok := out["password=sandi"]; ok {
+		t.Errorf("kunci kunci=nilai tidak dibuang: %v", out)
+	}
+	nested, ok := out["aman"].(map[string]any)
+	if !ok || len(nested) != 1 || nested["nama"] != "Budi" {
+		t.Errorf("kunci bersarang pola secret = %#v", out["aman"])
+	}
+	if out["nama"] != "Budi" {
+		t.Errorf("nama = %v", out["nama"])
+	}
+}
+
+func TestSanitizeBearerNBSP(t *testing.T) {
+	out := SanitizeDetail(map[string]any{
+		"nbsp":   "Bearer\u00a0abcdefghij",
+		"campur": "header Bearer \u00a0 abcdefghij",
+	})
+	if out["nbsp"] != Redacted || out["campur"] != Redacted {
+		t.Errorf("Bearer NBSP = %v, want [REDACTED]", out)
+	}
+}
+
+func TestSanitizeTarget(t *testing.T) {
+	if got := SanitizeTarget("/api/routers?token=rahasia&x=1"); got != "/api/routers" {
+		t.Errorf("target query = %q, want dipotong", got)
+	}
+	if got := SanitizeTarget("/api/routers#fragmen"); got != "/api/routers" {
+		t.Errorf("target fragment = %q", got)
+	}
+	if got := SanitizeTarget("/router/Bearer abcdefghij"); got != Redacted {
+		t.Errorf("target secret = %q, want [REDACTED]", got)
+	}
+	if got := SanitizeTarget("/router/" + strings.Repeat("a", 40)); got != Redacted {
+		t.Errorf("target pola secret panjang = %q, want [REDACTED]", got)
+	}
+	// Batas panjang: target aman tetapi panjang dipotong 512 rune.
+	safeLong := strings.Repeat("ab.", 300)
+	if got := SanitizeTarget(safeLong); len([]rune(got)) != maxTargetRunes {
+		t.Errorf("target panjang = %d rune, want %d", len([]rune(got)), maxTargetRunes)
+	}
+	if got := SanitizeTarget("/router/42"); got != "/router/42" {
+		t.Errorf("target aman berubah: %q", got)
 	}
 }

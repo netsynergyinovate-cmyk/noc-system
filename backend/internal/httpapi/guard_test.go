@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -24,7 +25,7 @@ import (
 var guardTestNow = time.Unix(1_800_000_000, 0)
 
 const (
-	guardTestSecret = "rahasia-uji-guard"
+	guardTestSecret = "rahasia-uji-guard-0123456789abcdef"
 	guardTestOrigin = "https://noc.example.test:8443"
 )
 
@@ -36,9 +37,20 @@ type fakeGuardStore struct {
 	touchErr error
 	touches  []string
 	events   []string
+	// deadlines mencatat sisa timeout context tiap query guard.
+	deadlines []time.Duration
 }
 
-func (f *fakeGuardStore) LookupSessionUser(_ context.Context, userID string) (*store.GuardUser, error) {
+func (f *fakeGuardStore) recordDeadline(ctx context.Context) {
+	if deadline, ok := ctx.Deadline(); ok {
+		f.deadlines = append(f.deadlines, time.Until(deadline))
+	} else {
+		f.deadlines = append(f.deadlines, -1)
+	}
+}
+
+func (f *fakeGuardStore) LookupSessionUser(ctx context.Context, userID string) (*store.GuardUser, error) {
+	f.recordDeadline(ctx)
 	f.events = append(f.events, "lookup-user")
 	if f.userErr != nil {
 		return nil, f.userErr
@@ -50,7 +62,8 @@ func (f *fakeGuardStore) LookupSessionUser(_ context.Context, userID string) (*s
 	return user, nil
 }
 
-func (f *fakeGuardStore) LookupAPIKey(_ context.Context, hash string) (*store.APIKeyRecord, error) {
+func (f *fakeGuardStore) LookupAPIKey(ctx context.Context, hash string) (*store.APIKeyRecord, error) {
+	f.recordDeadline(ctx)
 	f.events = append(f.events, "lookup-key")
 	if f.keyErr != nil {
 		return nil, f.keyErr
@@ -62,7 +75,8 @@ func (f *fakeGuardStore) LookupAPIKey(_ context.Context, hash string) (*store.AP
 	return rec, nil
 }
 
-func (f *fakeGuardStore) TouchAPIKey(_ context.Context, id string, _ time.Time) error {
+func (f *fakeGuardStore) TouchAPIKey(ctx context.Context, id string, _ time.Time) error {
+	f.recordDeadline(ctx)
 	f.events = append(f.events, "touch")
 	f.touches = append(f.touches, id)
 	return f.touchErr
@@ -147,12 +161,14 @@ func errorCode(t *testing.T, rec *httptest.ResponseRecorder) (string, string) {
 	return body.Error.Code, body.Error.Message
 }
 
+var uuidPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
+
 func assertGuardHeaders(t *testing.T, rec *httptest.ResponseRecorder) {
 	t.Helper()
 	if got := rec.Header().Get("Cache-Control"); got != "private, no-store" {
 		t.Errorf("Cache-Control = %q, want private, no-store", got)
 	}
-	if got := rec.Header().Get("X-Request-Id"); !requestIDPattern.MatchString(got) {
+	if got := rec.Header().Get("X-Request-Id"); !uuidPattern.MatchString(got) {
 		t.Errorf("X-Request-Id = %q, want berbentuk aman", got)
 	}
 }
@@ -180,8 +196,8 @@ func TestGuardSessionHappyPathAndHeaders(t *testing.T) {
 		t.Fatalf("status = %d called=%v body=%s", rec.Code, called, rec.Body)
 	}
 	assertGuardHeaders(t, rec)
-	if rec.Header().Get("X-Request-Id") != "req-uji.1_2" {
-		t.Errorf("requestId klien yang valid harus diteruskan: %q", rec.Header().Get("X-Request-Id"))
+	if rec.Header().Get("X-Request-Id") == "req-uji.1_2" {
+		t.Errorf("requestId klien tidak boleh dipakai: %q", rec.Header().Get("X-Request-Id"))
 	}
 	if rec.Header().Get("X-Actor") != "session:admin-1" {
 		t.Errorf("aktor = %q", rec.Header().Get("X-Actor"))
@@ -376,24 +392,24 @@ func TestRequirePermissionPanics(t *testing.T) {
 func TestNewGuardValidation(t *testing.T) {
 	fake := adminStore()
 	recorder := &fakeRecorder{}
-	base := GuardConfig{Store: fake, Audit: recorder, JWTSecret: "x", AppOrigin: "https://a.example"}
+	base := GuardConfig{Store: fake, Audit: recorder, JWTSecret: guardTestSecret, AppOrigin: "https://a.example"}
 	if _, err := NewGuard(base); err != nil {
 		t.Fatalf("konfigurasi valid ditolak: %v", err)
 	}
 	var nilStore *fakeGuardStore
 	var nilRecorder *fakeRecorder
 	bad := []GuardConfig{
-		{Audit: recorder, JWTSecret: "x", AppOrigin: "https://a.example"},
-		{Store: nilStore, Audit: recorder, JWTSecret: "x", AppOrigin: "https://a.example"},
-		{Store: fake, JWTSecret: "x", AppOrigin: "https://a.example"},
-		{Store: fake, Audit: nilRecorder, JWTSecret: "x", AppOrigin: "https://a.example"},
+		{Audit: recorder, JWTSecret: guardTestSecret, AppOrigin: "https://a.example"},
+		{Store: nilStore, Audit: recorder, JWTSecret: guardTestSecret, AppOrigin: "https://a.example"},
+		{Store: fake, JWTSecret: guardTestSecret, AppOrigin: "https://a.example"},
+		{Store: fake, Audit: nilRecorder, JWTSecret: guardTestSecret, AppOrigin: "https://a.example"},
 		{Store: fake, Audit: recorder, JWTSecret: "   ", AppOrigin: "https://a.example"},
-		{Store: fake, Audit: recorder, JWTSecret: "x", AppOrigin: ""},
-		{Store: fake, Audit: recorder, JWTSecret: "x", AppOrigin: "bukan-url"},
-		{Store: fake, Audit: recorder, JWTSecret: "x", AppOrigin: "ftp://a.example"},
-		{Store: fake, Audit: recorder, JWTSecret: "x", AppOrigin: "https://user:pass@a.example"},
-		{Store: fake, Audit: recorder, JWTSecret: "x", AppOrigin: "https://a.example?x=1"},
-		{Store: fake, Audit: recorder, JWTSecret: "x", AppOrigin: "https://a.example#frag"},
+		{Store: fake, Audit: recorder, JWTSecret: guardTestSecret, AppOrigin: ""},
+		{Store: fake, Audit: recorder, JWTSecret: guardTestSecret, AppOrigin: "bukan-url"},
+		{Store: fake, Audit: recorder, JWTSecret: guardTestSecret, AppOrigin: "ftp://a.example"},
+		{Store: fake, Audit: recorder, JWTSecret: guardTestSecret, AppOrigin: "https://user:pass@a.example"},
+		{Store: fake, Audit: recorder, JWTSecret: guardTestSecret, AppOrigin: "https://a.example?x=1"},
+		{Store: fake, Audit: recorder, JWTSecret: guardTestSecret, AppOrigin: "https://a.example#frag"},
 	}
 	for i, cfg := range bad {
 		if _, err := NewGuard(cfg); err == nil {
@@ -404,7 +420,7 @@ func TestNewGuardValidation(t *testing.T) {
 	}
 	// Path dibuang saat normalisasi.
 	guard, err := NewGuard(GuardConfig{Store: fake, Audit: recorder,
-		JWTSecret: "x", AppOrigin: "http://localhost:3000/app/ "})
+		JWTSecret: guardTestSecret, AppOrigin: "http://localhost:3000/app/ "})
 	if err != nil || guard.appOrigin != "http://localhost:3000" {
 		t.Errorf("normalisasi origin = %q, %v", guard.appOrigin, err)
 	}
@@ -590,5 +606,198 @@ func TestGuardAPIKeySessionOnlyOrder(t *testing.T) {
 		http.MethodGet, "/x", map[string]string{"Authorization": "Bearer " + token})
 	if rec.Code != 403 {
 		t.Errorf("api-key role null RequirePermission audit:read: %d", rec.Code)
+	}
+}
+
+// --- Regresi putaran perbaikan Batch 1 ---
+
+func TestGuardCookieAPIKeyRejectedAsSession(t *testing.T) {
+	fake, token := apiKeyStore("read-write", rolePtr("admin"), nil)
+	guard, _ := newTestGuard(t, fake)
+	called := false
+	handler := guard.RequireSession()(okHandler(&called))
+	// Token noc_ yang sah di cookie: jalur JWT gagal -> 401 UNAUTHORIZED,
+	// tanpa lookup/touch api-key dan tanpa bypass origin (POST tanpa Origin).
+	rec := doRequest(handler, http.MethodPost, "/x", map[string]string{
+		"Cookie": "noc_token=" + token,
+	})
+	code, _ := errorCode(t, rec)
+	if rec.Code != 401 || code != "UNAUTHORIZED" || called {
+		t.Errorf("cookie noc_: status=%d code=%s called=%v, want 401 UNAUTHORIZED", rec.Code, code, called)
+	}
+	for _, event := range fake.events {
+		if event == "lookup-key" || event == "touch" {
+			t.Errorf("cookie noc_ tidak boleh masuk jalur api-key: events=%v", fake.events)
+		}
+	}
+	// Kontrol: token yang sama lewat Bearer lolos jalur api-key.
+	rec = doRequest(handler, http.MethodPost, "/x", map[string]string{
+		"Authorization": "Bearer " + token,
+	})
+	if rec.Code != 200 || rec.Header().Get("X-Actor") != "api-key:pemilik-1" {
+		t.Errorf("Bearer noc_ kontrol: status=%d aktor=%q", rec.Code, rec.Header().Get("X-Actor"))
+	}
+}
+
+func TestGuardRequestIDSpoofIgnored(t *testing.T) {
+	guard, _ := newTestGuard(t, adminStore())
+	called := false
+	handler := guard.RequireSession()(okHandler(&called))
+	seen := map[string]bool{}
+	for _, spoof := range []string{"req-uji.1_2", "6f1b2c3d-0000-4000-8000-000000000001", ""} {
+		rec := doRequest(handler, http.MethodGet, "/x", map[string]string{
+			"Authorization": "Bearer " + sessionJWT("user-1"),
+			"X-Request-Id":  spoof,
+		})
+		got := rec.Header().Get("X-Request-Id")
+		if !uuidPattern.MatchString(got) || (spoof != "" && got == spoof) {
+			t.Errorf("spoof %q: X-Request-Id = %q, want UUID server", spoof, got)
+		}
+		if seen[got] {
+			t.Errorf("requestId server berulang: %q", got)
+		}
+		seen[got] = true
+	}
+}
+
+func TestNewGuardSecretLengthAndOriginNormalization(t *testing.T) {
+	fake := adminStore()
+	recorder := &fakeRecorder{}
+	// JWT_SECRET < 32 karakter ditolak; tepat 32 diterima.
+	for _, secret := range []string{"", "pendek", strings.Repeat("a", 31), "  " + strings.Repeat("a", 31) + "  "} {
+		if _, err := NewGuard(GuardConfig{Store: fake, Audit: recorder,
+			JWTSecret: secret, AppOrigin: "https://a.example"}); err == nil {
+			t.Errorf("JWT_SECRET %d karakter diterima, want error", len(strings.TrimSpace(secret)))
+		}
+	}
+	if _, err := NewGuard(GuardConfig{Store: fake, Audit: recorder,
+		JWTSecret: strings.Repeat("a", 32), AppOrigin: "https://a.example"}); err != nil {
+		t.Errorf("JWT_SECRET tepat 32 karakter ditolak: %v", err)
+	}
+	// Normalisasi origin setara new URL().origin.
+	cases := map[string]string{
+		"HTTPS://EXAMPLE.COM:443/path":    "https://example.com",
+		"http://Example.COM:80":           "http://example.com",
+		"https://example.com:0443":        "https://example.com",
+		"https://example.com:8443":        "https://example.com:8443",
+		"http://localhost:08080/app":      "http://localhost:8080",
+		"http://[::1]:80":                 "http://[::1]",
+		"https://[2001:DB8::1]:443":       "https://[2001:db8::1]",
+		"https://example.com:":            "https://example.com",
+		"https://noc.example.test:8443/x": "https://noc.example.test:8443",
+	}
+	for raw, want := range cases {
+		guard, err := NewGuard(GuardConfig{Store: fake, Audit: recorder,
+			JWTSecret: guardTestSecret, AppOrigin: raw})
+		if err != nil || guard.appOrigin != want {
+			t.Errorf("origin %q = %q, %v; want %q", raw, guard.appOrigin, err, want)
+		}
+	}
+	for _, raw := range []string{
+		"https://example.com:99999", "https://example.com:65536",
+		"https://example.com:abc", "https://example.com:-1",
+	} {
+		if _, err := NewGuard(GuardConfig{Store: fake, Audit: recorder,
+			JWTSecret: guardTestSecret, AppOrigin: raw}); err == nil {
+			t.Errorf("origin port invalid %q diterima, want error", raw)
+		}
+	}
+	// Origin ternormalisasi cocok dengan header Origin browser.
+	guard, err := NewGuard(GuardConfig{Store: fake, Audit: recorder,
+		JWTSecret: guardTestSecret, AppOrigin: "HTTPS://NOC.EXAMPLE.TEST:443/app",
+		Now: func() time.Time { return guardTestNow }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	called := false
+	rec := doRequest(guard.RequireSession()(okHandler(&called)), http.MethodPost, "/x",
+		map[string]string{
+			"Authorization": "Bearer " + sessionJWT("admin-1"),
+			"Origin":        "https://noc.example.test",
+		})
+	if rec.Code != 200 || !called {
+		t.Errorf("POST origin ternormalisasi: status=%d called=%v", rec.Code, called)
+	}
+}
+
+func TestGuardHandlerCannotTamperGuardHeaders(t *testing.T) {
+	guard, _ := newTestGuard(t, adminStore())
+	handlers := map[string]http.Handler{
+		"timpa sebelum WriteHeader": http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Cache-Control", "public, max-age=3600")
+			w.Header().Set("X-Request-Id", "palsu")
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte("ok"))
+		}),
+		"timpa sesudah WriteHeader": http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusOK)
+			w.Header().Set("Cache-Control", "public")
+			w.Header().Set("X-Request-Id", "palsu")
+			_, _ = w.Write([]byte("ok"))
+		}),
+		"tidak menulis": http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Cache-Control", "public")
+			w.Header().Set("X-Request-Id", "palsu")
+		}),
+		"flush": http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Cache-Control", "public")
+			w.(http.Flusher).Flush()
+			_, _ = w.Write([]byte("ok"))
+		}),
+	}
+	for name, handler := range handlers {
+		rec := doRequest(guard.RequireSession()(handler), http.MethodGet, "/x",
+			map[string]string{"Authorization": "Bearer " + sessionJWT("user-1")})
+		assertGuardHeaders(t, rec)
+		if rec.Header().Get("X-Request-Id") == "palsu" {
+			t.Errorf("%s: X-Request-Id handler menang", name)
+		}
+		if result := rec.Result(); result.Header.Get("Cache-Control") != "private, no-store" ||
+			!uuidPattern.MatchString(result.Header.Get("X-Request-Id")) {
+			t.Errorf("%s: header terkirim = %v", name, result.Header)
+		}
+	}
+}
+
+func TestGuardTouchRevokedBetweenLookupAndTouch(t *testing.T) {
+	fake, token := apiKeyStore("read-write", rolePtr("admin"), nil)
+	fake.touchErr = store.ErrNoRows // 0 baris: dicabut di antara lookup dan touch
+	guard, _ := newTestGuard(t, fake)
+	called := false
+	rec := doRequest(guard.RequireSession()(okHandler(&called)), http.MethodPost, "/x",
+		map[string]string{"Authorization": "Bearer " + token})
+	code, _ := errorCode(t, rec)
+	if rec.Code != 401 || code != "INVALID_API_KEY" || called {
+		t.Errorf("touch 0 baris: status=%d code=%s called=%v, want 401 INVALID_API_KEY",
+			rec.Code, code, called)
+	}
+}
+
+func TestGuardQueryTimeouts(t *testing.T) {
+	// Jalur sesi: lookup user berdeadline ~5 detik.
+	fake := adminStore()
+	guard, _ := newTestGuard(t, fake)
+	called := false
+	doRequest(guard.RequireSession()(okHandler(&called)), http.MethodGet, "/x",
+		map[string]string{"Authorization": "Bearer " + sessionJWT("user-1")})
+	// Jalur api-key: lookup + touch berdeadline ~5 detik.
+	keyFake, token := apiKeyStore("read-write", rolePtr("admin"), nil)
+	keyGuard, _ := newTestGuard(t, keyFake)
+	doRequest(keyGuard.RequireSession()(okHandler(&called)), http.MethodPost, "/x",
+		map[string]string{"Authorization": "Bearer " + token})
+	for name, deadlines := range map[string][]time.Duration{
+		"sesi": fake.deadlines, "api-key": keyFake.deadlines,
+	} {
+		if len(deadlines) == 0 {
+			t.Fatalf("%s: tidak ada query tercatat", name)
+		}
+		for _, d := range deadlines {
+			if d <= 4*time.Second || d > guardQueryTimeout {
+				t.Errorf("%s: sisa timeout query = %v, want (4s, 5s]", name, d)
+			}
+		}
+	}
+	if len(keyFake.deadlines) != 2 {
+		t.Errorf("api-key: deadlines=%v, want lookup+touch", keyFake.deadlines)
 	}
 }

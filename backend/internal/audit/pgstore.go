@@ -27,7 +27,10 @@ func NewPGRecorder(pool *pgxpool.Pool) *PGRecorder {
 	return &PGRecorder{pool: pool}
 }
 
-// Record menyimpan satu entry di luar transaksi domain.
+// Record menyimpan satu entry di luar transaksi domain. Entry disanitasi
+// ulang di dalam insert (SanitizeEntry): jalur mentah yang melewati
+// BuildEntry tidak bisa menulis secret, dan injeksi sistem entry
+// terpercaya tidak rusak oleh sanitasi ulang.
 func (r *PGRecorder) Record(ctx context.Context, entry Entry) error {
 	if r == nil || r.pool == nil {
 		return errors.New("audit: database pool nil")
@@ -45,6 +48,14 @@ func (r *PGRecorder) RecordTx(ctx context.Context, tx pgx.Tx, entry Entry) error
 }
 
 func insert(ctx context.Context, db execer, entry Entry) error {
+	// Sanitasi ulang tepat sebelum menulis, untuk Record maupun RecordTx.
+	// Kegagalan normalisasi JSON adalah kegagalan audit: tidak ada baris
+	// yang ditulis.
+	sanitized, err := SanitizeEntry(entry)
+	if err != nil {
+		return err
+	}
+	entry = sanitized
 	detail := entry.Detail
 	if detail == nil {
 		detail = map[string]any{}

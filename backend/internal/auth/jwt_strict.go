@@ -23,7 +23,8 @@ var ErrInvalidSessionJWT = errors.New("token sesi tidak valid")
 //   - header JSON dengan alg persis "HS256";
 //   - tanda tangan HMAC-SHA256 cocok (perbandingan konstan waktu);
 //   - klaim exp wajib ada dan berupa angka; token lewat masa hanya bila
-//     now > exp (exp == now masih lolos);
+//     now > exp, dibandingkan dengan waktu pecahan (exp == now masih
+//     lolos, token yang baru lewat < 1 detik tetap ditolak);
 //   - klaim user_id wajib string non-kosong; sub BUKAN fallback;
 //   - klaim role diabaikan sepenuhnya (peran dibaca dari database).
 //
@@ -72,7 +73,8 @@ func VerifySessionJWT(token string, secret []byte, now time.Time) (string, error
 	if err := json.Unmarshal(claimsBytes, &claims); err != nil {
 		return "", ErrInvalidSessionJWT
 	}
-	if claims.Exp == nil || float64(now.Unix()) > *claims.Exp {
+	nowFractional := float64(now.Unix()) + float64(now.Nanosecond())/1e9
+	if claims.Exp == nil || nowFractional > *claims.Exp {
 		return "", ErrInvalidSessionJWT
 	}
 	if claims.UserID == "" {

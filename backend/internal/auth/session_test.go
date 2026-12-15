@@ -29,9 +29,9 @@ func TestActorCanAsymmetry(t *testing.T) {
 			t.Errorf("%s: Can(%q) = %v, want %v", tc.name, tc.perm, got, tc.want)
 		}
 	}
-	// Tanpa izin yang diminta semua aktor lolos (RequireSession).
-	if !(Actor{Type: ActorAPIKey}).Can() {
-		t.Error("api-key role null harus lolos Can() tanpa izin")
+	// Tanpa izin yang diminta Can() false untuk semua aktor.
+	if (Actor{Type: ActorAPIKey}).Can() || (Actor{Type: ActorSession, RawRole: strPtr("developer")}).Can() {
+		t.Error("Can() tanpa izin harus false")
 	}
 }
 

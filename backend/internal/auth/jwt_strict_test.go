@@ -91,3 +91,32 @@ func TestVerifySessionJWTStrictVectors(t *testing.T) {
 		t.Error("secret nol byte diterima")
 	}
 }
+
+// Regresi: exp dibandingkan dengan waktu pecahan; token yang baru lewat
+// < 1 detik ditolak (dulu now dibulatkan ke detik).
+func TestVerifySessionJWTFractionalExp(t *testing.T) {
+	secret := []byte("rahasia-uji-jwt-strict-0123456789")
+	now := jwtTestNow.Add(500 * time.Millisecond)
+	base := jwtTestNow.Unix()
+	cases := []struct {
+		name string
+		exp  string
+		ok   bool
+	}{
+		{"baru lewat 0,25 detik", fmt.Sprintf("%d.25", base), false},
+		{"tepat now pecahan", fmt.Sprintf("%d.5", base), true},
+		{"masih 0,25 detik lagi", fmt.Sprintf("%d.75", base), true},
+		{"detik bulat sudah lewat", fmt.Sprintf("%d", base), false},
+	}
+	for _, tc := range cases {
+		token := signJWT(`{"alg":"HS256"}`,
+			fmt.Sprintf(`{"user_id":"user-1","exp":%s}`, tc.exp), secret)
+		_, err := VerifySessionJWT(token, secret, now)
+		if tc.ok && err != nil {
+			t.Errorf("%s: ditolak %v, want lolos", tc.name, err)
+		}
+		if !tc.ok && err == nil {
+			t.Errorf("%s: diterima, want ditolak", tc.name)
+		}
+	}
+}

@@ -106,9 +106,12 @@ func RoleNames(raw string) []string {
 }
 
 // RoleCan melaporkan apakah SATU nama peran memegang semua izin yang
-// diminta. Peran tak dikenal tidak memegang izin apa pun. Tanpa izin yang
-// diminta hasilnya true untuk peran yang dikenal.
+// diminta. Peran tak dikenal tidak memegang izin apa pun, dan tanpa izin
+// yang diminta hasilnya false (bukan true vakum).
 func RoleCan(role string, perms ...Permission) bool {
+	if len(perms) == 0 {
+		return false
+	}
 	set, ok := rolePermissions[role]
 	if !ok {
 		return false

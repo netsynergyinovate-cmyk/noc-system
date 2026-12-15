@@ -29,7 +29,9 @@ func (a Actor) IsAPIKey() bool {
 }
 
 // Can melaporkan apakah aktor memegang semua izin yang diminta. Satu peran
-// harus memenuhi semuanya; izin tidak digabung lintas peran.
+// harus memenuhi semuanya; izin tidak digabung lintas peran. Tanpa izin
+// yang diminta hasilnya false: Can() bukan jalan pintas "aktor sah"
+// (RequireSession tidak memakai Can).
 //
 // Asimetri role kosong (keputusan terkunci fondasi mutasi):
 //   - sesi dengan role NULL atau "" diperlakukan sebagai peran "user".
@@ -37,7 +39,7 @@ func (a Actor) IsAPIKey() bool {
 //     RequireSession, gagal RequirePermission), sedangkan "" berarti "user".
 func (a Actor) Can(perms ...Permission) bool {
 	if len(perms) == 0 {
-		return true
+		return false
 	}
 	if a.RawRole == nil {
 		if a.IsAPIKey() {

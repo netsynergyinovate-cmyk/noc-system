@@ -92,6 +92,14 @@ func TestGuardStorePG(t *testing.T) {
 	if _, err := guard.LookupAPIKey(ctx, auth.HashAPIKey(token)); !errors.Is(err, ErrNoRows) {
 		t.Errorf("key dicabut error = %v, want ErrNoRows", err)
 	}
+	// Touch sesudah dicabut: update bersyarat revoked_at IS NULL mengenai
+	// 0 baris -> ErrNoRows (guard menjawab 401, bukan 500).
+	if err := guard.TouchAPIKey(ctx, keyID, time.Now()); !errors.Is(err, ErrNoRows) {
+		t.Errorf("touch key dicabut error = %v, want ErrNoRows", err)
+	}
+	if err := guard.TouchAPIKey(ctx, "6f1b2c3d-0000-4000-8000-000000000099", time.Now()); !errors.Is(err, ErrNoRows) {
+		t.Errorf("touch key hilang error = %v, want ErrNoRows", err)
+	}
 }
 
 func TestGuardUserIsBannedAt(t *testing.T) {

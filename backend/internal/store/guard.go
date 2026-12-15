@@ -104,13 +104,23 @@ func (s *GuardStore) LookupAPIKey(ctx context.Context, keyHash string) (*APIKeyR
 
 // TouchAPIKey memperbarui last_used_at API key ke waktu yang diberikan.
 // Keputusan kapan menyentuh (NULL atau > 60 detik) ada di guard.
+//
+// Update bersyarat revoked_at IS NULL dan rows-affected diperiksa, agar
+// pencabutan yang terjadi di antara lookup dan touch tidak lolos: 0 baris
+// berarti key sudah dicabut (atau hilang) dan mengembalikan ErrNoRows,
+// yang guard perlakukan sebagai 401 INVALID_API_KEY, bukan 500.
 func (s *GuardStore) TouchAPIKey(ctx context.Context, apiKeyID string, now time.Time) error {
 	if s == nil || s.pool == nil {
 		return errors.New("database pool nil")
 	}
-	if _, err := s.pool.Exec(ctx,
-		`UPDATE api_keys SET last_used_at = $2 WHERE id = $1::uuid`, apiKeyID, now); err != nil {
+	tag, err := s.pool.Exec(ctx,
+		`UPDATE api_keys SET last_used_at = $2 WHERE id = $1::uuid AND revoked_at IS NULL`,
+		apiKeyID, now)
+	if err != nil {
 		return fmt.Errorf("touch api key: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNoRows
 	}
 	return nil
 }

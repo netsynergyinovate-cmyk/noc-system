@@ -2,6 +2,7 @@ import "server-only";
 import { env } from "@/lib/env";
 import {
   buildGoUrl,
+  contentLengthExceedsCap,
   filterGoRequestHeaders,
   filterGoResponseHeaders,
   GO_BODY_CAPS,
@@ -55,16 +56,25 @@ export async function proxyGo(
   // mengabaikannya; fetch GET berbody melempar).
   let body: Uint8Array<ArrayBuffer> | undefined;
   if (request.method === "POST" || request.method === "PATCH") {
+    const payloadTooLarge = () =>
+      Response.json(goPayloadTooLargeBody(group), {
+        status: 413,
+        headers: { "Cache-Control": "private, no-store" },
+      });
+    // Tolak dini dari deklarasi; chunked tetap dijaga cap streaming.
+    if (
+      contentLengthExceedsCap(
+        request.headers.get("content-length"),
+        GO_BODY_CAPS[group],
+      )
+    ) {
+      return payloadTooLarge();
+    }
     const read = await readBodyCapped(request.body, GO_BODY_CAPS[group]).catch(
       () => undefined,
     );
     if (read === undefined) return backendUnreachable(group, path, "body");
-    if (read === null) {
-      return Response.json(goPayloadTooLargeBody(group), {
-        status: 413,
-        headers: { "Cache-Control": "private, no-store" },
-      });
-    }
+    if (read === null) return payloadTooLarge();
     if (read.byteLength > 0) body = read;
   }
   let res: Response;

@@ -1,11 +1,19 @@
 import { ApiError, readJson, withApiSession } from "@/lib/api";
+import { goFlag, proxyGo } from "@/lib/go-proxy";
+import { encodeGoPathSegment } from "@/lib/go-proxy-core";
 import { deleteNote, getNote, updateNote } from "@/services/notes.service";
 import { noteIdSchema, updateNoteSchema } from "@/validators/notes";
 
 export const runtime = "nodejs";
 type Context = { params: Promise<{ id: string }> };
 
-export function GET(request: Request, context: Context) {
+export async function GET(request: Request, context: Context) {
+  if (goFlag("notes"))
+    return proxyGo(
+      request,
+      "notes",
+      `/api/notes/${encodeGoPathSegment((await context.params).id)}`,
+    );
   return withApiSession(request, async (session) => {
     const id = noteIdSchema.parse((await context.params).id);
     const note = await getNote(session.user.id, id);
@@ -14,7 +22,13 @@ export function GET(request: Request, context: Context) {
   });
 }
 
-export function PATCH(request: Request, context: Context) {
+export async function PATCH(request: Request, context: Context) {
+  if (goFlag("notes"))
+    return proxyGo(
+      request,
+      "notes",
+      `/api/notes/${encodeGoPathSegment((await context.params).id)}`,
+    );
   return withApiSession(request, async (session) => {
     const id = noteIdSchema.parse((await context.params).id);
     const input = updateNoteSchema.parse(await readJson(request));
@@ -24,7 +38,13 @@ export function PATCH(request: Request, context: Context) {
   });
 }
 
-export function DELETE(request: Request, context: Context) {
+export async function DELETE(request: Request, context: Context) {
+  if (goFlag("notes"))
+    return proxyGo(
+      request,
+      "notes",
+      `/api/notes/${encodeGoPathSegment((await context.params).id)}`,
+    );
   return withApiSession(request, async (session) => {
     const id = noteIdSchema.parse((await context.params).id);
     if (!(await deleteNote(session.user.id, id)))

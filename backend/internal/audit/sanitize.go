@@ -179,16 +179,33 @@ func clean(value any, depth int) any {
 	}
 }
 
+// uuidSegment adalah segmen path berbentuk UUID (id sumber daya, mis.
+// /api/notes/{uuid}); Next menyimpan pathname seperti itu apa adanya di
+// target audit, jadi segmen ini tidak dianggap token secret.
+var uuidSegment = regexp.MustCompile(
+	`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+
 // SanitizeTarget membersihkan target audit sebelum disimpan: query string
 // dan fragment dipotong (target bawaan middleware adalah r.URL.Path tanpa
-// query, tetapi target dari AnnotateAudit bisa memuatnya), sisa yang
-// cocok pola nilai secret menjadi [REDACTED] seluruhnya, dan panjangnya
-// dibatasi maxTargetRunes rune.
+// query, tetapi target dari AnnotateAudit bisa memuatnya), target yang
+// memuat pola nilai secret menjadi [REDACTED] seluruhnya, dan panjangnya
+// dibatasi maxTargetRunes rune. Satu-satunya pengecualian dari
+// pemeriksaan utuh secretValue adalah segmen UUID persis (id sumber
+// daya, mis. /api/notes/{uuid}, yang disimpan Next apa adanya): segmen
+// itu diganti "." sebelum pemeriksaan, sisanya diperiksa gabungan
+// sehingga token panjang yang ber-"/" atau dibelah segmen tetap
+// teredaksi seperti sebelum Batch 2.
 func SanitizeTarget(target string) string {
 	if i := strings.IndexAny(target, "?#"); i >= 0 {
 		target = target[:i]
 	}
-	if secretValue.MatchString(target) {
+	segments := strings.Split(target, "/")
+	for i, segment := range segments {
+		if uuidSegment.MatchString(segment) {
+			segments[i] = "."
+		}
+	}
+	if secretValue.MatchString(strings.Join(segments, "/")) {
 		return Redacted
 	}
 	if runes := []rune(target); len(runes) > maxTargetRunes {

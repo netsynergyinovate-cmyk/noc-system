@@ -54,6 +54,10 @@ services:
       # ikat TR-069, dll): nama layanan Compose, BUKAN localhost (app dan
       # backend adalah kontainer berbeda; localhost di dalam app = app sendiri).
       BACKEND_INTERNAL_URL: ${BACKEND_INTERNAL_URL:-http://backend:8080}
+      # Batch 2 pilot Go notes/tutorial: hanya "1" menyalakan proxy ke Go;
+      # kosong/lain = legacy Next (bawaan mati, rollback = kosongkan + restart app).
+      GO_NOTES: ${GO_NOTES:-}
+      GO_TUTORIAL: ${GO_TUTORIAL:-}
       # OSRM untuk POST /api/snap (compose.osrm.yaml, jaringan yang sama).
       OSRM_BASE_URL: ${OSRM_BASE_URL:-http://osrm:5000}
       LOGTO_ENDPOINT: ${LOGTO_ENDPOINT:-http://localhost:3301}

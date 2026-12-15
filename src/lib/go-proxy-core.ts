@@ -1,0 +1,182 @@
+// Inti murni proxy mutasi Batch 2 (notes/admin/tutorial Next -> Go
+// Jalur A): tanpa server-only/env supaya bisa diuji langsung
+// `node --test`. Berbeda dari proxy Fase 1: kredensial asli diteruskan
+// dan guard Go yang memutuskan auth; status sah Go (401/403/404/422/...)
+// diteruskan apa adanya, 502 hanya gagal backend/konfigurasi.
+
+import { extractSearch } from "./fase1-proxy-core.ts";
+
+export type GoGroup = "notes" | "tutorial";
+
+// Nama flag env per grup (di Next saja; Go tidak membaca flag).
+export const GO_GROUPS: Record<GoGroup, string> = {
+  notes: "GO_NOTES",
+  tutorial: "GO_TUTORIAL",
+};
+
+// Cap body per grup, ditegakkan di proxy sebelum buffering (proxy jalan
+// sebelum guard) dan di Go. Lewat cap = 413 perbedaan tercatat.
+export const GO_BODY_CAPS: Record<GoGroup, number> = {
+  notes: 128 * 1024,
+  tutorial: 256 * 1024,
+};
+
+// Fail-closed: hanya "1" menyalakan; nilai lain/typo = jalur legacy.
+export function goFlagEnabled(value: string | undefined): boolean {
+  return value === "1";
+}
+
+// Batas waktu membaca body permintaan di proxy (sebelum guard/auth):
+// slow-drip tanpa kredensial tidak boleh menahan koneksi+memori Next
+// tanpa batas. Sama dengan timeout fetch ke Go.
+export const GO_BODY_READ_TIMEOUT_MS = 12_000;
+
+// Baca body stream dengan batas cap+1 agar body raksasa tanpa auth
+// tidak menumpuk di memori Next, dan batas waktu keseluruhan agar
+// slow-drip dibatalkan. null = melewati cap; timeout = throw (proxy
+// memetakannya ke 502 kelas body, sama seperti gagal baca lain).
+export async function readBodyCapped(
+  body: ReadableStream<Uint8Array> | null,
+  cap: number,
+  timeoutMs: number = GO_BODY_READ_TIMEOUT_MS,
+): Promise<Uint8Array<ArrayBuffer> | null> {
+  if (!body) return new Uint8Array(0);
+  const reader = body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    reader.cancel().catch(() => {});
+  }, timeoutMs);
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (timedOut) throw new Error("body read timeout");
+      if (done) break;
+      total += value.byteLength;
+      if (total > cap) {
+        await reader.cancel().catch(() => {});
+        return null;
+      }
+      chunks.push(value);
+    }
+  } finally {
+    clearTimeout(timer);
+  }
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out;
+}
+
+// Encode satu segmen path dari pengguna (id notes). Titik di-encode
+// ganda (%252E): encodeURIComponent membiarkan titik, dan %2E tunggal
+// pun masih dianggap dot-segment oleh parser URL/fetch sehingga
+// id ".." menormalisasi path tujuan ke induknya. Dengan %252E segmen
+// utuh sampai Go, id terbaca "%2E%2E" dan ditolak 422 UUID. Id sah
+// (UUID) tidak ber-titik, jadi tidak terpengaruh.
+export function encodeGoPathSegment(value: string): string {
+  return encodeURIComponent(value).replaceAll(".", "%252E");
+}
+
+// URL tujuan = alamat backend dari env + path konstanta/ter-encode dari
+// route + query mentah. Query pengguna hanya menempel sebagai query
+// string; tidak bisa mengubah host/path tujuan.
+export function buildGoUrl(
+  baseUrl: string,
+  path: string,
+  requestUrl: string,
+): string {
+  const base = baseUrl.replace(/\/+$/, "");
+  return base + path + extractSearch(requestUrl);
+}
+
+// Header permintaan yang diteruskan ke Go: kredensial + konteks origin
+// untuk guard Go. Sisanya (hop-by-hop, x-request-id klien, dll) dibuang.
+export const GO_REQUEST_HEADERS: readonly string[] = [
+  "authorization",
+  "cookie",
+  "origin",
+  "sec-fetch-site",
+  "content-type",
+  "accept",
+];
+
+// Header respons Go yang diteruskan apa adanya. Set-Cookie dan
+// hop-by-hop dibuang.
+export const GO_RESPONSE_HEADERS: readonly string[] = [
+  "content-type",
+  "location",
+  "cache-control",
+  "x-request-id",
+  "allow",
+  "retry-after",
+  "x-content-type-options",
+  "content-disposition",
+];
+
+function filterHeaders(
+  headers: Iterable<readonly [string, string]>,
+  allowedList: readonly string[],
+): Record<string, string> {
+  const allowed = new Set(allowedList);
+  const out: Record<string, string> = {};
+  for (const [name, value] of headers) {
+    const lower = name.toLowerCase();
+    if (allowed.has(lower)) out[lower] = value;
+  }
+  return out;
+}
+
+export function filterGoRequestHeaders(
+  headers: Iterable<readonly [string, string]>,
+): Record<string, string> {
+  return filterHeaders(headers, GO_REQUEST_HEADERS);
+}
+
+export function filterGoResponseHeaders(
+  headers: Iterable<readonly [string, string]>,
+): Record<string, string> {
+  return filterHeaders(headers, GO_RESPONSE_HEADERS);
+}
+
+// Satu baris log tingkat 502 proxy. Hanya grup + path konstanta +
+// status/kelas kegagalan: tidak pernah query, kredensial, atau secret.
+export function goProxyFailureLogLine(
+  group: GoGroup,
+  path: string,
+  failure: number | string,
+): string {
+  const detail =
+    typeof failure === "number" ? `status=${failure}` : `kelas=${failure}`;
+  return `[go-proxy] 502 grup=${group} path=${path} ${detail}`;
+}
+
+export function goBackendUnreachableBody(): {
+  error: { code: string; message: string };
+} {
+  return {
+    error: {
+      code: "BACKEND_UNREACHABLE",
+      message: "Backend Go tidak dapat dihubungi.",
+    },
+  };
+}
+
+// Body 413 per grup sesuai bentuk error domainnya: notes bersarang,
+// tutorial datar.
+export function goPayloadTooLargeBody(
+  group: GoGroup,
+): { error: { code: string; message: string } } | { error: string } {
+  if (group === "tutorial") return { error: "Payload terlalu besar" };
+  return {
+    error: {
+      code: "PAYLOAD_TOO_LARGE",
+      message: "Body permintaan terlalu besar.",
+    },
+  };
+}

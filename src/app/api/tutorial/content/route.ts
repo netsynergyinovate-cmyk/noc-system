@@ -1,4 +1,5 @@
 import { withApiSession } from "@/lib/api";
+import { goFlag, proxyGo } from "@/lib/go-proxy";
 import {
   getPageTipContent,
   getAllPageTipsContent,
@@ -9,6 +10,8 @@ import type { PageTipItem } from "@/lib/dashboard/page-tips-data";
 export const runtime = "nodejs";
 
 export function GET(request: Request) {
+  if (goFlag("tutorial"))
+    return proxyGo(request, "tutorial", "/api/tutorial/content");
   return withApiSession(request, async () => {
     const url = new URL(request.url);
     const pageParam = url.searchParams.get("page");
@@ -35,6 +38,8 @@ export function GET(request: Request) {
 }
 
 export function POST(request: Request) {
+  if (goFlag("tutorial"))
+    return proxyGo(request, "tutorial", "/api/tutorial/content");
   return withApiSession(request, async () => {
     let body: Partial<PageTipItem> = {};
     try {

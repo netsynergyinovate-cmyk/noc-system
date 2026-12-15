@@ -261,7 +261,9 @@ func RequestIDFromContext(ctx context.Context) string {
 // lewat ResponseController/Unwrap.
 type guardHeaderWriter struct {
 	http.ResponseWriter
-	requestID string
+	requestID     string
+	wroteInformal bool
+	wroteFinal    bool
 }
 
 func (w *guardHeaderWriter) forceHeaders() {
@@ -272,21 +274,42 @@ func (w *guardHeaderWriter) forceHeaders() {
 
 func (w *guardHeaderWriter) WriteHeader(status int) {
 	w.forceHeaders()
+	if isInformational(status) {
+		if !w.wroteFinal {
+			w.wroteInformal = true
+		}
+	} else {
+		w.wroteFinal = true
+	}
 	w.ResponseWriter.WriteHeader(status)
 }
 
 func (w *guardHeaderWriter) Write(p []byte) (int, error) {
 	w.forceHeaders()
+	// Write tanpa status final mengirim 200 implisit.
+	w.wroteFinal = true
 	return w.ResponseWriter.Write(p)
 }
 
 func (w *guardHeaderWriter) Flush() {
 	w.forceHeaders()
+	if w.wroteInformal && !w.wroteFinal {
+		// Baru status informal (1xx) yang terkirim: mendelegasikan Flush
+		// ke server nyata mengirim 200 implisit final, sehingga
+		// WriteHeader final handler sesudahnya superfluous dan status
+		// klien menyimpang dari status yang dicatat audit. Cukup kunci
+		// header guard; status final masih boleh datang sesudahnya.
+		return
+	}
+	// Flush tanpa status apa pun mengirim 200 implisit final; sesudah
+	// final ia mendorong body yang sudah tertulis.
+	w.wroteFinal = true
 	_ = http.NewResponseController(w.ResponseWriter).Flush()
 }
 
 func (w *guardHeaderWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	w.forceHeaders()
+	w.wroteFinal = true
 	return http.NewResponseController(w.ResponseWriter).Hijack()
 }
 

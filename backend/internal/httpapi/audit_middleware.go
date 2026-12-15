@@ -209,12 +209,22 @@ func (w *auditStatusWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 }
 
 func (w *auditStatusWriter) Flush() {
-	if !w.wroteFinal && !w.wroteInformal {
+	if w.wroteInformal && !w.wroteFinal {
+		// Baru status informal (1xx) yang terkirim: mendelegasikan Flush
+		// ke server nyata mengirim 200 implisit final, sehingga
+		// WriteHeader final handler sesudahnya superfluous dan status
+		// klien menyimpang dari status final yang menentukan audit.
+		// Cukup kunci header guard di writer bawah (bila ada) tanpa
+		// delegasi; status final masih boleh datang sesudahnya.
+		if guard, ok := w.ResponseWriter.(interface{ forceHeaders() }); ok {
+			guard.forceHeaders()
+		}
+		return
+	}
+	if !w.wroteFinal {
 		// Flush tanpa status apa pun mengirim 200 implisit.
 		w.WriteHeader(http.StatusOK)
 	}
-	// Sesudah 1xx, Flush hanya mendorong status informal itu; status
-	// final masih boleh datang sesudahnya.
 	_ = http.NewResponseController(w.ResponseWriter).Flush()
 }
 

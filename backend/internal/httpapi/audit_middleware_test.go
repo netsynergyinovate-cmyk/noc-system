@@ -521,6 +521,107 @@ func TestAuditInformationalStatusForwarded(t *testing.T) {
 	}
 }
 
+// TestAuditFlushAfterInformationalRealServer adalah regresi server nyata:
+// Flush sesudah 103 tidak boleh mengirim 200 implisit final (yang membuat
+// WriteHeader final handler superfluous dan status klien menyimpang dari
+// audit). httptest.Recorder tidak menangkap ini; hanya server sungguhan.
+func TestAuditFlushAfterInformationalRealServer(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		finalStatus int
+		body        string
+		wantEntries int
+	}{
+		{"103 flush 422 tanpa audit", http.StatusUnprocessableEntity, `{"error":"validasi"}`, 0},
+		{"103 flush 201 audit status final", http.StatusCreated, "dibuat", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			recorder := &fakeRecorder{}
+			guard := guardWithRecorder(t, recorder)
+			handler := guard.RequireSession()(guard.WithAudit(AuditOptions{Action: "x.y"})(
+				http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					w.WriteHeader(http.StatusEarlyHints)
+					w.Header().Set("Cache-Control", "public") // kalah dari guard
+					if err := http.NewResponseController(w).Flush(); err != nil {
+						t.Errorf("flush sesudah 103: %v", err)
+					}
+					w.WriteHeader(tc.finalStatus)
+					_, _ = w.Write([]byte(tc.body))
+				})))
+			srv := httptest.NewServer(handler)
+			req, err := http.NewRequest(http.MethodPost, srv.URL+"/x", nil)
+			if err != nil {
+				srv.Close()
+				t.Fatal(err)
+			}
+			for k, v := range sessionHeaders() {
+				req.Header.Set(k, v)
+			}
+			resp, err := srv.Client().Do(req)
+			if err != nil {
+				srv.Close()
+				t.Fatal(err)
+			}
+			body, err := io.ReadAll(resp.Body)
+			_ = resp.Body.Close()
+			// Close menunggu handler selesai, jadi entries audit aman dibaca.
+			srv.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if resp.StatusCode != tc.finalStatus || string(body) != tc.body {
+				t.Errorf("klien menerima %d %q, want %d %q utuh",
+					resp.StatusCode, body, tc.finalStatus, tc.body)
+			}
+			if resp.Header.Get("Cache-Control") != "private, no-store" ||
+				!uuidPattern.MatchString(resp.Header.Get("X-Request-Id")) {
+				t.Errorf("header guard di kawat: %v", resp.Header)
+			}
+			if len(recorder.entries) != tc.wantEntries {
+				t.Errorf("entries=%d, want %d (audit berdasarkan status final %d)",
+					len(recorder.entries), tc.wantEntries, tc.finalStatus)
+			}
+			if tc.wantEntries == 1 && recorder.entries[0].Action != "x.y" {
+				t.Errorf("entry audit = %+v", recorder.entries[0])
+			}
+		})
+	}
+	// Jalur guard saja (tanpa audit): guardHeaderWriter.Flush sesudah 103
+	// juga tidak boleh mengunci 200 implisit.
+	recorder := &fakeRecorder{}
+	guard := guardWithRecorder(t, recorder)
+	handler := guard.RequireSession()(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusEarlyHints)
+		w.(http.Flusher).Flush()
+		w.WriteHeader(http.StatusUnprocessableEntity)
+		_, _ = w.Write([]byte("guard-saja"))
+	}))
+	srv := httptest.NewServer(handler)
+	req, err := http.NewRequest(http.MethodPost, srv.URL+"/x", nil)
+	if err != nil {
+		srv.Close()
+		t.Fatal(err)
+	}
+	for k, v := range sessionHeaders() {
+		req.Header.Set(k, v)
+	}
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		srv.Close()
+		t.Fatal(err)
+	}
+	body, err := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	srv.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusUnprocessableEntity || string(body) != "guard-saja" {
+		t.Errorf("guard saja: klien menerima %d %q, want 422 %q",
+			resp.StatusCode, body, "guard-saja")
+	}
+}
+
 func TestAnnotateAuditCopiesDetail(t *testing.T) {
 	recorder := &fakeRecorder{}
 	guard := guardWithRecorder(t, recorder)

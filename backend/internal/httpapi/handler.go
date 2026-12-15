@@ -152,6 +152,12 @@ type Options struct {
 	// Tutorial melayani tutorial/content 2 (Batch 2). Kosong berarti
 	// rute itu tidak terdaftar.
 	Tutorial TutorialStore
+	// Thresholds melayani thresholds 3 (Batch 3). Kosong berarti rute
+	// itu tidak terdaftar.
+	Thresholds ThresholdsStore
+	// FeatureMarkers melayani feature-markers 5 (Batch 3). Kosong
+	// berarti rute itu tidak terdaftar.
+	FeatureMarkers FeatureMarkersStore
 	// Now adalah jam untuk jawaban yang memuat waktu (nextRunAt pada endpoint
 	// billing). Bawaannya time.Now; tes mengisinya agar jawabannya tetap. Pemeriksaan
 	// tiket tetap memakai jam sistem.
@@ -230,6 +236,21 @@ func NewHandler(opts Options) http.Handler {
 			registerTutorial(mux, opts)
 		} else if opts.Logger != nil {
 			opts.Logger.Warn("rute tutorial Batch 2 tidak didaftarkan: guard kosong")
+		}
+	}
+	// Batch 3 Jalur A: pola sama per domain.
+	if opts.Thresholds != nil {
+		if opts.Guard != nil {
+			registerThresholds(mux, opts)
+		} else if opts.Logger != nil {
+			opts.Logger.Warn("rute thresholds Batch 3 tidak didaftarkan: guard kosong")
+		}
+	}
+	if opts.FeatureMarkers != nil {
+		if opts.Guard != nil {
+			registerFeatureMarkers(mux, opts)
+		} else if opts.Logger != nil {
+			opts.Logger.Warn("rute feature-markers Batch 3 tidak didaftarkan: guard kosong")
 		}
 	}
 

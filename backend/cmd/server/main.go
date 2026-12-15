@@ -212,6 +212,8 @@ func run() error {
 		// secret/origin); backend tetap jalan.
 		apiOptions.Notes = store.NewNotesStore(pool)
 		apiOptions.Tutorial = store.NewTutorialStore(pool, httpapi.TutorialRegistry())
+		apiOptions.Thresholds = store.NewThresholdsStore(pool)
+		apiOptions.FeatureMarkers = store.NewFeatureMarkersStore(pool)
 		if guard, err := httpapi.NewGuard(httpapi.GuardConfig{
 			Store:     store.NewGuardStore(pool),
 			Audit:     audit.NewPGRecorder(pool),
@@ -223,7 +225,7 @@ func run() error {
 				"errorClass", fmt.Sprintf("%T", err))
 		} else {
 			apiOptions.Guard = guard
-			logger.Info("guard mutasi Go siap; rute Batch 2 notes/tutorial terdaftar, flag Next GO_NOTES/GO_TUTORIAL yang menentukan")
+			logger.Info("guard mutasi Go siap; rute Batch 2 notes/tutorial + Batch 3 thresholds/feature-markers terdaftar, flag Next GO_NOTES/GO_TUTORIAL/GO_THRESHOLDS/GO_FEATURE_MARKERS yang menentukan")
 		}
 		// Diagnosa pelanggan 100% Go: worker, trigger otomatis, dan API. Next.js
 		// hanya menampilkan hasil dari tabel diagnostic_runs/diagnostic_findings.

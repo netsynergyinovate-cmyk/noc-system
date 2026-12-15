@@ -142,10 +142,16 @@ type Options struct {
 	Fase1 *fase1.Service
 	// Auth melayani endpoint autentikasi native JWT (/api/v1/auth/login, logout, me).
 	Auth *AuthAPI
-	// Guard adalah fondasi mutasi Go (Batch 1): dikonstruksi di cmd/server
-	// bila konfigurasi valid, tetapi NewHandler sengaja mengabaikannya —
-	// belum ada rute yang memakainya pada batch ini.
+	// Guard adalah fondasi mutasi Go (Batch 1). Batch 2 memakainya untuk
+	// rute notes/admin/tutorial Jalur A; rute domain hanya terdaftar bila
+	// Guard dan store domain itu sama-sama terisi.
 	Guard *Guard
+	// Notes melayani notes 5 + admin/notes 2 (Batch 2). Kosong berarti
+	// rute itu tidak terdaftar.
+	Notes NotesStore
+	// Tutorial melayani tutorial/content 2 (Batch 2). Kosong berarti
+	// rute itu tidak terdaftar.
+	Tutorial TutorialStore
 	// Now adalah jam untuk jawaban yang memuat waktu (nextRunAt pada endpoint
 	// billing). Bawaannya time.Now; tes mengisinya agar jawabannya tetap. Pemeriksaan
 	// tiket tetap memakai jam sistem.
@@ -207,6 +213,24 @@ func NewHandler(opts Options) http.Handler {
 
 	if opts.Verifier != nil && opts.Fase1 != nil {
 		registerFase1(mux, opts)
+	}
+
+	// Batch 2 pilot Jalur A: per domain terpisah, hanya bila guard dan
+	// store domain itu terisi. Store tanpa guard tidak pernah dilayani
+	// tanpa auth: rute absen + peringatan satu baris.
+	if opts.Notes != nil {
+		if opts.Guard != nil {
+			registerNotes(mux, opts)
+		} else if opts.Logger != nil {
+			opts.Logger.Warn("rute notes Batch 2 tidak didaftarkan: guard kosong")
+		}
+	}
+	if opts.Tutorial != nil {
+		if opts.Guard != nil {
+			registerTutorial(mux, opts)
+		} else if opts.Logger != nil {
+			opts.Logger.Warn("rute tutorial Batch 2 tidak didaftarkan: guard kosong")
+		}
 	}
 
 	if opts.Data != nil && opts.Verifier != nil {

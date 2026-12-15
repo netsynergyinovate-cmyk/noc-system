@@ -349,4 +349,28 @@ func TestSanitizeTarget(t *testing.T) {
 	if got := SanitizeTarget("/router/42"); got != "/router/42" {
 		t.Errorf("target aman berubah: %q", got)
 	}
+	// Path sumber daya ber-UUID (target audit Batch 2) lolos apa adanya,
+	// sama seperti pathname yang disimpan Next.
+	uuidTarget := "/api/admin/notes/11111111-1111-4111-8111-111111111111"
+	if got := SanitizeTarget(uuidTarget); got != uuidTarget {
+		t.Errorf("target UUID = %q, want %q", got, uuidTarget)
+	}
+	// Segmen token panjang bukan UUID tetap diredaksi walau di tengah path.
+	if got := SanitizeTarget("/api/notes/" + strings.Repeat("a", 40) + "/x"); got != Redacted {
+		t.Errorf("target token tengah = %q, want [REDACTED]", got)
+	}
+	if got := SanitizeTarget("https://user:pass@host/api/notes"); got != Redacted {
+		t.Errorf("target kredensial URL = %q, want [REDACTED]", got)
+	}
+	// Token 41 karakter ber-"/" dibelah dua segmen 20/20 tetap
+	// teredaksi (regresi pelemahan per-segmen Batch 2): pemeriksaan
+	// gabungan, hanya segmen UUID persis yang dikecualikan.
+	splitToken := "/x/" + strings.Repeat("a", 20) + "/" + strings.Repeat("b", 20)
+	if got := SanitizeTarget(splitToken); got != Redacted {
+		t.Errorf("target token dibelah segmen = %q, want [REDACTED]", got)
+	}
+	notesUUID := "/api/notes/11111111-1111-4111-8111-111111111111"
+	if got := SanitizeTarget(notesUUID); got != notesUUID {
+		t.Errorf("target notes UUID = %q, want %q", got, notesUUID)
+	}
 }

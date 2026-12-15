@@ -204,10 +204,14 @@ func run() error {
 		logger.Info("customers live status Go API aktif", "genieacs", cpeClient != nil)
 		userStore := store.NewUserStore(pool)
 		apiOptions.Auth = httpapi.NewAuthAPI(userStore)
-		// Fondasi mutasi Go (Batch 1): guard dikonstruksi sekarang agar
-		// JWT_SECRET/BETTER_AUTH_URL terbukti valid, tetapi belum ada rute
-		// yang memakainya. Gagal konstruksi hanya mematikan guard dengan
-		// peringatan (tanpa nilai secret/origin); backend tetap jalan.
+		// Fondasi mutasi Go (Batch 1) + rute Batch 2 pilot
+		// notes/admin/tutorial Jalur A. Flag Next GO_NOTES/GO_TUTORIAL
+		// (bawaan mati) yang menentukan trafik publik; rute Go sendiri
+		// selalu dilindungi guard yang sama. Gagal konstruksi guard
+		// hanya mematikan rute Batch 2 dengan peringatan (tanpa nilai
+		// secret/origin); backend tetap jalan.
+		apiOptions.Notes = store.NewNotesStore(pool)
+		apiOptions.Tutorial = store.NewTutorialStore(pool, httpapi.TutorialRegistry())
 		if guard, err := httpapi.NewGuard(httpapi.GuardConfig{
 			Store:     store.NewGuardStore(pool),
 			Audit:     audit.NewPGRecorder(pool),
@@ -219,7 +223,7 @@ func run() error {
 				"errorClass", fmt.Sprintf("%T", err))
 		} else {
 			apiOptions.Guard = guard
-			logger.Info("fondasi guard mutasi Go siap (belum dipakai rute)")
+			logger.Info("guard mutasi Go siap; rute Batch 2 notes/tutorial terdaftar, flag Next GO_NOTES/GO_TUTORIAL yang menentukan")
 		}
 		// Diagnosa pelanggan 100% Go: worker, trigger otomatis, dan API. Next.js
 		// hanya menampilkan hasil dari tabel diagnostic_runs/diagnostic_findings.

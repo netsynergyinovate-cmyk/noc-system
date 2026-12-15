@@ -214,3 +214,38 @@ func TestLoadSyslogSourceMapAndRetention(t *testing.T) {
 		t.Error("SYSLOG_RETENTION_DAYS 0 diterima")
 	}
 }
+
+func TestLoadGuardFoundationEnv(t *testing.T) {
+	// Kosong: Load tetap berhasil, guard yang nanti dimatikan di main.
+	cfg, err := Load(envFrom(nil))
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if cfg.JWTSecret != "" || cfg.AppOrigin != "" {
+		t.Errorf("JWTSecret/AppOrigin = %q/%q, want kosong", cfg.JWTSecret, cfg.AppOrigin)
+	}
+
+	// JWT_SECRET di-trim; BETTER_AUTH_URL mentah apa adanya (termasuk spasi
+	// dan path) karena normalisasi adalah tugas guard.
+	cfg, err = Load(envFrom(map[string]string{
+		"JWT_SECRET":      "  rahasia-uji  ",
+		"BETTER_AUTH_URL": " https://noc.example.test:8443/app ",
+	}))
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if cfg.JWTSecret != "rahasia-uji" {
+		t.Errorf("JWTSecret = %q, want ter-trim", cfg.JWTSecret)
+	}
+	if cfg.AppOrigin != " https://noc.example.test:8443/app " {
+		t.Errorf("AppOrigin = %q, want mentah", cfg.AppOrigin)
+	}
+
+	// Nilai tidak valid pun tidak membuat Load error.
+	if _, err := Load(envFrom(map[string]string{
+		"JWT_SECRET":      "pendek",
+		"BETTER_AUTH_URL": "bukan url sama sekali",
+	})); err != nil {
+		t.Errorf("Load() error = %v, want nil untuk env fondasi guard", err)
+	}
+}

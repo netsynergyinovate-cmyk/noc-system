@@ -37,6 +37,8 @@ services:
       DATABASE_URL: postgresql://starter:starter_password@postgres:5432/starter
       BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:-noc-system-secure-auth-secret-32-chars}
       BETTER_AUTH_URL: ${BETTER_AUTH_URL:-http://localhost:3001}
+      # JWT sesi: sama dengan backend (guard mutasi Go). Kosong = tidak diisi.
+      JWT_SECRET: ${JWT_SECRET:-}
       DEVICE_SECRET: ${DEVICE_SECRET:-noc-device-secret-key-32chars-ok}
       DASHBOARD_DATA: ${DASHBOARD_DATA:-live}
       DATA_MODE: ${DATA_MODE:-nyata}
@@ -94,6 +96,12 @@ services:
       DATABASE_URL: postgresql://starter:starter_password@postgres:5432/starter
       REALTIME_TOKEN_SECRET: ${REALTIME_TOKEN_SECRET:?isi REALTIME_TOKEN_SECRET di file .env}
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:3001,http://localhost:3000}
+      # Origin aplikasi untuk guard mutasi Go. Default kosong: bila
+      # BETTER_AUTH_URL tidak diisi, perilaku lama backend (effectiveHTTPS
+      # dan redirect frontend) tidak berubah; guard mutasi Go nonaktif.
+      BETTER_AUTH_URL: ${BETTER_AUTH_URL:-}
+      # JWT sesi yang sama dengan app, untuk guard mutasi Go.
+      JWT_SECRET: ${JWT_SECRET:-}
       # Kunci yang sama dengan aplikasi: membuka kata sandi router terenkripsi di database.
       DEVICE_SECRET: ${DEVICE_SECRET:-noc-device-secret-key-32chars-ok}
       DASHBOARD_DATA: ${DASHBOARD_DATA:-live}

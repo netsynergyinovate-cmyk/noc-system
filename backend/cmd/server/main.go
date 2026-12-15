@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"noc-isp/backend/internal/archive"
+	"noc-isp/backend/internal/audit"
 	"noc-isp/backend/internal/auth"
 	"noc-isp/backend/internal/billing"
 	"noc-isp/backend/internal/collector"
@@ -203,6 +204,23 @@ func run() error {
 		logger.Info("customers live status Go API aktif", "genieacs", cpeClient != nil)
 		userStore := store.NewUserStore(pool)
 		apiOptions.Auth = httpapi.NewAuthAPI(userStore)
+		// Fondasi mutasi Go (Batch 1): guard dikonstruksi sekarang agar
+		// JWT_SECRET/BETTER_AUTH_URL terbukti valid, tetapi belum ada rute
+		// yang memakainya. Gagal konstruksi hanya mematikan guard dengan
+		// peringatan (tanpa nilai secret/origin); backend tetap jalan.
+		if guard, err := httpapi.NewGuard(httpapi.GuardConfig{
+			Store:     store.NewGuardStore(pool),
+			Audit:     audit.NewPGRecorder(pool),
+			JWTSecret: cfg.JWTSecret,
+			AppOrigin: cfg.AppOrigin,
+			Logger:    logger,
+		}); err != nil {
+			logger.Warn("fondasi guard mutasi Go dimatikan: konfigurasi tidak valid",
+				"errorClass", fmt.Sprintf("%T", err))
+		} else {
+			apiOptions.Guard = guard
+			logger.Info("fondasi guard mutasi Go siap (belum dipakai rute)")
+		}
 		// Diagnosa pelanggan 100% Go: worker, trigger otomatis, dan API. Next.js
 		// hanya menampilkan hasil dari tabel diagnostic_runs/diagnostic_findings.
 		if apiOptions.Routers != nil {

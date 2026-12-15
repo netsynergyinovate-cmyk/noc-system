@@ -142,6 +142,10 @@ type Options struct {
 	Fase1 *fase1.Service
 	// Auth melayani endpoint autentikasi native JWT (/api/v1/auth/login, logout, me).
 	Auth *AuthAPI
+	// Guard adalah fondasi mutasi Go (Batch 1): dikonstruksi di cmd/server
+	// bila konfigurasi valid, tetapi NewHandler sengaja mengabaikannya —
+	// belum ada rute yang memakainya pada batch ini.
+	Guard *Guard
 	// Now adalah jam untuk jawaban yang memuat waktu (nextRunAt pada endpoint
 	// billing). Bawaannya time.Now; tes mengisinya agar jawabannya tetap. Pemeriksaan
 	// tiket tetap memakai jam sistem.

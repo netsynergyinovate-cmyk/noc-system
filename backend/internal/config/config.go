@@ -69,6 +69,15 @@ type Config struct {
 	// Kosong berarti polling router dari database dimatikan.
 	DeviceSecret string
 
+	// JWTSecret adalah JWT_SECRET yang sama dengan aplikasi Next.js, untuk
+	// verifikasi JWT sesi fondasi mutasi Go. Sudah di-trim; kosong berarti
+	// guard mutasi tidak dikonstruksi (backend tetap jalan).
+	JWTSecret string
+	// AppOrigin adalah BETTER_AUTH_URL mentah apa adanya (belum
+	// dinormalisasi/divalidasi); guard yang menormalisasikannya menjadi
+	// origin, dan kegagalannya hanya mematikan guard, bukan backend.
+	AppOrigin string
+
 	// DashboardMode dibaca dari DASHBOARD_DATA: "demo" (bawaan) atau "live".
 	DashboardMode string
 	// Mikrotik dan OLT nil bila variabel perangkatnya tidak disetel sama sekali.
@@ -236,6 +245,10 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 
 	return Config{
+		// Fondasi mutasi: Load tidak pernah error karenanya. JWT_SECRET
+		// di-trim seperti pembacaan secret lain; BETTER_AUTH_URL mentah.
+		JWTSecret:        strings.TrimSpace(getenv("JWT_SECRET")),
+		AppOrigin:        getenv("BETTER_AUTH_URL"),
 		DeviceSecret:     deviceSecret,
 		DashboardMode:    mode,
 		Mikrotik:         mikrotik,

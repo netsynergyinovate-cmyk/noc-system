@@ -94,6 +94,8 @@ services:
       DATABASE_URL: postgresql://starter:starter_password@postgres:5432/starter
       REALTIME_TOKEN_SECRET: ${REALTIME_TOKEN_SECRET:?isi REALTIME_TOKEN_SECRET di file .env}
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:3001,http://localhost:3000}
+      # Origin aplikasi untuk guard mutasi Go: sama persis dengan app.
+      BETTER_AUTH_URL: ${BETTER_AUTH_URL:-http://localhost:3001}
       # Kunci yang sama dengan aplikasi: membuka kata sandi router terenkripsi di database.
       DEVICE_SECRET: ${DEVICE_SECRET:-noc-device-secret-key-32chars-ok}
       DASHBOARD_DATA: ${DASHBOARD_DATA:-live}

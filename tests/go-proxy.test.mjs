@@ -1,0 +1,199 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+
+const core = await import("../src/lib/go-proxy-core.ts");
+const read = (p) => readFileSync(new URL(p, import.meta.url), "utf8");
+
+test('flag hanya menyala untuk nilai persis "1" (fail-closed)', () => {
+  assert.equal(core.goFlagEnabled("1"), true);
+  for (const v of [undefined, "", "0", "true", "yes", " 1", "1 ", "01"])
+    assert.equal(core.goFlagEnabled(v), false, JSON.stringify(v));
+});
+
+test("peta grup -> nama flag env + cap body", () => {
+  assert.deepEqual(core.GO_GROUPS, {
+    notes: "GO_NOTES",
+    tutorial: "GO_TUTORIAL",
+  });
+  assert.equal(core.GO_BODY_CAPS.notes, 128 * 1024);
+  assert.equal(core.GO_BODY_CAPS.tutorial, 256 * 1024);
+});
+
+test("URL tujuan: path konstanta + query mentah tidak mengubah host/path", () => {
+  assert.equal(
+    core.buildGoUrl(
+      "http://backend:8080/",
+      "/api/notes",
+      "https://noc.example.test/api/notes?limit=2&x=%2e%2e%2fadmin",
+    ),
+    "http://backend:8080/api/notes?limit=2&x=%2e%2e%2fadmin",
+  );
+  assert.equal(
+    core.buildGoUrl(
+      "http://backend:8080",
+      "/api/notes/abc%2Fdef",
+      "https://noc.example.test/api/notes/abc%2Fdef",
+    ),
+    "http://backend:8080/api/notes/abc%2Fdef",
+  );
+  // Fragment tidak ikut.
+  assert.equal(
+    core.buildGoUrl(
+      "http://backend:8080",
+      "/api/tutorial/content",
+      "https://noc.example.test/api/tutorial/content?page=/app#frag",
+    ),
+    "http://backend:8080/api/tutorial/content?page=/app",
+  );
+});
+
+test("allowlist header request: kredensial lolos, hop-by-hop dibuang", () => {
+  const out = core.filterGoRequestHeaders([
+    ["Authorization", "Bearer noc_x"],
+    ["Cookie", "noc_token=abc"],
+    ["Origin", "https://noc.example.test"],
+    ["Sec-Fetch-Site", "same-origin"],
+    ["Content-Type", "application/json"],
+    ["Accept", "application/json"],
+    ["Connection", "keep-alive"],
+    ["X-Request-Id", "klien"],
+    ["Host", "jahat.example.test"],
+    ["Content-Length", "999"],
+  ]);
+  assert.deepEqual(Object.keys(out).sort(), [
+    "accept",
+    "authorization",
+    "content-type",
+    "cookie",
+    "origin",
+    "sec-fetch-site",
+  ]);
+});
+
+test("allowlist header respons: location/x-request-id lolos, set-cookie dibuang", () => {
+  const out = core.filterGoResponseHeaders([
+    ["Content-Type", "application/json"],
+    ["Location", "/api/notes/abc"],
+    ["Cache-Control", "private, no-store"],
+    ["X-Request-Id", "req-1"],
+    ["Allow", "GET, HEAD"],
+    ["Set-Cookie", "noc_token=jahat"],
+    ["Connection", "close"],
+  ]);
+  assert.equal(out.location, "/api/notes/abc");
+  assert.equal(out["x-request-id"], "req-1");
+  assert.equal(out["set-cookie"], undefined);
+  assert.equal(out.connection, undefined);
+});
+
+test("502 body/log tanpa query atau secret", () => {
+  assert.deepEqual(core.goBackendUnreachableBody(), {
+    error: {
+      code: "BACKEND_UNREACHABLE",
+      message: "Backend Go tidak dapat dihubungi.",
+    },
+  });
+  assert.equal(
+    core.goProxyFailureLogLine("notes", "/api/notes", "timeout"),
+    "[go-proxy] 502 grup=notes path=/api/notes kelas=timeout",
+  );
+  assert.equal(
+    core.goProxyFailureLogLine("tutorial", "/api/tutorial/content", 307),
+    "[go-proxy] 502 grup=tutorial path=/api/tutorial/content status=307",
+  );
+});
+
+test("413 per grup sesuai bentuk error domain", () => {
+  assert.deepEqual(core.goPayloadTooLargeBody("notes"), {
+    error: {
+      code: "PAYLOAD_TOO_LARGE",
+      message: "Body permintaan terlalu besar.",
+    },
+  });
+  assert.deepEqual(core.goPayloadTooLargeBody("tutorial"), {
+    error: "Payload terlalu besar",
+  });
+});
+
+test("proxy membaca flag literal per grup dan timeout 12 detik", () => {
+  const src = read("../src/lib/go-proxy.ts");
+  assert.match(src, /process\.env\.GO_NOTES/);
+  assert.match(src, /process\.env\.GO_TUTORIAL/);
+  assert.match(src, /AbortSignal\.timeout\(12_000\)/);
+  assert.match(src, /redirect: "manual"/);
+});
+
+test("route memasang flag sebelum guard legacy", () => {
+  const notes = read("../src/app/api/notes/route.ts");
+  assert.ok(
+    notes.indexOf('goFlag("notes")') < notes.indexOf("return withApiSession"),
+    "flag notes sebelum guard",
+  );
+  const tutorial = read("../src/app/api/tutorial/content/route.ts");
+  assert.ok(
+    tutorial.indexOf('goFlag("tutorial")') <
+      tutorial.indexOf("return withApiSession"),
+    "flag tutorial sebelum guard",
+  );
+});
+
+test("id dot-segment tidak menormalisasi path tujuan proxy", () => {
+  // %2E tunggal pun dinormalisasi parser URL/fetch, jadi titik harus
+  // %252E agar segmen utuh sampai Go (lalu 422 UUID di sana).
+  for (const [id, segment] of [
+    [".", "%252E"],
+    ["..", "%252E%252E"],
+    ["a/b", "a%2Fb"],
+    [
+      "11111111-1111-4111-8111-111111111111",
+      "11111111-1111-4111-8111-111111111111",
+    ],
+  ]) {
+    assert.equal(core.encodeGoPathSegment(id), segment, id);
+    const url = core.buildGoUrl(
+      "http://backend:8080",
+      `/api/notes/${core.encodeGoPathSegment(id)}`,
+      "https://noc.example.test/api/notes/x",
+    );
+    assert.equal(new URL(url).pathname, `/api/notes/${segment}`, id);
+  }
+  for (const route of [
+    "../src/app/api/notes/[id]/route.ts",
+    "../src/app/api/admin/notes/[id]/route.ts",
+  ]) {
+    const src = read(route);
+    assert.match(src, /encodeGoPathSegment\(\(await context\.params\)\.id\)/);
+    assert.doesNotMatch(
+      src,
+      /encodeURIComponent\(\(await context\.params\)\.id\)/,
+    );
+  }
+});
+
+test("baca body proxy: cap, isi utuh, dan timeout slow-drip", async () => {
+  assert.equal(core.GO_BODY_READ_TIMEOUT_MS, 12_000);
+  const streamOf = (chunks) =>
+    new ReadableStream({
+      start(controller) {
+        for (const chunk of chunks) controller.enqueue(chunk);
+        controller.close();
+      },
+    });
+  const enc = new TextEncoder();
+  assert.deepEqual(
+    await core.readBodyCapped(
+      streamOf([enc.encode("ha"), enc.encode("lo")]),
+      10,
+    ),
+    enc.encode("halo"),
+  );
+  assert.equal(
+    await core.readBodyCapped(streamOf([enc.encode("123456")]), 5),
+    null,
+  );
+  assert.deepEqual(await core.readBodyCapped(null, 5), new Uint8Array(0));
+  // Stream yang tidak pernah mengirim: dibatalkan timeout, bukan digantung.
+  const drip = new ReadableStream({ pull() {} });
+  await assert.rejects(core.readBodyCapped(drip, 1024, 20), /timeout/);
+});

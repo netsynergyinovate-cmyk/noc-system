@@ -1,0 +1,106 @@
+import "server-only";
+import { env } from "@/lib/env";
+import {
+  buildGoUrl,
+  filterGoRequestHeaders,
+  filterGoResponseHeaders,
+  GO_BODY_CAPS,
+  goBackendUnreachableBody,
+  goFlagEnabled,
+  goPayloadTooLargeBody,
+  goProxyFailureLogLine,
+  readBodyCapped,
+  type GoGroup,
+} from "@/lib/go-proxy-core";
+
+// Proxy mutasi Batch 2: dipanggil dari route lama SEBELUM guard Next
+// bila flag grup menyala. Kredensial asli diteruskan allowlist ke Go
+// Jalur A path sama dan guard Go yang memutuskan auth (api-key, sesi,
+// origin, permission, banned/role dari DB). Status sah Go diteruskan
+// apa adanya; 502 hanya gagal backend/konfigurasi, tanpa fallback ke
+// legacy. Flag mati = handler legacy utuh (rollback: matikan + restart).
+
+// Flag per grup dibaca literal agar tidak ter-inline saat build; hanya
+// nilai persis "1" yang menyalakan (fail-closed, patch inert tanpa flag).
+export function goFlag(group: GoGroup): boolean {
+  switch (group) {
+    case "notes":
+      return goFlagEnabled(process.env.GO_NOTES);
+    case "tutorial":
+      return goFlagEnabled(process.env.GO_TUTORIAL);
+  }
+}
+
+function backendUnreachable(
+  group: GoGroup,
+  path: string,
+  failure: number | string,
+): Response {
+  console.error(goProxyFailureLogLine(group, path, failure));
+  return Response.json(goBackendUnreachableBody(), {
+    status: 502,
+    headers: { "Cache-Control": "private, no-store" },
+  });
+}
+
+export async function proxyGo(
+  request: Request,
+  group: GoGroup,
+  path: string,
+): Promise<Response> {
+  if (!env.BACKEND_INTERNAL_URL) {
+    return backendUnreachable(group, path, "konfigurasi");
+  }
+  // Body hanya untuk POST/PATCH; GET/DELETE body dibuang (legacy
+  // mengabaikannya; fetch GET berbody melempar).
+  let body: Uint8Array<ArrayBuffer> | undefined;
+  if (request.method === "POST" || request.method === "PATCH") {
+    const read = await readBodyCapped(request.body, GO_BODY_CAPS[group]).catch(
+      () => undefined,
+    );
+    if (read === undefined) return backendUnreachable(group, path, "body");
+    if (read === null) {
+      return Response.json(goPayloadTooLargeBody(group), {
+        status: 413,
+        headers: { "Cache-Control": "private, no-store" },
+      });
+    }
+    if (read.byteLength > 0) body = read;
+  }
+  let res: Response;
+  try {
+    res = await fetch(buildGoUrl(env.BACKEND_INTERNAL_URL, path, request.url), {
+      method: request.method,
+      headers: filterGoRequestHeaders(request.headers),
+      body,
+      cache: "no-store",
+      // Path konstanta yang benar tidak pernah me-redirect; 3xx berarti
+      // alamat backend salah konfigurasi dan dipetakan ke 502, bukan
+      // diikuti (kredensial tidak diteruskan ke tujuan redirect).
+      redirect: "manual",
+      signal: AbortSignal.timeout(12_000),
+    });
+  } catch (err) {
+    // Hanya kelas kegagalan yang dicatat; pesan error bisa memuat URL.
+    const kelas =
+      err instanceof Error && err.name === "TimeoutError" ? "timeout" : "fetch";
+    return backendUnreachable(group, path, kelas);
+  }
+  if (res.status >= 300 && res.status < 400) {
+    return backendUnreachable(group, path, res.status);
+  }
+  const headers = filterGoResponseHeaders(res.headers);
+  // Status null-body dan HEAD: body harus null agar Response tidak
+  // melempar. Status lain diteruskan byte-per-byte apa adanya,
+  // termasuk 401/403/404/405/413/415/422/500 sah dari guard/handler Go.
+  if (request.method === "HEAD" || res.status === 204 || res.status === 304) {
+    return new Response(null, { status: res.status, headers });
+  }
+  let responseBody: ArrayBuffer;
+  try {
+    responseBody = await res.arrayBuffer();
+  } catch {
+    return backendUnreachable(group, path, "body");
+  }
+  return new Response(responseBody, { status: res.status, headers });
+}

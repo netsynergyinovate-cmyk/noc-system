@@ -55,6 +55,10 @@ services:
       DATA_MODE: nyata
       BACKEND_URL: ${BACKEND_URL:-http://localhost:8090}
       BACKEND_INTERNAL_URL: http://backend:8080
+      # Batch 2 pilot Go notes/tutorial: hanya "1" menyalakan proxy ke Go;
+      # kosong/lain = legacy Next (bawaan mati, rollback = kosongkan + restart app).
+      GO_NOTES: ${GO_NOTES:-}
+      GO_TUTORIAL: ${GO_TUTORIAL:-}
       GENIEACS_NBI_URL: http://genieacs:7557
       GENIEACS_URL: http://genieacs:7557
       # Domain publik untuk QR verifikasi invoice (mis. Tailscale Funnel); kosong = BETTER_AUTH_URL.

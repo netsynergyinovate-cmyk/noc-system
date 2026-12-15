@@ -29,6 +29,10 @@ export function goFlag(group: GoGroup): boolean {
       return goFlagEnabled(process.env.GO_NOTES);
     case "tutorial":
       return goFlagEnabled(process.env.GO_TUTORIAL);
+    case "thresholds":
+      return goFlagEnabled(process.env.GO_THRESHOLDS);
+    case "feature-markers":
+      return goFlagEnabled(process.env.GO_FEATURE_MARKERS);
   }
 }
 
@@ -52,10 +56,14 @@ export async function proxyGo(
   if (!env.BACKEND_INTERNAL_URL) {
     return backendUnreachable(group, path, "konfigurasi");
   }
-  // Body hanya untuk POST/PATCH; GET/DELETE body dibuang (legacy
+  // Body hanya untuk POST/PATCH/PUT; GET/DELETE body dibuang (legacy
   // mengabaikannya; fetch GET berbody melempar).
   let body: Uint8Array<ArrayBuffer> | undefined;
-  if (request.method === "POST" || request.method === "PATCH") {
+  if (
+    request.method === "POST" ||
+    request.method === "PATCH" ||
+    request.method === "PUT"
+  ) {
     const payloadTooLarge = () =>
       Response.json(goPayloadTooLargeBody(group), {
         status: 413,

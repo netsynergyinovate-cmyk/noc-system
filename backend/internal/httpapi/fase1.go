@@ -186,9 +186,16 @@ func writeFase1Error(w http.ResponseWriter, status int, code, message string) {
 }
 
 func writeFase1Validation(w http.ResponseWriter, details []validationDetail) {
+	writeValidationWithMessage(w, "Periksa kembali field yang dikirim.", details)
+}
+
+// writeValidationWithMessage sama dengan writeFase1Validation tetapi
+// pesan envelope dari pemanggil (Batch 3: pesan legacy
+// "Check the supplied fields.").
+func writeValidationWithMessage(w http.ResponseWriter, message string, details []validationDetail) {
 	var body fase1ErrorResponse
 	body.Error.Code = "VALIDATION_ERROR"
-	body.Error.Message = "Periksa kembali field yang dikirim."
+	body.Error.Message = message
 	body.Error.Details = details
 	writeFase1JSON(w, http.StatusUnprocessableEntity, body)
 }

@@ -1,4 +1,5 @@
 import { readJson, withApiSession } from "@/lib/api";
+import { goFlag, proxyGo } from "@/lib/go-proxy";
 import {
   createFeatureMarker,
   getFeatureMarkerStats,
@@ -12,6 +13,8 @@ import {
 export const runtime = "nodejs";
 
 export function GET(request: Request) {
+  if (goFlag("feature-markers"))
+    return proxyGo(request, "feature-markers", "/api/feature-markers");
   return withApiSession(request, async () => {
     const url = new URL(request.url);
     const query = listFeatureMarkersSchema.parse(
@@ -32,6 +35,8 @@ export function GET(request: Request) {
 }
 
 export function POST(request: Request) {
+  if (goFlag("feature-markers"))
+    return proxyGo(request, "feature-markers", "/api/feature-markers");
   return withApiSession(request, async (session) => {
     const body = await readJson(request);
     const input = createFeatureMarkerSchema.parse(body);

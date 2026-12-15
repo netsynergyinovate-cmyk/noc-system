@@ -6,12 +6,14 @@
 
 import { extractSearch } from "./fase1-proxy-core.ts";
 
-export type GoGroup = "notes" | "tutorial";
+export type GoGroup = "notes" | "tutorial" | "thresholds" | "feature-markers";
 
 // Nama flag env per grup (di Next saja; Go tidak membaca flag).
 export const GO_GROUPS: Record<GoGroup, string> = {
   notes: "GO_NOTES",
   tutorial: "GO_TUTORIAL",
+  thresholds: "GO_THRESHOLDS",
+  "feature-markers": "GO_FEATURE_MARKERS",
 };
 
 // Cap body per grup, ditegakkan di proxy sebelum buffering (proxy jalan
@@ -19,6 +21,8 @@ export const GO_GROUPS: Record<GoGroup, string> = {
 export const GO_BODY_CAPS: Record<GoGroup, number> = {
   notes: 128 * 1024,
   tutorial: 256 * 1024,
+  thresholds: 16 * 1024,
+  "feature-markers": 512 * 1024,
 };
 
 // Fail-closed: hanya "1" menyalakan; nilai lain/typo = jalur legacy.
@@ -178,8 +182,8 @@ export function goBackendUnreachableBody(): {
   };
 }
 
-// Body 413 per grup sesuai bentuk error domainnya: notes bersarang,
-// tutorial datar.
+// Body 413 per grup sesuai bentuk error domainnya: hanya tutorial
+// datar; notes/thresholds/feature-markers bersarang.
 export function goPayloadTooLargeBody(
   group: GoGroup,
 ): { error: { code: string; message: string } } | { error: string } {

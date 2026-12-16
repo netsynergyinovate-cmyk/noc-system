@@ -13,9 +13,16 @@ import {
   getInfrastructureList,
 } from "@/services/map-infrastructure.service";
 
+import { goFlag, proxyGo } from "@/lib/go-proxy";
 export const runtime = "nodejs";
 
 export async function GET(request: Request) {
+  if (goFlag("map-read"))
+    return proxyGo(
+      request,
+      "map-read",
+      "/api/map/infrastructure",
+    );
   return withApiSession(request, async () => {
     try {
       const url = new URL(request.url);

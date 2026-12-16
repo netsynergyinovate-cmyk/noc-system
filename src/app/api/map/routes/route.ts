@@ -3,9 +3,16 @@ import { withApiSession } from "@/lib/api";
 import { createRouteSchema } from "@/validators/route";
 import { createRoute, listRoutes } from "@/services/route.service";
 
+import { goFlag, proxyGo } from "@/lib/go-proxy";
 export const runtime = "nodejs";
 
 export async function GET(request: Request) {
+  if (goFlag("map-read"))
+    return proxyGo(
+      request,
+      "map-read",
+      "/api/map/routes",
+    );
   return withApiSession(request, async () => {
     try {
       const routes = await listRoutes();

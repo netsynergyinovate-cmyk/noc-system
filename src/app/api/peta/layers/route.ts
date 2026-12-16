@@ -3,6 +3,7 @@ import { MapDataAdapter } from "@/services/map/adapter";
 import { z } from "zod";
 import { layerFields } from "./schema";
 
+import { goFlag, proxyGo } from "@/lib/go-proxy";
 export const runtime = "nodejs";
 
 const createLayerSchema = z.object({
@@ -14,6 +15,12 @@ const createLayerSchema = z.object({
 });
 
 export function GET(request: Request) {
+  if (goFlag("peta-read"))
+    return proxyGo(
+      request,
+      "peta-read",
+      "/api/peta/layers",
+    );
   return withApiSession(request, async () => {
     const data = await MapDataAdapter.getLayers();
     return Response.json({ data }, { status: 200 });

@@ -3,6 +3,7 @@ import { withApiSession } from "@/lib/api";
 import { cableZoomQuerySchema } from "@/validators/cable-query";
 import { getCablesByZoom } from "@/services/cable-map.service";
 
+import { goFlag, proxyGo } from "@/lib/go-proxy";
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
@@ -12,6 +13,12 @@ export const runtime = "nodejs";
  * serta mendukung pembatasan batas koordinat viewport (Spatial Culling).
  */
 export async function GET(request: Request) {
+  if (goFlag("map-read"))
+    return proxyGo(
+      request,
+      "map-read",
+      "/api/map/cables/zoom",
+    );
   return withApiSession(request, async () => {
     try {
       const url = new URL(request.url);

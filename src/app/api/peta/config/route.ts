@@ -5,6 +5,7 @@ import {
   SNAP_TOLERANCE_M,
 } from "@/services/map/adapter";
 
+import { goFlag, proxyGo } from "@/lib/go-proxy";
 export const runtime = "nodejs";
 
 // Bawaan per penyedia; URL dapat ditimpa lewat NEXT_PUBLIC_TILE_URL / NEXT_PUBLIC_TILE_URL_STREETS.
@@ -53,6 +54,12 @@ const TILE_PRESETS = {
 type TileProvider = keyof typeof TILE_PRESETS;
 
 export function GET(request: Request) {
+  if (goFlag("peta-read"))
+    return proxyGo(
+      request,
+      "peta-read",
+      "/api/peta/config",
+    );
   return withApiSession(request, async () => {
     const requested = (process.env.NEXT_PUBLIC_TILE_PROVIDER || "google")
       .trim()

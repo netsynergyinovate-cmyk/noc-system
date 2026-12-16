@@ -1,6 +1,7 @@
 import { withApiSession } from "@/lib/api";
 import { getCompleteRealMapData } from "@/services/real-map-data.service";
 
+import { goFlag, proxyGo } from "@/lib/go-proxy";
 export const runtime = "nodejs";
 
 /**
@@ -10,6 +11,12 @@ export const runtime = "nodejs";
  * serta Metrik Telemetri dan Status Sumber Data PostgreSQL Live.
  */
 export function GET(request: Request) {
+  if (goFlag("map-read"))
+    return proxyGo(
+      request,
+      "map-read",
+      "/api/map/unified",
+    );
   return withApiSession(request, async () => {
     const url = new URL(request.url);
     const includeCables = url.searchParams.get("cables") !== "false";

@@ -181,6 +181,12 @@ type Options struct {
 	// berarti rute itu tidak terdaftar. Capture memakai Torch
 	// existing in-process; torch kosong = 409 pesan legacy.
 	CustomersWrite CustomersWriteStore
+	// MapRead melayani map baca 21 GET (Batch 8), PetaRead peta
+	// baca 6 GET (Batch 8). Kosong berarti rute grup itu tidak
+	// terdaftar; dua grup independen, flag Next GO_MAP_READ /
+	// GO_PETA_READ yang menentukan trafik publik.
+	MapRead  MapReadStore
+	PetaRead PetaReadStore
 	// Now adalah jam untuk jawaban yang memuat waktu (nextRunAt pada endpoint
 	// billing). Bawaannya time.Now; tes mengisinya agar jawabannya tetap. Pemeriksaan
 	// tiket tetap memakai jam sistem.
@@ -317,6 +323,21 @@ func NewHandler(opts Options) http.Handler {
 			registerCustomersWrite(mux, opts, readRegistered)
 		} else if opts.Logger != nil {
 			opts.Logger.Warn("rute customers-write Batch 7 tidak didaftarkan: guard kosong")
+		}
+	}
+
+	if opts.MapRead != nil {
+		if opts.Guard != nil {
+			registerMapRead(mux, opts)
+		} else if opts.Logger != nil {
+			opts.Logger.Warn("rute map-read Batch 8 tidak didaftarkan: guard kosong")
+		}
+	}
+	if opts.PetaRead != nil {
+		if opts.Guard != nil {
+			registerPetaRead(mux, opts)
+		} else if opts.Logger != nil {
+			opts.Logger.Warn("rute peta-read Batch 8 tidak didaftarkan: guard kosong")
 		}
 	}
 

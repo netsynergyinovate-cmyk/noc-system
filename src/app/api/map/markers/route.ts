@@ -4,9 +4,16 @@ import {
   type MapMarkersFilterOptions,
 } from "@/services/map-markers.service";
 
+import { goFlag, proxyGo } from "@/lib/go-proxy";
 export const runtime = "nodejs";
 
 export function GET(request: Request) {
+  if (goFlag("map-read"))
+    return proxyGo(
+      request,
+      "map-read",
+      "/api/map/markers",
+    );
   return withApiSession(request, async () => {
     const url = new URL(request.url);
     const typeParam = url.searchParams.get("type");

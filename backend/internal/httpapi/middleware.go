@@ -50,6 +50,48 @@ func (r *statusRecorder) Unwrap() http.ResponseWriter { return r.ResponseWriter 
 // potongan id (mis. username ber-%2F yang terdekode jadi "/") tidak
 // ikut tercatat sebagian.
 func logPath(path string) string {
+	// Batch 8: segmen {id} map/peta (PPPoE/nama perangkat PII)
+	// diredaksi; suffix hanya subrute dikenal, query tidak dilog.
+	for _, spec := range []struct {
+		prefix   string
+		literals []string
+		suffixes []string
+	}{
+		{"/api/map/customers/", []string{"viewport"},
+			[]string{"location"}},
+		{"/api/map/drawing-layers/", nil, nil},
+		{"/api/map/infrastructure/", nil, []string{"location"}},
+		{"/api/map/routes/", nil, []string{"tail"}},
+		{"/api/peta/customers/", nil, []string{"detail", "traffic"}},
+		{"/api/peta/devices/", nil, []string{"olt"}},
+	} {
+		rest, ok := strings.CutPrefix(path, spec.prefix)
+		if !ok || rest == "" {
+			continue
+		}
+		literal := false
+		for _, lit := range spec.literals {
+			if rest == lit {
+				literal = true
+			}
+		}
+		if literal {
+			return path
+		}
+		_, suffix, hasSuffix := strings.Cut(rest, "/")
+		if !hasSuffix {
+			return spec.prefix + "{id}"
+		}
+		if suffix == "" {
+			return spec.prefix + "{id}/"
+		}
+		for _, known := range spec.suffixes {
+			if strings.TrimSuffix(suffix, "/") == known {
+				return spec.prefix + "{id}/" + suffix
+			}
+		}
+		return spec.prefix + "{id}"
+	}
 	const prefix = "/api/customers/"
 	rest, ok := strings.CutPrefix(path, prefix)
 	if !ok || rest == "" {

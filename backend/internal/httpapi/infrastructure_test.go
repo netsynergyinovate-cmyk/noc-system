@@ -360,3 +360,36 @@ func TestInfrastructureMuxEdgesAndErrorHonest(t *testing.T) {
 		t.Errorf("create = %d %s", rec.Code, rec.Body)
 	}
 }
+
+// Id teks bebas ber-titik dari proxy (titik %2E tunggal) harus
+// terbaca PathValue persis "titik.satu" di detail/location/move/
+// delete; bentuk dobel-encode lama terbaca "%2E" literal.
+func TestInfrastructureDottedIDPathDecoding(t *testing.T) {
+	f := newInfraFixture(t)
+	if rec := f.do("GET", "/api/infrastructure/titik%2Esatu", "", "user-1"); rec.Code != 200 || f.store.detailID != "titik.satu" {
+		t.Errorf("detail titik = %d id=%q, want 200 titik.satu", rec.Code, f.store.detailID)
+	}
+	if rec := f.do("GET", "/api/infrastructure/titik%2Esatu/location", "", "user-1"); rec.Code != 200 || f.store.detailID != "titik.satu" {
+		t.Errorf("location titik = %d id=%q, want 200 titik.satu", rec.Code, f.store.detailID)
+	}
+	if rec := f.do("PATCH", "/api/infrastructure/titik%2Esatu",
+		`{"latitude":-2.64,"longitude":101.28}`, "user-1"); rec.Code != 200 || f.store.moveID != "titik.satu" {
+		t.Errorf("move titik = %d id=%q, want 200 titik.satu", rec.Code, f.store.moveID)
+	}
+	if rec := f.do("DELETE", "/api/infrastructure/titik%2Esatu", "", "user-1"); rec.Code != 200 || f.store.deletedID != "titik.satu" {
+		t.Errorf("delete titik = %d id=%q, want 200 titik.satu", rec.Code, f.store.deletedID)
+	}
+	// Id literal "%2E"/"%2E%2E" (proxy mengirim %252E...) tetap literal,
+	// dan "hierarchy.location" bukan rute hierarchy/location.
+	for target, want := range map[string]string{
+		"/api/infrastructure/%252E":                "%2E",
+		"/api/infrastructure/%252E%252E":           "%2E%2E",
+		"/api/infrastructure/hierarchy%2Elocation": "hierarchy.location",
+		"/api/infrastructure/%2E%2E%2Ftitik":       "../titik",
+		"/api/infrastructure/router-11111111-1111": "router-11111111-1111",
+	} {
+		if rec := f.do("GET", target, "", "user-1"); rec.Code != 200 || f.store.detailID != want {
+			t.Errorf("GET %s = %d id=%q, want 200 %q", target, rec.Code, f.store.detailID, want)
+		}
+	}
+}

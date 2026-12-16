@@ -222,6 +222,66 @@ test("id dot-segment tidak menormalisasi path tujuan proxy", () => {
   }
 });
 
+test("id infrastructure teks bebas ber-titik utuh sampai Go", () => {
+  // Blocker gerbang korpus Batch 5: id "titik.satu" dobel-encode
+  // terbaca Go "titik%2Esatu" (404/no-op). Encoder teks: titik %2E
+  // tunggal, Go PathValue men-decode balik persis id legacy.
+  for (const [id, segment] of [
+    ["titik.satu", "titik%2Esatu"],
+    ["...", "%2E%2E%2E"],
+    [".titik", "%2Etitik"],
+    ["titik.", "titik%2E"],
+    ["..titik", "%2E%2Etitik"],
+    ["titik..satu", "titik%2E%2Esatu"],
+    ["hierarchy.location", "hierarchy%2Elocation"],
+    // Id literal %2E/%2E%2E: "%" jadi %25, tidak bertabrakan id titik.
+    ["%2E", "%252E"],
+    ["%2E%2E", "%252E%252E"],
+    ["titik%persen", "titik%25persen"],
+    ["titik spasi", "titik%20spasi"],
+    ["a/b", "a%2Fb"],
+    // Traversal tetap satu segmen ter-encode, bukan naik ke induk.
+    ["../titik", "%2E%2E%2Ftitik"],
+    ["..\\titik", "%2E%2E%5Ctitik"],
+    [
+      "router-11111111-1111-4111-8111-111111111111",
+      "router-11111111-1111-4111-8111-111111111111",
+    ],
+  ]) {
+    assert.equal(core.encodeGoTextPathSegment(id), segment, id);
+    // Round-trip decode = id persis (yang dibaca Go PathValue).
+    assert.equal(decodeURIComponent(segment), id, id);
+    const url = core.buildGoUrl(
+      "http://backend:8080",
+      `/api/infrastructure/${core.encodeGoTextPathSegment(id)}/location`,
+      "https://noc.example.test/api/infrastructure/x/location",
+    );
+    // Parser URL/fetch tidak menormalisasi segmen ini.
+    assert.equal(
+      new URL(url).pathname,
+      `/api/infrastructure/${segment}/location`,
+      id,
+    );
+  }
+  // Dot-segment murni: tetap dobel-encode anti-traversal persis
+  // helper lama (publik dijawab 308 Next sebelum route, paritas).
+  for (const [id, segment] of [
+    [".", "%252E"],
+    ["..", "%252E%252E"],
+  ]) {
+    assert.equal(core.encodeGoTextPathSegment(id), segment, id);
+    const url = core.buildGoUrl(
+      "http://backend:8080",
+      `/api/infrastructure/${core.encodeGoTextPathSegment(id)}`,
+      "https://noc.example.test/api/infrastructure/x",
+    );
+    assert.equal(new URL(url).pathname, `/api/infrastructure/${segment}`, id);
+  }
+  // Helper UUID batch lama tidak berubah sama sekali.
+  assert.equal(core.encodeGoPathSegment("titik.satu"), "titik%252Esatu");
+  assert.equal(core.encodeGoPathSegment(".."), "%252E%252E");
+});
+
 test("baca body proxy: cap, isi utuh, dan timeout slow-drip", async () => {
   assert.equal(core.GO_BODY_READ_TIMEOUT_MS, 12_000);
   const streamOf = (chunks) =>
@@ -342,7 +402,7 @@ test("route Batch 5 memasang flag sebelum guard + id ter-encode", () => {
     "../src/app/api/infrastructure/[id]/route.ts",
     "../src/app/api/infrastructure/[id]/location/route.ts",
   ]) {
-    assert.match(read(path), /encodeGoPathSegment\(\(await params\)\.id\)/);
+    assert.match(read(path), /encodeGoTextPathSegment\(\(await params\)\.id\)/);
   }
   for (const compose of ["../compose.yaml", "../compose.coolify.yaml"]) {
     assert.match(read(compose), /GO_INFRASTRUCTURE: \$\{GO_INFRASTRUCTURE:-\}/);

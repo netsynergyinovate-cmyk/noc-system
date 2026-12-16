@@ -6,7 +6,7 @@ import {
   updateInfrastructureLocation,
 } from "@/services/map-infrastructure.service";
 import { goFlag, proxyGo } from "@/lib/go-proxy";
-import { encodeGoPathSegment } from "@/lib/go-proxy-core";
+import { encodeGoTextPathSegment } from "@/lib/go-proxy-core";
 
 export const runtime = "nodejs";
 
@@ -18,7 +18,7 @@ export async function GET(
     return proxyGo(
       request,
       "infrastructure",
-      `/api/infrastructure/${encodeGoPathSegment((await params).id)}/location`,
+      `/api/infrastructure/${encodeGoTextPathSegment((await params).id)}/location`,
     );
   return withApiSession(request, async () => {
     try {
@@ -68,7 +68,7 @@ export async function PATCH(
     return proxyGo(
       request,
       "infrastructure",
-      `/api/infrastructure/${encodeGoPathSegment((await params).id)}/location`,
+      `/api/infrastructure/${encodeGoTextPathSegment((await params).id)}/location`,
     );
   return withApiSession(request, async (session) => {
     try {

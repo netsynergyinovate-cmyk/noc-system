@@ -133,6 +133,27 @@ export function encodeGoPathSegment(value: string): string {
   return encodeURIComponent(value).replaceAll(".", "%252E");
 }
 
+// Encode segmen id teks bebas (infrastructure: id bukan UUID, titik
+// sah, mis. "titik.satu"). Titik tunggal %2E: segmen yang bukan
+// dot-segment murni tidak dinormalisasi parser URL/fetch, dan Go
+// PathValue men-decode-nya kembali jadi titik persis id legacy.
+// Dobel-encode ala encodeGoPathSegment di sini justru merusak id:
+// Go membaca "titik%2Esatu" dan baris asli tidak ketemu (blocker
+// gerbang korpus Batch 5). Dot-segment murni "."/".." tetap
+// dobel-encode persis helper lama: %2E tunggal akan dinormalisasi
+// parser URL ke induknya (traversal), sedangkan %252E sampai Go
+// sebagai "%2E"/"%2E%2E" tanpa mengubah path tujuan. Di permukaan
+// publik Next pun menjawab 308 untuk %2E/%2E%2E sebelum route ini
+// jalan, jadi id "."/".." memang tidak terjangkau handler legacy
+// maupun proxy. Id literal "%2E" tidak bertabrakan dengan id
+// ber-titik: "%" di-encode %25 oleh encodeURIComponent, jadi
+// "%2E" -> "%252E" (Go membaca "%2E"), sedangkan "titik.satu" ->
+// "titik%2Esatu" (Go membaca "titik.satu").
+export function encodeGoTextPathSegment(value: string): string {
+  if (value === "." || value === "..") return encodeGoPathSegment(value);
+  return encodeURIComponent(value).replaceAll(".", "%2E");
+}
+
 // URL tujuan = alamat backend dari env + path konstanta/ter-encode dari
 // route + query mentah. Query pengguna hanya menempel sebagai query
 // string; tidak bisa mengubah host/path tujuan.

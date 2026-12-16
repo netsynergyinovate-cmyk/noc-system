@@ -8,8 +8,11 @@ import {
   createDeviceRelation,
   getDeviceRelations,
 } from "@/services/device-relations.service";
+import { goFlag, proxyGo } from "@/lib/go-proxy";
 
 export async function GET(request: Request) {
+  if (goFlag("devices"))
+    return proxyGo(request, "devices", "/api/devices/relations");
   return withApiSession(request, async () => {
     try {
       const url = new URL(request.url);
@@ -53,6 +56,8 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
+  if (goFlag("devices"))
+    return proxyGo(request, "devices", "/api/devices/relations");
   return withApiSession(request, async () => {
     try {
       const body = await request.json();

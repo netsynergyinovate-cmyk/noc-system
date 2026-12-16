@@ -158,6 +158,15 @@ type Options struct {
 	// FeatureMarkers melayani feature-markers 5 (Batch 3). Kosong
 	// berarti rute itu tidak terdaftar.
 	FeatureMarkers FeatureMarkersStore
+	// Devices melayani devices 8 (Batch 4). Kosong berarti rute itu
+	// tidak terdaftar.
+	Devices DevicesStore
+	// DeviceProber mesin probe devices/test; kosong = bawaan
+	// deviceprobe.New().
+	DeviceProber DeviceProber
+	// Alignment melayani alignment 3 (Batch 4). Kosong berarti rute
+	// itu tidak terdaftar.
+	Alignment AlignmentStore
 	// Now adalah jam untuk jawaban yang memuat waktu (nextRunAt pada endpoint
 	// billing). Bawaannya time.Now; tes mengisinya agar jawabannya tetap. Pemeriksaan
 	// tiket tetap memakai jam sistem.
@@ -251,6 +260,22 @@ func NewHandler(opts Options) http.Handler {
 			registerFeatureMarkers(mux, opts)
 		} else if opts.Logger != nil {
 			opts.Logger.Warn("rute feature-markers Batch 3 tidak didaftarkan: guard kosong")
+		}
+	}
+
+	// Batch 4 Jalur A: pola sama per domain.
+	if opts.Devices != nil {
+		if opts.Guard != nil {
+			registerDevices(mux, opts)
+		} else if opts.Logger != nil {
+			opts.Logger.Warn("rute devices Batch 4 tidak didaftarkan: guard kosong")
+		}
+	}
+	if opts.Alignment != nil {
+		if opts.Guard != nil {
+			registerAlignment(mux, opts)
+		} else if opts.Logger != nil {
+			opts.Logger.Warn("rute alignment Batch 4 tidak didaftarkan: guard kosong")
 		}
 	}
 

@@ -6,7 +6,13 @@
 
 import { extractSearch } from "./fase1-proxy-core.ts";
 
-export type GoGroup = "notes" | "tutorial" | "thresholds" | "feature-markers";
+export type GoGroup =
+  | "notes"
+  | "tutorial"
+  | "thresholds"
+  | "feature-markers"
+  | "devices"
+  | "alignment";
 
 // Nama flag env per grup (di Next saja; Go tidak membaca flag).
 export const GO_GROUPS: Record<GoGroup, string> = {
@@ -14,6 +20,8 @@ export const GO_GROUPS: Record<GoGroup, string> = {
   tutorial: "GO_TUTORIAL",
   thresholds: "GO_THRESHOLDS",
   "feature-markers": "GO_FEATURE_MARKERS",
+  devices: "GO_DEVICES",
+  alignment: "GO_ALIGNMENT",
 };
 
 // Cap body per grup, ditegakkan di proxy sebelum buffering (proxy jalan
@@ -23,6 +31,8 @@ export const GO_BODY_CAPS: Record<GoGroup, number> = {
   tutorial: 256 * 1024,
   thresholds: 16 * 1024,
   "feature-markers": 512 * 1024,
+  devices: 256 * 1024,
+  alignment: 16 * 1024,
 };
 
 // Fail-closed: hanya "1" menyalakan; nilai lain/typo = jalur legacy.
@@ -32,8 +42,22 @@ export function goFlagEnabled(value: string | undefined): boolean {
 
 // Batas waktu membaca body permintaan di proxy (sebelum guard/auth):
 // slow-drip tanpa kredensial tidak boleh menahan koneksi+memori Next
-// tanpa batas. Sama dengan timeout fetch ke Go.
+// tanpa batas. Tetap 12 detik untuk SEMUA grup, termasuk alignment:
+// timeout fetch 30 detik di bawah hanya untuk menunggu Go, bukan
+// untuk membaca body dari klien yang belum terauth.
 export const GO_BODY_READ_TIMEOUT_MS = 12_000;
+
+// Timeout fetch proxy->Go per grup (Q7 Batch 4): alignment
+// insert-select bisa lewat 12 detik, legacy tanpa timeout; grup
+// lain tetap 12 detik. Baca body klien tidak ikut peta ini.
+export const GO_PROXY_TIMEOUTS_MS: Record<GoGroup, number> = {
+  notes: 12_000,
+  tutorial: 12_000,
+  thresholds: 12_000,
+  "feature-markers": 12_000,
+  devices: 12_000,
+  alignment: 30_000,
+};
 
 // Content-Length terdeklarasi > cap: tolak dini 413 tanpa membaca body.
 // Nilai absen/bukan angka utuh = false; cap streaming readBodyCapped
@@ -183,7 +207,7 @@ export function goBackendUnreachableBody(): {
 }
 
 // Body 413 per grup sesuai bentuk error domainnya: hanya tutorial
-// datar; notes/thresholds/feature-markers bersarang.
+// datar; notes/thresholds/feature-markers/devices/alignment bersarang.
 export function goPayloadTooLargeBody(
   group: GoGroup,
 ): { error: { code: string; message: string } } | { error: string } {

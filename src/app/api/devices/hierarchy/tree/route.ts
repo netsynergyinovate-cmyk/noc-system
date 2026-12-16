@@ -1,8 +1,11 @@
 import { NextResponse } from "next/server";
 import { withApiSession } from "@/lib/api";
 import { getDeviceHierarchyTree } from "@/services/device-relations.service";
+import { goFlag, proxyGo } from "@/lib/go-proxy";
 
 export async function GET(request: Request) {
+  if (goFlag("devices"))
+    return proxyGo(request, "devices", "/api/devices/hierarchy/tree");
   return withApiSession(request, async () => {
     try {
       const url = new URL(request.url);

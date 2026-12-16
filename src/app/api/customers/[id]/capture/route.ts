@@ -36,10 +36,16 @@ export async function GET(
   });
 }
 
-export function POST(
+export async function POST(
   request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
+  if (goFlag("customers-write"))
+    return proxyGo(
+      request,
+      "customers-write",
+      `/api/customers/${encodeGoTextPathSegment((await params).id)}/capture`,
+    );
   return withApiPermission(request, { system: ["manage"] }, async (session) => {
     const { id } = await params;
     const body = (await request.json().catch(() => ({}))) as {

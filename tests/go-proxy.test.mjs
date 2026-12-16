@@ -21,6 +21,7 @@ test("peta grup -> nama flag env + cap body", () => {
     alignment: "GO_ALIGNMENT",
     infrastructure: "GO_INFRASTRUCTURE",
     "customers-read": "GO_CUSTOMERS_READ",
+    "customers-write": "GO_CUSTOMERS_WRITE",
   });
   assert.equal(core.GO_BODY_CAPS.notes, 128 * 1024);
   assert.equal(core.GO_BODY_CAPS.tutorial, 256 * 1024);
@@ -30,8 +31,11 @@ test("peta grup -> nama flag env + cap body", () => {
   assert.equal(core.GO_BODY_CAPS.alignment, 16 * 1024);
   assert.equal(core.GO_BODY_CAPS.infrastructure, 256 * 1024);
   assert.equal(core.GO_BODY_CAPS["customers-read"], 16 * 1024);
+  assert.equal(core.GO_BODY_CAPS["customers-write"], 16 * 1024);
   // Timeout per grup Q7: alignment 30 detik, sisanya 12.
+  // Batch 7 customers-write 180 detik (capture + pullFresh).
   assert.equal(core.GO_PROXY_TIMEOUTS_MS.alignment, 30_000);
+  assert.equal(core.GO_PROXY_TIMEOUTS_MS["customers-write"], 180_000);
   for (const group of [
     "notes",
     "tutorial",
@@ -145,6 +149,7 @@ test("413 per grup sesuai bentuk error domain", () => {
     "alignment",
     "infrastructure",
     "customers-read",
+    "customers-write",
   ])
     assert.deepEqual(core.goPayloadTooLargeBody(group), {
       error: {
@@ -164,6 +169,7 @@ test("proxy membaca flag literal per grup dan timeout per grup", () => {
   assert.match(src, /process\.env\.GO_ALIGNMENT/);
   assert.match(src, /process\.env\.GO_INFRASTRUCTURE/);
   assert.match(src, /process\.env\.GO_CUSTOMERS_READ/);
+  assert.match(src, /process\.env\.GO_CUSTOMERS_WRITE/);
   // Body PUT diteruskan (thresholds); DELETE hanya grup opt-in
   // infrastructure (Batch 5), grup lama tetap dibuang.
   assert.match(src, /GO_DELETE_BODY_GROUPS\.has\(group\)/);
@@ -414,7 +420,7 @@ test("route Batch 5 memasang flag sebelum guard + id ter-encode", () => {
   }
 });
 
-test("route Batch 6 customers-read: flag GET saja, mutasi Batch 7 utuh", () => {
+test("route Batch 6 customers-read: flag GET saja, mutasi bukan grup read", () => {
   const routes = [
     "../src/app/api/customers/route.ts",
     "../src/app/api/customers/geocoded/route.ts",
@@ -455,8 +461,8 @@ test("route Batch 6 customers-read: flag GET saja, mutasi Batch 7 utuh", () => {
       path,
     );
   }
-  // Mutasi Batch 7 di file sama tidak ter-proxy: sesudah handler
-  // mutasi pertama tidak ada goFlag customers-read.
+  // Mutasi Batch 7 di file sama tidak ter-proxy grup read:
+  // sesudah handler mutasi pertama tidak ada goFlag customers-read.
   for (const [path, mutation] of [
     ["../src/app/api/customers/sync-billing-names/route.ts", "function POST"],
     ["../src/app/api/customers/[id]/route.ts", "function PATCH"],
@@ -478,4 +484,77 @@ test("route Batch 6 customers-read: flag GET saja, mutasi Batch 7 utuh", () => {
   // Log 502 grup ini meredaksi segmen {id} (bisa PPPoE username).
   const proxy = read("../src/lib/go-proxy.ts");
   assert.match(proxy, /\/api\/customers\/\{id\}/);
+});
+
+test("route Batch 7 customers-write: 8 sisipan mutasi saja, GET utuh", () => {
+  // Jumlah sisipan write per file: location 4 method eksplisit
+  // (POST/PUT/PATCH/DELETE, method utuh bukan delegasi PATCH).
+  const files = [
+    ["../src/app/api/customers/[id]/route.ts", 1, "/api/customers/${"],
+    ["../src/app/api/customers/[id]/bot-access/route.ts", 1, "/bot-access`"],
+    ["../src/app/api/customers/[id]/capture/route.ts", 1, "/capture`"],
+    ["../src/app/api/customers/[id]/location/route.ts", 4, "/location`"],
+    [
+      "../src/app/api/customers/sync-billing-names/route.ts",
+      1,
+      "/api/customers/sync-billing-names",
+    ],
+  ];
+  let total = 0;
+  for (const [path, count, suffix] of files) {
+    const src = read(path);
+    assert.equal(src.match(/goFlag\("customers-write"\)/g).length, count, path);
+    assert.equal(src.match(/goFlag\("customers-read"\)/g).length, 1, path);
+    assert.ok(src.includes(suffix), path);
+    total += count;
+  }
+  assert.equal(total, 8);
+  // Id teks bebas encoder Batch 5 di semua sisipan ber-id.
+  for (const [path] of files.slice(0, 4)) {
+    assert.match(
+      read(path),
+      /encodeGoTextPathSegment\(\(await (context\.params|params)\)\.id\)/,
+      path,
+    );
+  }
+  // PUT/POST location: proxy sebelum delegasi PATCH legacy.
+  const location = read("../src/app/api/customers/[id]/location/route.ts");
+  for (const method of ["PUT", "POST"]) {
+    const at = location.indexOf(`function ${method}`);
+    const block = location.slice(at, location.indexOf("export", at + 10));
+    assert.ok(
+      block.indexOf('goFlag("customers-write")') <
+        block.indexOf("return PATCH(request, context)"),
+      method,
+    );
+  }
+  // Flag baca/tulis independen (matriks 2 flag): route memakai
+  // grup berbeda, compose whitelist kosong dua-duanya.
+  for (const compose of ["../compose.yaml", "../compose.coolify.yaml"]) {
+    assert.match(read(compose), /GO_CUSTOMERS_READ: \$\{GO_CUSTOMERS_READ:-\}/);
+    assert.match(
+      read(compose),
+      /GO_CUSTOMERS_WRITE: \$\{GO_CUSTOMERS_WRITE:-\}/,
+    );
+    // Whitelist env RunsNet backend kosong (tanpa nilai/fallback).
+    for (const name of [
+      "RUNSNET_URL",
+      "RUNSNET_USERNAME",
+      "RUNSNET_PASSWORD",
+      "RUNSNET_TARGET",
+    ])
+      assert.match(
+        read(compose),
+        new RegExp(`${name}: \\$\\{${name}:-\\}`),
+        name,
+      );
+  }
+  // DELETE body tetap dibuang: grup write tidak opt-in delete-body
+  // (phone di query diteruskan buildGoUrl), log 502 meredaksi id.
+  assert.deepEqual([...core.GO_DELETE_BODY_GROUPS], ["infrastructure"]);
+  const proxy = read("../src/lib/go-proxy.ts");
+  assert.match(
+    proxy,
+    /group === "customers-read" \|\| group === "customers-write"/,
+  );
 });

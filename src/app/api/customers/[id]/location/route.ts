@@ -49,6 +49,12 @@ export async function PATCH(
   request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
+  if (goFlag("customers-write"))
+    return proxyGo(
+      request,
+      "customers-write",
+      `/api/customers/${encodeGoTextPathSegment((await params).id)}/location`,
+    );
   return withApiSession(request, async (session) => {
     try {
       const { id } = await params;
@@ -90,6 +96,12 @@ export async function DELETE(
   request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
+  if (goFlag("customers-write"))
+    return proxyGo(
+      request,
+      "customers-write",
+      `/api/customers/${encodeGoTextPathSegment((await params).id)}/location`,
+    );
   return withApiSession(request, async (session) => {
     try {
       const { id } = await params;
@@ -110,6 +122,14 @@ export async function PUT(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
+  // Sisipan eksplisit: method PUT wajib utuh sampai Go (delegasi
+  // PATCH legacy hanya jalur flag mati).
+  if (goFlag("customers-write"))
+    return proxyGo(
+      request,
+      "customers-write",
+      `/api/customers/${encodeGoTextPathSegment((await context.params).id)}/location`,
+    );
   return PATCH(request, context);
 }
 
@@ -117,5 +137,11 @@ export async function POST(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
+  if (goFlag("customers-write"))
+    return proxyGo(
+      request,
+      "customers-write",
+      `/api/customers/${encodeGoTextPathSegment((await context.params).id)}/location`,
+    );
   return PATCH(request, context);
 }

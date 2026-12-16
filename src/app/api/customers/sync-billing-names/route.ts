@@ -6,6 +6,12 @@ import { goFlag, proxyGo } from "@/lib/go-proxy";
 export const runtime = "nodejs";
 
 export function POST(request: Request) {
+  if (goFlag("customers-write"))
+    return proxyGo(
+      request,
+      "customers-write",
+      "/api/customers/sync-billing-names",
+    );
   return withApiSession(request, async () => {
     try {
       let pullFresh = false;

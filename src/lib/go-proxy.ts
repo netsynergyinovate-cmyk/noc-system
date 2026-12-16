@@ -44,6 +44,8 @@ export function goFlag(group: GoGroup): boolean {
       return goFlagEnabled(process.env.GO_INFRASTRUCTURE);
     case "customers-read":
       return goFlagEnabled(process.env.GO_CUSTOMERS_READ);
+    case "customers-write":
+      return goFlagEnabled(process.env.GO_CUSTOMERS_WRITE);
   }
 }
 
@@ -52,10 +54,10 @@ function backendUnreachable(
   path: string,
   failure: number | string,
 ): Response {
-  // customers-read: segmen {id} bisa PPPoE username (PII); log hanya
-  // templat path, bukan nilai id.
+  // customers-read/write: segmen {id} bisa PPPoE username (PII);
+  // log hanya templat path, bukan nilai id/query phone.
   const logPath =
-    group === "customers-read"
+    group === "customers-read" || group === "customers-write"
       ? path.replace(
           /^\/api\/customers\/(?!geocoded$|live-status$|sync-billing-names$)[^/]+/,
           "/api/customers/{id}",

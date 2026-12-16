@@ -26,7 +26,13 @@ export async function GET(request: Request, context: Context) {
 }
 
 // Hapus satu nomor (mis. nomor utama yang ternyata bukan pemilik): DELETE ?phone=628xxx
-export function DELETE(request: Request, context: Context) {
+export async function DELETE(request: Request, context: Context) {
+  if (goFlag("customers-write"))
+    return proxyGo(
+      request,
+      "customers-write",
+      `/api/customers/${encodeGoTextPathSegment((await context.params).id)}/bot-access`,
+    );
   return withApiPermission(request, { cpe: ["manage"] }, async (session) => {
     const { phone } = botPhoneParamSchema.parse({
       phone: new URL(request.url).searchParams.get("phone"),

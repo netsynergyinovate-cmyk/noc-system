@@ -177,6 +177,10 @@ type Options struct {
 	// CustomersReadDemo = DashboardMode "demo": traffic-live queue
 	// mock kosong -> data null persis legacy demo.
 	CustomersReadDemo bool
+	// CustomersWrite melayani customers mutasi 8 (Batch 7). Kosong
+	// berarti rute itu tidak terdaftar. Capture memakai Torch
+	// existing in-process; torch kosong = 409 pesan legacy.
+	CustomersWrite CustomersWriteStore
 	// Now adalah jam untuk jawaban yang memuat waktu (nextRunAt pada endpoint
 	// billing). Bawaannya time.Now; tes mengisinya agar jawabannya tetap. Pemeriksaan
 	// tiket tetap memakai jam sistem.
@@ -296,12 +300,23 @@ func NewHandler(opts Options) http.Handler {
 			opts.Logger.Warn("rute infrastructure Batch 5 tidak didaftarkan: guard kosong")
 		}
 	}
-	// Batch 6 Jalur A: pola sama per domain.
+	// Batch 6+7 Jalur A: pola sama per domain. Registrasi write
+	// menggantikan stub 405 Batch 6 terkait (path sama), jadi
+	// keduanya dikoordinasikan di sini.
+	readRegistered := opts.CustomersRead != nil && opts.Guard != nil
+	writeRegistered := opts.CustomersWrite != nil && opts.Guard != nil
 	if opts.CustomersRead != nil {
 		if opts.Guard != nil {
-			registerCustomersRead(mux, opts)
+			registerCustomersRead(mux, opts, writeRegistered)
 		} else if opts.Logger != nil {
 			opts.Logger.Warn("rute customers-read Batch 6 tidak didaftarkan: guard kosong")
+		}
+	}
+	if opts.CustomersWrite != nil {
+		if opts.Guard != nil {
+			registerCustomersWrite(mux, opts, readRegistered)
+		} else if opts.Logger != nil {
+			opts.Logger.Warn("rute customers-write Batch 7 tidak didaftarkan: guard kosong")
 		}
 	}
 

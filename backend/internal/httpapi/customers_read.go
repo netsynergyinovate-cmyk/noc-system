@@ -190,24 +190,34 @@ func enumMessage(options []string) string {
 }
 
 // coerceIntZod meniru z.coerce.number().int() + batas, pesan zod v4.
-// Mengembalikan nilai + pesan error ("" = sah). Batas: minExclusive
+// Mengembalikan nilai + pesan error + terpakai. Batas: minExclusive
 // (positive) / minInclusive (nonnegative) / maxInclusive; -1 = absen
-// untuk max. Urutan issue zod: int dulu, lalu batas.
-func coerceIntZod(raw string, positive, nonnegative bool, max float64) (float64, []string) {
+// untuk max. Urutan issue zod: int dulu, lalu batas. Nilai integer
+// tetap terpakai walau batas dilanggar (zod tetap menjalankan refine
+// object dengannya); NaN/Infinity/non-int abort (terpakai=false).
+func coerceIntZod(raw string, positive, nonnegative bool, max float64) (float64, []string, bool) {
 	n := fase1.JSNumberString(raw)
 	if math.IsNaN(n) {
-		return 0, []string{"Invalid input: expected number, received NaN"}
+		return 0, []string{"Invalid input: expected number, received NaN"}, false
 	}
 	if math.IsInf(n, 1) {
-		return 0, []string{"Invalid input: expected number, received Infinity"}
+		return 0, []string{"Invalid input: expected number, received Infinity"}, false
 	}
 	if math.IsInf(n, -1) {
-		return 0, []string{"Invalid input: expected number, received -Infinity"}
+		return 0, []string{"Invalid input: expected number, received -Infinity"}, false
 	}
-	if n != math.Trunc(n) || math.Abs(n) > 9007199254740991 {
-		return 0, []string{"Invalid input: expected int, received number"}
+	if n != math.Trunc(n) {
+		return 0, []string{"Invalid input: expected int, received number"}, false
 	}
 	var msgs []string
+	if n > 9007199254740991 {
+		msgs = append(msgs,
+			"Too big: expected int to be <=9007199254740991")
+	}
+	if n < -9007199254740991 {
+		msgs = append(msgs,
+			"Too small: expected int to be >=-9007199254740991")
+	}
 	if positive && n <= 0 {
 		msgs = append(msgs, "Too small: expected number to be >0")
 	}
@@ -219,7 +229,7 @@ func coerceIntZod(raw string, positive, nonnegative bool, max float64) (float64,
 			"Too big: expected number to be <=%s",
 			strconv.FormatFloat(max, 'f', -1, 64)))
 	}
-	return n, msgs
+	return n, msgs, true
 }
 
 // --- GET /api/customers + geocoded ---
@@ -304,14 +314,14 @@ func parseGeocodedQuery(r *http.Request) geocodedParse {
 	enumField("opticalStatus",
 		[]string{"all", "normal", "warning", "critical"}, &q.OpticalStatus)
 	if v, ok := queryFirst(r, "limit"); ok {
-		n, msgs := coerceIntZod(v, true, false, 2000)
+		n, msgs, _ := coerceIntZod(v, true, false, 2000)
 		add("limit", msgs)
 		if len(msgs) == 0 {
 			q.Limit = int(n)
 		}
 	}
 	if v, ok := queryFirst(r, "offset"); ok {
-		n, msgs := coerceIntZod(v, false, true, -1)
+		n, msgs, _ := coerceIntZod(v, false, true, -1)
 		add("offset", msgs)
 		if len(msgs) == 0 {
 			q.Offset = int(n)
@@ -1044,18 +1054,19 @@ func (api *customersReadAPI) incidentSeries(w http.ResponseWriter, r *http.Reque
 	}
 	nowSec := api.now().Unix()
 	var fromSec, toSec float64
+	fromUsable, toUsable := false, false
 	toOpen := false
 	fromRaw, fromPresent := queryFirst(r, "from")
 	// from absen: coerce undefined -> NaN; "" -> 0 sah.
 	if !fromPresent {
 		details = append(details, validationDetail{"from",
 			"Invalid input: expected number, received NaN"})
-	} else if v, msgs := coerceIntZod(fromRaw, false, true, -1); len(msgs) > 0 {
+	} else {
+		v, msgs, usable := coerceIntZod(fromRaw, false, true, -1)
 		for _, m := range msgs {
 			details = append(details, validationDetail{"from", m})
 		}
-	} else {
-		fromSec = v
+		fromSec, fromUsable = v, usable
 	}
 	toRaw, toPresent := queryFirst(r, "to")
 	if !toPresent {
@@ -1064,18 +1075,24 @@ func (api *customersReadAPI) incidentSeries(w http.ResponseWriter, r *http.Reque
 	} else if toRaw == "open" {
 		toOpen = true
 		toSec = float64(nowSec)
-	} else if v, msgs := coerceIntZod(toRaw, false, true, -1); len(msgs) > 0 {
-		// Union zod: NaN/non-int -> "Invalid input" tunggal;
-		// negatif -> pesan too_small dari cabang angka.
-		msg := msgs[0]
-		if !strings.HasPrefix(msg, "Too small") {
-			msg = "Invalid input"
+		toUsable = true
+	} else if v, msgs, usable := coerceIntZod(toRaw, false, true, -1); usable {
+		// Union zod: nilai integer cabang angka diteruskan apa
+		// adanya, termasuk pesan batasnya.
+		for _, m := range msgs {
+			details = append(details, validationDetail{"to", m})
 		}
-		details = append(details, validationDetail{"to", msg})
+		toSec, toUsable = v, true
 	} else {
-		toSec = v
+		// Cabang angka abort (NaN/Infinity/non-int): union
+		// menjawab "Invalid input" tunggal.
+		details = append(details,
+			validationDetail{"to", "Invalid input"})
 	}
-	if len(details) == 0 {
+	// Refine zod jalan selama from/to terparse integer (atau
+	// to=open), walau id/batas from/to sudah invalid; abort hanya
+	// bila from/to tidak terpakai di atas.
+	if fromUsable && toUsable {
 		if !toOpen && toSec < fromSec {
 			details = append(details, validationDetail{"",
 				"'to' harus lebih besar atau sama dengan 'from'."})

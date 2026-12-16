@@ -421,6 +421,114 @@ func TestCustomersReadValidationAndShapes(t *testing.T) {
 	}
 }
 
+// Refine incident-series persis zod legacy: jalan selama from/to
+// terparse integer (atau to=open) walau id/batas lain invalid;
+// abort bila from/to NaN/Infinity/non-int/absen. guardTestNow =
+// 1800000000, jadi from=1792224000 tepat 90 hari sebelum open.
+func TestCustomersReadIncidentSeriesRefine(t *testing.T) {
+	f := newCustFixture(t)
+	const (
+		uuidMsg  = `{"field":"id","message":"Invalid UUID"}`
+		fromNeg  = `{"field":"from","message":"Too small: expected number to be >=0"}`
+		toNeg    = `{"field":"to","message":"Too small: expected number to be >=0"}`
+		fromNaN  = `{"field":"from","message":"Invalid input: expected number, received NaN"}`
+		fromInt  = `{"field":"from","message":"Invalid input: expected int, received number"}`
+		toInv    = `{"field":"to","message":"Invalid input"}`
+		refineTo = `{"field":"","message":"'to' harus lebih besar atau sama dengan 'from'."}`
+		refine90 = `{"field":"","message":"Rentang waktu maksimal 90 hari."}`
+	)
+	cases := []struct {
+		target  string
+		details string // "" = 200 data kosong
+	}{
+		// Dua blocker gerbang korpus.
+		{"/api/customers/" + custID + "/incident-series?from=-1&to=open",
+			"[" + fromNeg + "," + refine90 + "]"},
+		{"/api/customers/bukan-uuid/incident-series?from=0&to=open",
+			"[" + uuidMsg + "," + refine90 + "]"},
+		// Field lain invalid, refine lolos: tanpa entri refine.
+		{"/api/customers/bukan-uuid/incident-series?from=1799999900&to=open",
+			"[" + uuidMsg + "]"},
+		{"/api/customers/bukan-uuid/incident-series?from=100&to=200",
+			"[" + uuidMsg + "]"},
+		{"/api/customers/" + custID + "/incident-series?from=-100&to=-50",
+			"[" + fromNeg + "," + toNeg + "]"},
+		{"/api/customers/" + custID + "/incident-series?from=-1&to=100",
+			"[" + fromNeg + "]"},
+		// Refine to>=from bersama field invalid.
+		{"/api/customers/bukan-uuid/incident-series?from=200&to=100",
+			"[" + uuidMsg + "," + refineTo + "]"},
+		{"/api/customers/" + custID + "/incident-series?from=0&to=-1",
+			"[" + toNeg + "," + refineTo + "]"},
+		{"/api/customers/" + custID + "/incident-series?from=-1&to=-2",
+			"[" + fromNeg + "," + toNeg + "," + refineTo + "]"},
+		// Refine 90 hari bersama field invalid.
+		{"/api/customers/" + custID + "/incident-series?from=-7776001&to=0",
+			"[" + fromNeg + "," + refine90 + "]"},
+		{"/api/customers/" + custID + "/incident-series?from=-7776002&to=-1",
+			"[" + fromNeg + "," + toNeg + "," + refine90 + "]"},
+		{"/api/customers/bukan-uuid/incident-series?from=0&to=7776001",
+			"[" + uuidMsg + "," + refine90 + "]"},
+		// Abort zod: refine tidak jalan.
+		{"/api/customers/" + custID + "/incident-series?from=abc&to=open",
+			"[" + fromNaN + "]"},
+		{"/api/customers/" + custID + "/incident-series?from=1.5&to=open",
+			"[" + fromInt + "]"},
+		{"/api/customers/" + custID + "/incident-series?from=-0.5&to=open",
+			"[" + fromInt + "]"},
+		{"/api/customers/" + custID + "/incident-series?from=Infinity&to=open",
+			`[{"field":"from","message":"Invalid input: expected number, received Infinity"}]`},
+		{"/api/customers/" + custID + "/incident-series?from=100&to=abc",
+			"[" + toInv + "]"},
+		{"/api/customers/" + custID + "/incident-series?from=100&to=1.5",
+			"[" + toInv + "]"},
+		{"/api/customers/" + custID + "/incident-series?from=-1",
+			"[" + fromNeg + "," + toInv + "]"},
+		{"/api/customers/" + custID + "/incident-series?to=-1",
+			"[" + fromNaN + "," + toNeg + "]"},
+		{"/api/customers/bukan-uuid/incident-series?from=abc&to=open",
+			"[" + uuidMsg + "," + fromNaN + "]"},
+		// Lewat safe-int: pesan int zod + nilai tetap dipakai refine.
+		{"/api/customers/" + custID + "/incident-series?from=0&to=9007199254740992",
+			`[{"field":"to","message":"Too big: expected int to be <=9007199254740991"},` + refine90 + "]"},
+		{"/api/customers/" + custID + "/incident-series?from=9007199254740992&to=0",
+			`[{"field":"from","message":"Too big: expected int to be <=9007199254740991"},` + refineTo + "]"},
+		{"/api/customers/" + custID + "/incident-series?from=-9007199254740992&to=open",
+			`[{"field":"from","message":"Too small: expected int to be >=-9007199254740991"},` + fromNeg + "," + refine90 + "]"},
+		{"/api/customers/" + custID + "/incident-series?from=0&to=-9007199254740992",
+			`[{"field":"to","message":"Too small: expected int to be >=-9007199254740991"},` + toNeg + "," + refineTo + "]"},
+		// Batas sah persis.
+		{"/api/customers/" + custID + "/incident-series?from=1792224000&to=open", ""},
+		{"/api/customers/" + custID + "/incident-series?from=1792223999&to=open",
+			"[" + refine90 + "]"},
+		{"/api/customers/" + custID + "/incident-series?from=0&to=7776000", ""},
+	}
+	for _, c := range cases {
+		rec := f.do("GET", c.target, "user-1")
+		if c.details == "" {
+			if rec.Code != 200 || rec.Body.String() != `{"data":[]}` {
+				t.Errorf("%s = %d %s, mau 200 data kosong",
+					c.target, rec.Code, rec.Body.String())
+			}
+			continue
+		}
+		if rec.Code != 422 ||
+			!strings.Contains(rec.Body.String(), `"details":`+c.details) {
+			t.Errorf("%s = %d %s, mau details %s",
+				c.target, rec.Code, rec.Body.String(), c.details)
+		}
+	}
+	// coerceIntZod bersama geocoded: pesan safe-int yang sama.
+	rec := f.do("GET", "/api/customers/geocoded?limit=1e21&offset=-1e21", "user-1")
+	if rec.Code != 400 ||
+		!strings.Contains(rec.Body.String(),
+			`"limit":{"_errors":["Too big: expected int to be <=9007199254740991","Too big: expected number to be <=2000"]}`) ||
+		!strings.Contains(rec.Body.String(),
+			`"offset":{"_errors":["Too small: expected int to be >=-9007199254740991","Too small: expected number to be >=0"]}`) {
+		t.Errorf("geocoded safe-int = %d %s", rec.Code, rec.Body.String())
+	}
+}
+
 func TestCustomersReadErrorShapesNoLeak(t *testing.T) {
 	f := newCustFixture(t)
 	f.store.err = errors.New("canary-db-secret-detail")

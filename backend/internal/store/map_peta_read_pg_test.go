@@ -370,3 +370,331 @@ func TestMapPetaReadStorePG(t *testing.T) {
 		t.Errorf("detail hilang err = %v (%T)", err, pe)
 	}
 }
+
+// --- Regresi gerbang korpus Batch 8 (B1-B4) ---
+
+// B3 akar: JSString harus menderef *string (odpId/customerId di Obj),
+// *string nil berperilaku falsy ("") persis cek legacy.
+func TestJSStringPtrString(t *testing.T) {
+	s := "odp-uji"
+	if got := JSString(&s); got != "odp-uji" {
+		t.Errorf("JSString(*string) = %q", got)
+	}
+	var nilPtr *string
+	if got := JSString(nilPtr); got != "" {
+		t.Errorf("JSString((*string)(nil)) = %q, mau kosong", got)
+	}
+	empty := ""
+	if got := JSString(&empty); got != "" {
+		t.Errorf("JSString(*string kosong) = %q", got)
+	}
+	if got := JSString("biasa"); got != "biasa" {
+		t.Errorf("JSString(string) = %q", got)
+	}
+	if got := JSString(nil); got != "null" {
+		t.Errorf("JSString(nil) = %q", got)
+	}
+}
+
+// B3 merge: servedBy dari odpId *string pusat+lokal, odpId nil tidak
+// ikut, connectionStatus segmen customerId *string/nil persis legacy.
+func TestMergePetaDataConnectedCountPtrString(t *testing.T) {
+	strPtr := func(s string) *string { return &s }
+	cust := func(id, status string, odpID *string) *Obj {
+		o := NewObj()
+		o.Set("id", id)
+		o.Set("status", status)
+		o.Set("odpId", odpID)
+		return o
+	}
+	dev := func(id string) *Obj {
+		o := NewObj()
+		o.Set("id", id)
+		o.Set("connectedCustomersCount", 0)
+		return o
+	}
+	seg := func(id string, custID *string, conn any) *Obj {
+		o := NewObj()
+		o.Set("id", id)
+		o.Set("customerId", custID)
+		o.Set("connectionStatus", conn)
+		return o
+	}
+	var nilPtr *string
+	central := &petaParts{
+		customers: []*Obj{cust("cust-pusat", "terhubung", strPtr("dev-1"))},
+		devices:   []*Obj{dev("dev-1"), dev("dev-2")},
+		segments: []*Obj{
+			seg("seg-ada", strPtr("cust-pusat"), "unknown"),
+			seg("seg-tanpa", nilPtr, nil),
+			seg("seg-hilang", strPtr("cust-hilang"), "terhubung"),
+		},
+	}
+	local := &localParts{
+		customers: []*Obj{
+			cust("cust-lokal", "isolir", strPtr("dev-1")),
+			cust("cust-tanpa-odp", "terhubung", nilPtr),
+		},
+	}
+	merged := mergePetaData(central, local, nil)
+	devices, _ := merged.Get("devices")
+	for _, d := range devices.([]*Obj) {
+		count, _ := d.Get("connectedCustomersCount")
+		want := 0
+		if objStr(d, "id") == "dev-1" {
+			want = 2
+		}
+		if count != want {
+			t.Errorf("device %s count = %v, mau %d",
+				objStr(d, "id"), count, want)
+		}
+	}
+	segments, _ := merged.Get("segments")
+	wantConn := map[string]any{
+		"seg-ada": "terhubung", "seg-tanpa": nil, "seg-hilang": "unknown",
+	}
+	for _, sg := range segments.([]*Obj) {
+		conn, ok := sg.Get("connectionStatus")
+		if !ok || conn != wantConn[objStr(sg, "id")] {
+			t.Errorf("segmen %s connectionStatus = %v (ada=%v), mau %v",
+				objStr(sg, "id"), conn, ok, wantConn[objStr(sg, "id")])
+		}
+	}
+}
+
+// PG asli: B1 detail UUID/PPPoE/ambigu/hilang, B2 onuDetails.id
+// daftar/viewport vs detail, B3 connectedCustomersCount pusat+lokal,
+// B4 layers warisan Object.prototype.
+func TestMapPetaGerbangKorpusPG(t *testing.T) {
+	pool := guardTestPool(t)
+	ctx := context.Background()
+	suffix := fmt.Sprint(time.Now().UnixNano())
+	short := suffix[len(suffix)-6:]
+
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, query, args...); err != nil {
+			t.Fatalf("fixture %q: %v", query, err)
+		}
+	}
+	one := func(query string, args ...any) string {
+		t.Helper()
+		var id string
+		if err := pool.QueryRow(ctx, query, args...).Scan(&id); err != nil {
+			t.Fatalf("fixture one %q: %v", query, err)
+		}
+		return id
+	}
+	t.Cleanup(func() {
+		for _, q := range []string{
+			`DELETE FROM olt_onus WHERE serial_number LIKE $1`,
+			`DELETE FROM customers WHERE name LIKE $1`,
+			`DELETE FROM map_customers WHERE customer_number LIKE $1`,
+			`DELETE FROM map_devices WHERE name LIKE $1`,
+			`DELETE FROM network_infrastructure WHERE name LIKE $1`,
+			`DELETE FROM olts WHERE host LIKE $1`,
+			`DELETE FROM routers WHERE host LIKE $1`,
+		} {
+			_, _ = pool.Exec(ctx, q, "%"+suffix+"%")
+		}
+		_, _ = pool.Exec(ctx,
+			`DELETE FROM routers WHERE host LIKE $1`, "%"+short+"%")
+	})
+
+	routerID := one(`INSERT INTO routers (name, host, username, password_enc, status, latitude, longitude)
+		VALUES ($1,$2,'admin','enc','aktif',-2.5786,101.2185) RETURNING id::text`,
+		"Router Gerbang8 "+suffix, "10.9."+short[:2]+"."+short[2:4])
+	oltID := one(`INSERT INTO olts (name, host, brand, driver, username, password_enc, status, latitude, longitude)
+		VALUES ($1,$2,'HSGQ','hsgq','admin','enc','aktif',-2.579,101.219) RETURNING id::text`,
+		"OLT Gerbang8 "+suffix, "oltg8-"+suffix+".uji")
+
+	odpName := "ODP-GERBANG8-" + suffix
+	odpID := "odpg8-" + suffix
+	exec(`INSERT INTO network_infrastructure (id, name, type, status, latitude, longitude, capacity, details)
+		VALUES ($1,$2,'odp','active',-2.5795,101.2195,16,'{}'::jsonb)`,
+		odpID, odpName)
+	odp2ID := "odpg8b-" + suffix
+	exec(`INSERT INTO network_infrastructure (id, name, type, status, latitude, longitude, capacity, details)
+		VALUES ($1,$2,'odp','active',-2.5796,101.2196,16,'{}'::jsonb)`,
+		odp2ID, "ODP-GERBANG8B-"+suffix)
+
+	insertCust := func(name, pppoe string, odpNameArg any) string {
+		return one(`INSERT INTO customers (name, pppoe_username, router_id, address,
+			latitude, longitude, odp_name, billing_status, optical_power, is_online)
+			VALUES ($1,$2,$3::uuid,'Jl. Sintetis Gerbang',-2.580,101.220,$4,'lunas',-20.5,true)
+			RETURNING id::text`,
+			name+" "+suffix, pppoe, routerID, odpNameArg)
+	}
+	pppoeA := "gerbang.delapan." + suffix + "@uji"
+	custA := insertCust("Gerbang A", pppoeA, odpName)
+	// Ambigu: pppoe_username pelanggan B = UUID pelanggan A.
+	custB := insertCust("Gerbang B ambigu", custA,
+		strings.ToLower(odpName))
+	// PPPoE berbentuk UUID yang bukan id pelanggan mana pun.
+	uuidPPPoE := "11111111-2222-4333-8444-" + short + "555555"
+	custC := insertCust("Gerbang C uuid-pppoe", uuidPPPoE,
+		"  "+odpName+"  ")
+	custD := insertCust("Gerbang D", "gerbang.d."+suffix+"@uji", nil)
+	onuID := one(`INSERT INTO olt_onus (olt_id, pon_index, onu_index, serial_number,
+		customer_id, rx_power, tx_power, status)
+		VALUES ($1::uuid,1,2,$2,$3::uuid,-20.5,1.5,'online') RETURNING id::text`,
+		oltID, "ONUG8-"+suffix, custA)
+
+	// Lokal peta: 2 pelanggan ke device lokal, 1 tanpa odp.
+	localDev := one(`INSERT INTO map_devices (name, type, latitude, longitude)
+		VALUES ($1,'odp',-2.581,101.221) RETURNING id::text`,
+		"Lokal Gerbang8 "+suffix)
+	for i, odpArg := range []any{localDev, localDev, nil} {
+		exec(`INSERT INTO map_customers (name, customer_number, latitude, longitude, odp_id)
+			VALUES ($1,$2,-2.581,101.221,$3)`,
+			fmt.Sprintf("Lokal Gerbang8 %d %s", i, suffix),
+			fmt.Sprintf("lokalg8-%d-%s", i, suffix), odpArg)
+	}
+
+	ms := NewMapReadStore(pool)
+	detailData := func(id string) *Obj {
+		t.Helper()
+		out, err := ms.CustomerMapDetail(ctx, id)
+		if err != nil {
+			t.Fatalf("CustomerMapDetail(%q): %v", id, err)
+		}
+		if out == nil {
+			return nil
+		}
+		data, _ := out.Get("data")
+		obj, _ := data.(*Obj)
+		return obj
+	}
+
+	// B1: varian UUID ada (D), huruf besar, PPPoE, PPPoE-berbentuk
+	// UUID (C), ambigu A/B, hilang UUID + non-UUID -> nil tanpa error.
+	if d := detailData(custD); d == nil || objStr(d, "id") != custD {
+		t.Errorf("detail UUID ada = %v", d)
+	}
+	if d := detailData(strings.ToUpper(custD)); d == nil ||
+		objStr(d, "id") != custD {
+		t.Errorf("detail UUID huruf besar = %v", d)
+	}
+	if d := detailData(pppoeA); d == nil || objStr(d, "id") != custA {
+		t.Errorf("detail PPPoE = %v", d)
+	}
+	if d := detailData(uuidPPPoE); d == nil || objStr(d, "id") != custC {
+		t.Errorf("detail PPPoE berbentuk UUID = %v", d)
+	}
+	if d := detailData(custA); d == nil ||
+		(objStr(d, "id") != custA && objStr(d, "id") != custB) {
+		t.Errorf("detail ambigu = %v", d)
+	}
+	if d := detailData("00000000-0000-4000-8000-000000000099"); d != nil {
+		t.Errorf("detail UUID hilang = %v, mau nil", d)
+	}
+	if d := detailData("hilang-gerbang-" + suffix + "@uji"); d != nil {
+		t.Errorf("detail PPPoE hilang = %v, mau nil", d)
+	}
+
+	// B2: detail memuat onuDetails.id persis id ONU; daftar +
+	// viewport tanpa id, urutan kunci persis legacy.
+	if d := detailData(pppoeA); d != nil {
+		onuRaw, _ := d.Get("onuDetails")
+		onu, _ := onuRaw.(*Obj)
+		if onu == nil || strings.Join(onu.Keys(), ",") !=
+			"id,serialNumber,ponIndex,onuIndex,opticalLevel,txPower,attenuation,status,model,oltId,oltName" {
+			t.Fatalf("detail onuDetails kunci = %v", onu)
+		}
+		if idRaw, _ := onu.Get("id"); JSString(idRaw) != onuID {
+			t.Errorf("detail onuDetails.id = %v, mau %s", idRaw, onuID)
+		}
+	}
+	for _, viewport := range []bool{false, true} {
+		search := pppoeA
+		out, err := ms.CustomersMap(ctx, CustomerMapQuery{
+			Status: "all", BillingStatus: "all", OpticalStatus: "all",
+			Search: &search, Limit: 500,
+			Bounds: BoundsQuery{Buffer: 0.15},
+		}, viewport)
+		if err != nil {
+			t.Fatalf("CustomersMap viewport=%v: %v", viewport, err)
+		}
+		dataRaw, _ := out.Get("data")
+		items, _ := dataRaw.([]*Obj)
+		if len(items) != 1 || objStr(items[0], "id") != custA {
+			t.Fatalf("CustomersMap viewport=%v items=%d", viewport, len(items))
+		}
+		onuRaw, _ := items[0].Get("onuDetails")
+		onu, _ := onuRaw.(*Obj)
+		if onu == nil || strings.Join(onu.Keys(), ",") !=
+			"serialNumber,ponIndex,onuIndex,opticalLevel" {
+			t.Errorf("daftar/viewport=%v onuDetails kunci = %v",
+				viewport, onu)
+		}
+		if s := objJSON(t, out); strings.Contains(s, onuID) {
+			t.Errorf("daftar/viewport=%v membocorkan onu id: %.300s",
+				viewport, s)
+		}
+	}
+
+	// B4: layers warisan Object.prototype.
+	for layer, want := range map[string]string{
+		"constructor":    `{"success":true}`,
+		"toString":       `{"success":true}`,
+		"hasOwnProperty": `{"success":true}`,
+		"valueOf":        `{"success":true}`,
+		"__proto__":      `{"success":true,"data":{}}`,
+	} {
+		l := layer
+		out, err := ms.Layers(ctx, &l)
+		if err != nil || objJSON(t, out) != want {
+			t.Errorf("Layers %q = %s err=%v, mau %s",
+				layer, objJSON(t, out), err, want)
+		}
+	}
+	tiles := "tiles"
+	if out, err := ms.Layers(ctx, &tiles); err != nil ||
+		!strings.Contains(objJSON(t, out), `"data":{"id":"tiles"`) {
+		t.Errorf("Layers tiles: %v %.200s", err, objJSON(t, out))
+	}
+	asing := "asing-" + suffix
+	if out, err := ms.Layers(ctx, &asing); err != nil ||
+		!strings.Contains(objJSON(t, out), `"layers"`) {
+		t.Errorf("Layers asing harus penuh: %v %.200s", err, objJSON(t, out))
+	}
+
+	// B3: peta data connectedCustomersCount pusat (A+B+C=3 lewat
+	// odp_name exact/lower/spasi), device tanpa pelanggan 0, lokal 2.
+	ps := NewPetaReadStore(pool, &fakeRouterReader{})
+	dataOut, err := ps.Data(ctx)
+	if err != nil {
+		t.Fatalf("Peta Data: %v", err)
+	}
+	dataRaw, _ := dataOut.Get("data")
+	data, _ := dataRaw.(*Obj)
+	devicesRaw, _ := data.Get("devices")
+	counts := map[string]any{}
+	for _, d := range devicesRaw.([]*Obj) {
+		counts[objStr(d, "id")], _ = d.Get("connectedCustomersCount")
+	}
+	if counts[odpID] != 3 {
+		t.Errorf("connectedCustomersCount pusat %s = %v, mau 3",
+			odpID, counts[odpID])
+	}
+	if counts[odp2ID] != 0 {
+		t.Errorf("connectedCustomersCount %s = %v, mau 0",
+			odp2ID, counts[odp2ID])
+	}
+	if counts[localDev] != 2 {
+		t.Errorf("connectedCustomersCount lokal %s = %v, mau 2",
+			localDev, counts[localDev])
+	}
+	// odpId pelanggan pusat terbaca string device yang benar.
+	customersRaw, _ := data.Get("customers")
+	foundOdp := false
+	for _, c := range customersRaw.([]*Obj) {
+		if objStr(c, "id") == custA {
+			v, _ := c.Get("odpId")
+			foundOdp = JSString(v) == odpID
+		}
+	}
+	if !foundOdp {
+		t.Errorf("odpId pelanggan A bukan %s", odpID)
+	}
+}

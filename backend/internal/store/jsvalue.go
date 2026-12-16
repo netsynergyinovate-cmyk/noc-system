@@ -402,13 +402,24 @@ func JSTruthy(v any) bool {
 	return true
 }
 
-// JSString = String(v) untuk nilai JSON sederhana.
+// JSString = String(v) untuk nilai JSON sederhana. *string dari
+// kolom DB ikut dideref (odpId/customerId peta disimpan *string di
+// Obj; tanpa ini hitungan connectedCustomersCount selalu 0 —
+// gerbang korpus B3). *string nil = null JS yang di pemanggil
+// diperlakukan falsy, jadi "" (bukan "null"): cek `!= ""` di
+// pemanggil lalu persis `if (c.odpId)` / `s.customerId ? ... : s`
+// legacy, dan segmen tanpa pelanggan tidak berubah bentuk.
 func JSString(v any) string {
 	switch t := v.(type) {
 	case nil:
 		return "null"
 	case string:
 		return t
+	case *string:
+		if t == nil {
+			return ""
+		}
+		return *t
 	case bool:
 		if t {
 			return "true"

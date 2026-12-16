@@ -1525,19 +1525,31 @@ func (s *MapReadStore) Hierarchy(ctx context.Context) *Obj {
 
 // --- layers ---
 
-// Layers = getMapLayersData; layer asing -> penuh, layer prototype
-// JS (__proto__/constructor/toString) -> data {} persis `in`.
+// Layers = getMapLayersData; layer asing -> penuh. Layer warisan
+// Object.prototype lolos operator `in` legacy: __proto__ bernilai
+// objek -> data {}, sisanya (constructor/toString/dll) fungsi ->
+// hilang saat serialisasi JSON, jadi respons hanya {success:true}
+// tanpa kunci data (gerbang korpus B4).
 func (s *MapReadStore) Layers(ctx context.Context, layer *string) (*Obj, error) {
 	base, err := s.networkMapData(ctx, false)
 	if err != nil {
 		return nil, err
 	}
-	if layer != nil && (*layer == "__proto__" || *layer == "constructor" ||
-		*layer == "toString") {
-		out := NewObj()
-		out.Set("success", true)
-		out.Set("data", NewObj())
-		return out, nil
+	if layer != nil {
+		switch *layer {
+		case "__proto__":
+			out := NewObj()
+			out.Set("success", true)
+			out.Set("data", NewObj())
+			return out, nil
+		case "constructor", "toString", "toLocaleString", "valueOf",
+			"hasOwnProperty", "isPrototypeOf", "propertyIsEnumerable",
+			"__defineGetter__", "__defineSetter__",
+			"__lookupGetter__", "__lookupSetter__":
+			out := NewObj()
+			out.Set("success", true)
+			return out, nil
+		}
 	}
 	cables := []*Obj{}
 	if rows, err := s.pool.Query(ctx, `

@@ -1295,8 +1295,10 @@ func (s *MapReadStore) custMapItem(r *custMapRow) *Obj {
 	// lastUpdatedAt notNull di skema; legacy ?? now tak terjangkau.
 	o.Set("lastUpdatedAt", fase1.FormatISOms(r.Updated))
 	if r.OnuSerial != nil && *r.OnuSerial != "" {
+		// Mapper daftar/viewport legacy (getGeocodedCustomers):
+		// onuDetails TANPA id. id hanya di mapper detail
+		// (CustomerMapDetail di bawah) — jangan disamakan.
 		onu := NewObj()
-		onu.Set("id", r.OnuID)
 		onu.Set("serialNumber", r.OnuSerial)
 		onu.Set("ponIndex", r.OnuPon)
 		onu.Set("onuIndex", r.OnuIdx)
@@ -1503,9 +1505,14 @@ func (s *MapReadStore) CustomersMap(ctx context.Context, q CustomerMapQuery, vie
 
 // CustomerMapDetail = getCustomerMapDetail; nil bila tidak ketemu.
 func (s *MapReadStore) CustomerMapDetail(ctx context.Context, id string) (*Obj, error) {
+	// Dua parameter bernilai sama untuk varian UUID: satu
+	// parameter tidak bisa sekaligus uuid dan text di prepared
+	// statement pgx/PG (PrepareError -> 500; gerbang korpus B1).
 	cond := `c.pppoe_username = $1`
+	args := []any{id}
 	if looseUUIDRe.MatchString(id) {
-		cond = `(c.id = $1::uuid OR c.pppoe_username = $1)`
+		cond = `(c.id = $1::uuid OR c.pppoe_username = $2)`
+		args = []any{id, id}
 	}
 	row := s.pool.QueryRow(ctx, `
 		SELECT c.id::text, c.name, c.pppoe_username, c.router_id::text,
@@ -1525,7 +1532,7 @@ func (s *MapReadStore) CustomerMapDetail(ctx context.Context, id string) (*Obj, 
 		LEFT JOIN olt_onus o ON o.customer_id = c.id
 		LEFT JOIN olts olt ON olt.id = o.olt_id
 		WHERE `+cond+`
-		LIMIT 1`, id)
+		LIMIT 1`, args...)
 	var r custMapRow
 	var tx, att *float64
 	var onuStatus, onuModel, oltID, oltName *string
@@ -1560,6 +1567,8 @@ func (s *MapReadStore) CustomerMapDetail(ctx context.Context, id string) (*Obj, 
 	data.Set("isOnline", r.Online)
 	data.Set("lastUpdatedAt", fase1.FormatISOms(r.Updated))
 	if r.OnuSerial != nil && *r.OnuSerial != "" {
+		// Mapper detail legacy memang memuat onuDetails.id
+		// (beda dari daftar/viewport di custMapItem).
 		onu := NewObj()
 		onu.Set("id", r.OnuID)
 		onu.Set("serialNumber", r.OnuSerial)

@@ -224,3 +224,266 @@ func TestRunsnetPullConfigAndLoginFail(t *testing.T) {
 		t.Fatalf("jaringan mati err = %v", err)
 	}
 }
+
+// --- Regresi gerbang korpus Batch 7: 4 tepi parsing pullFresh ---
+
+// scrapeRawBody menjalankan scrape satu halaman terhadap mock lokal
+// yang membalas body mentah persis (bentuk menyimpang korpus).
+func scrapeRawBody(t *testing.T, body string) (rows []parsedRunsnetCustomer, hits int32, rawQuery string, query map[string][]string, err error) {
+	t.Helper()
+	var count atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		count.Add(1)
+		rawQuery = r.URL.RawQuery
+		query = r.URL.Query()
+		_, _ = w.Write([]byte(body))
+	}))
+	defer server.Close()
+	s := newPullStore(server.URL)
+	cfg, cerr := s.resolveRunsnetConfig(context.Background())
+	if cerr != nil {
+		t.Fatal(cerr)
+	}
+	rows, err = s.scrapeRunsnetCustomers(context.Background(), cfg, "sesi-sintetis")
+	return rows, count.Load(), rawQuery, query, err
+}
+
+// Blocker 1: recordsFiltered string "3" legacy 200, Go lama 500.
+func TestRunsnetPullTotalString(t *testing.T) {
+	rows, hits, _, _, err := scrapeRawBody(t, `{"recordsFiltered":"3","data":[
+		["","cust-a","Nama A"],["","cust-b","Nama B"],["","cust-c","Nama C"]]}`)
+	if err != nil || len(rows) != 3 || hits != 1 ||
+		rows[0].custID != "cust-a" || rows[2].custID != "cust-c" {
+		t.Fatalf("total string rows=%+v hits=%d err=%v", rows, hits, err)
+	}
+	// Koersi Number() bentuk lain: semua 1 halaman 1 baris lolos.
+	for _, total := range []string{`"1"`, `true`, `[1]`, `{"x":1}`,
+		`"abc"`, `" 0x1 "`, `null`, ``} {
+		field := `"recordsFiltered":` + total + `,`
+		if total == "" {
+			field = ""
+		}
+		rows, hits, _, _, err := scrapeRawBody(t,
+			`{`+field+`"data":[["","cust-a","Nama A"]]}`)
+		if err != nil || len(rows) != 1 || hits != 1 {
+			t.Errorf("total %q rows=%d hits=%d err=%v", total, len(rows), hits, err)
+		}
+	}
+	// Total string tak lengkap: assertComplete ikut memeriksa
+	// (legacy menerimanya parsial; pengetatan ini disengaja aman).
+	var count atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		count.Add(1)
+		_ = r.ParseForm()
+		data := [][]any{}
+		if r.Form.Get("start") == "0" {
+			for i := 0; i < 100; i++ {
+				data = append(data, runsnetRow(fmt.Sprintf("CUST%04d", i), "Nama", "Active"))
+			}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"recordsFiltered": "250", "data": data})
+	}))
+	defer server.Close()
+	s := newPullStore(server.URL)
+	cfg, _ := s.resolveRunsnetConfig(context.Background())
+	if _, err := s.scrapeRunsnetCustomers(context.Background(), cfg, "sesi"); err == nil ||
+		!strings.Contains(err.Error(), "tidak lengkap: 100 dari 250") || count.Load() != 2 {
+		t.Fatalf("total string tak lengkap err=%v hits=%d", err, count.Load())
+	}
+}
+
+// Blocker 2: baris data non-array/string legacy koersi JS 200.
+func TestRunsnetPullBarisNonArray(t *testing.T) {
+	rows, _, _, _, err := scrapeRawBody(t, `{"recordsFiltered":4,"data":[
+		["<input value=\"cust-a\">","cust-a","Nama A","Paket","-","Postpaid",
+		 "01/01/2026","02/01/2026","02/01/2027","Terhubung","Active",""],
+		"bukan-array",123,true]}`)
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("baris non-array rows=%+v err=%v", rows, err)
+	}
+	// Indeks string per karakter persis JS: u/k/a/-/a/r/r/a/y.
+	sampah := rows[1]
+	if sampah.custID != "u" || sampah.name != "k" ||
+		sampah.serviceProfile != "a" || sampah.typ != "-" ||
+		sampah.spkDate != "a" || sampah.activeDate != "r" ||
+		sampah.expiredDate != "r" || sampah.connectivity != "a" ||
+		sampah.status != "y" || sampah.rawJSON != `"bukan-array"` {
+		t.Fatalf("baris string = %+v", sampah)
+	}
+	// Baris objek diindeks per kunci "i"; raw_json kunci indeks naik.
+	rows, _, _, _, err = scrapeRawBody(t, `{"recordsFiltered":1,"data":[
+		{"2":"Nama Obj","1":"obj-satu","10":"Isolir","0":"<input value=\"x\">"}]}`)
+	if err != nil || len(rows) != 1 || rows[0].custID != "obj-satu" ||
+		rows[0].name != "Nama Obj" || rows[0].status != "Isolir" ||
+		rows[0].rawJSON != `{"0":"<input value=\"x\">","1":"obj-satu","2":"Nama Obj","10":"Isolir"}` {
+		t.Fatalf("baris objek rows=%+v err=%v", rows, err)
+	}
+	// Baris string emoji: indeks code unit UTF-16, belahan surrogate
+	// jadi U+FFFD seperti terkirim legacy ke DB.
+	rows, _, _, _, err = scrapeRawBody(t,
+		`{"recordsFiltered":1,"data":["😀abc"]}`)
+	if err != nil || len(rows) != 1 || rows[0].custID != "\ufffd" ||
+		rows[0].name != "a" {
+		t.Fatalf("baris emoji rows=%+v err=%v", rows, err)
+	}
+	// Baris null: legacy TypeError, nol baris kembali.
+	if rows, _, _, _, err := scrapeRawBody(t,
+		`{"recordsFiltered":2,"data":[["","cust-a","Nama A"],null]}`); err == nil || rows != nil {
+		t.Fatalf("baris null rows=%+v err=%v", rows, err)
+	}
+	// Bentuk data/halaman lain persis legacy.
+	for body, mauErr := range map[string]bool{
+		`{"recordsFiltered":3,"data":"abc"}`:        false,
+		`{"recordsFiltered":0,"data":{"length":0}}`: false,
+		`{"recordsFiltered":5,"data":5}`:            true,
+		`{"recordsFiltered":5,"data":true}`:         true,
+		`{"recordsFiltered":5,"data":{"length":2}}`: true,
+		`null`:                                   true,
+		`"halaman"`:                              false,
+		`[1,2]`:                                  false,
+		`{"recordsFiltered":0,"data":[]} sampah`: true,
+		`{"recordsFiltered":0,"data":[]}]`:       true,
+	} {
+		rows, _, _, _, err := scrapeRawBody(t, body)
+		if (err != nil) != mauErr || (!mauErr && len(rows) != 0) {
+			t.Errorf("body %s rows=%+v err=%v mauErr=%v", body, rows, err, mauErr)
+		}
+	}
+}
+
+// Blocker 3: raw_json urutan kunci objek bersarang sisip, bukan abjad.
+func TestRunsnetPullRawJSONUrutanKunci(t *testing.T) {
+	rows, _, _, _, err := scrapeRawBody(t, `{"recordsFiltered":1,"data":[[
+		"<input value=\"rawjson-aneh\">","rawjson-aneh","RawJson Sintetis",
+		{"z":1,"a":[1e21,0.1,"é😀"]},"-","Postpaid","01/01/2026",
+		"02/01/2026","02/01/2027","Terhubung","Active",{"b":2,"a":1},
+		{"z":1.0,"a":1,"z":2},0.0000001,1e999,-0,"é<>&\u2028"]]}`)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("rawjson rows=%+v err=%v", rows, err)
+	}
+	// JSON.stringify legacy persis: kunci sisip, kunci dobel nilai
+	// terakhir di posisi pertama, 1e+21/1e-7, Infinity jadi null,
+	// -0 jadi 0, unicode/<>&/U+2028 literal tanpa escape.
+	mau := "[\"<input value=\\\"rawjson-aneh\\\">\",\"rawjson-aneh\"," +
+		"\"RawJson Sintetis\",{\"z\":1,\"a\":[1e+21,0.1,\"é😀\"]},\"-\"," +
+		"\"Postpaid\",\"01/01/2026\",\"02/01/2026\",\"02/01/2027\"," +
+		"\"Terhubung\",\"Active\",{\"b\":2,\"a\":1},{\"z\":2,\"a\":1}," +
+		"1e-7,null,0,\"é<>&\u2028\"]"
+	if rows[0].rawJSON != mau {
+		t.Fatalf("rawJSON =\n%s\nmau\n%s", rows[0].rawJSON, mau)
+	}
+	if rows[0].serviceProfile != "[object Object]" {
+		t.Fatalf("profil objek = %q", rows[0].serviceProfile)
+	}
+	// String(sel array bersarang) + format angka JS.
+	rows, _, _, _, err = scrapeRawBody(t, `{"recordsFiltered":1,"data":[[
+		"","cust-a","Nama A",["A",null,["B",0.0000001],{"x":1}]]]}`)
+	if err != nil || len(rows) != 1 ||
+		rows[0].serviceProfile != "A,,B,1e-7,[object Object]" {
+		t.Fatalf("sel array rows=%+v err=%v", rows, err)
+	}
+	for nilai, mau := range map[float64]string{
+		1e21: "1e+21", 1e20: "100000000000000000000",
+		123.456: "123.456", 0.000001: "0.000001", 1e-7: "1e-7",
+		1.5e300: "1.5e+300", 5e-324: "5e-324",
+	} {
+		if got := runsnetJSNumber(nilai); got != mau {
+			t.Errorf("runsnetJSNumber(%v) = %q, mau %q", nilai, got, mau)
+		}
+	}
+}
+
+// Blocker 4 (selisih disetujui tercatat): target bersimbol tetap
+// QueryEscape utuh; interpolasi mentah legacy memotong nilai dan
+// membuka injeksi parameter query, tidak dikembalikan.
+func TestRunsnetPullTargetBersimbolTetapEscape(t *testing.T) {
+	const target = "TGT &/+=?sintetis&data6=jahat"
+	var rawQuery string
+	var query map[string][]string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rawQuery = r.URL.RawQuery
+		query = r.URL.Query()
+		_, _ = w.Write([]byte(`{"recordsFiltered":1,"data":[["","cust-a","Nama A"]]}`))
+	}))
+	defer server.Close()
+	s := newPullStore(server.URL)
+	s.runsnetEnv.Target = target
+	cfg, err := s.resolveRunsnetConfig(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := s.scrapeRunsnetCustomers(context.Background(), cfg, "sesi-sintetis")
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("target bersimbol rows=%+v err=%v", rows, err)
+	}
+	if got := query["target"]; len(got) != 1 || got[0] != target {
+		t.Fatalf("target diterima mock = %v, mau utuh %q", got, target)
+	}
+	if got := query["data6"]; len(got) != 1 || got[0] != "" {
+		t.Fatalf("data6 terinjeksi = %v", got)
+	}
+	if len(query) != 6 || !strings.Contains(rawQuery,
+		"target=TGT+%26%2F%2B%3D%3Fsintetis%26data6%3Djahat&data6=") {
+		t.Fatalf("rawQuery = %s", rawQuery)
+	}
+}
+
+// Blocker keamanan Galang: Decoder.Token() tidak menerapkan cap
+// kedalaman Unmarshal lama (10.000), jadi nesting sangat dalam di
+// bawah cap body 32MiB dulu bisa fatal stack overflow rekursi
+// decode. Cap persis 10.000: batas lolos, lewat ditolak generik.
+func TestRunsnetPullKedalamanJSONCap(t *testing.T) {
+	// Tepat 10.000 kontainer bersarang lolos persis Unmarshal lama;
+	// rekursi turunan (writeJSJSON/jsCellString) ikut aman di cap ini.
+	pas := strings.Repeat("[", jsMaxDepth) +
+		strings.Repeat("]", jsMaxDepth)
+	nilai, err := decodeJSJSON([]byte(pas))
+	if err != nil {
+		t.Fatalf("kedalaman %d harus lolos: %v", jsMaxDepth, err)
+	}
+	if got := jsJSONStringify(nilai); got != pas {
+		t.Fatalf("stringify kedalaman cap = %d byte, mau %d", len(got), len(pas))
+	}
+	if got := jsCellString(nilai); got != "" {
+		t.Fatalf("String() kedalaman cap = %q, mau kosong", got)
+	}
+	// Skalar di dalam kontainer ke-10.000 juga lolos (tidak menambah
+	// kedalaman kontainer), sama seperti Unmarshal lama.
+	if _, err := decodeJSJSON([]byte(
+		strings.Repeat("[", jsMaxDepth) + "1" +
+			strings.Repeat("]", jsMaxDepth))); err != nil {
+		t.Fatalf("skalar di kedalaman cap harus lolos: %v", err)
+	}
+	// Lewat batas: array, objek, dan campuran ditolak error generik
+	// yang sama seperti JSON rusak, tanpa nilai parsial.
+	lewat := jsMaxDepth + 1
+	for nama, body := range map[string]string{
+		"array":  strings.Repeat("[", lewat) + strings.Repeat("]", lewat),
+		"objek":  strings.Repeat(`{"a":`, lewat) + "1" + strings.Repeat("}", lewat),
+		"campur": strings.Repeat(`[{"a":`, lewat/2+1) + "1" + strings.Repeat("}]", lewat/2+1),
+		"sangat-dalam": strings.Repeat("[", 200000) +
+			strings.Repeat("]", 200000),
+	} {
+		nilai, err := decodeJSJSON([]byte(body))
+		if err == nil || nilai != nil ||
+			err.Error() != "respons RunsNet bukan JSON utuh" {
+			t.Errorf("%s: nilai=%v err=%v, mau ditolak generik", nama, nilai, err)
+		}
+	}
+	// Lewat jalur scrape sungguhan (mock lokal): halaman nesting
+	// sangat dalam gagal generik nol baris, proses tetap hidup dan
+	// scrape normal sesudahnya jalan lagi.
+	rows, hits, _, _, err := scrapeRawBody(t,
+		strings.Repeat("[", 200000)+strings.Repeat("]", 200000))
+	if err == nil || rows != nil || hits != 1 ||
+		err.Error() != "respons RunsNet bukan JSON utuh" {
+		t.Fatalf("scrape sangat dalam rows=%+v hits=%d err=%v", rows, hits, err)
+	}
+	rows, hits, _, _, err = scrapeRawBody(t,
+		`{"recordsFiltered":1,"data":[["","cust-a","Nama A"]]}`)
+	if err != nil || len(rows) != 1 || hits != 1 || rows[0].custID != "cust-a" {
+		t.Fatalf("scrape normal sesudah serangan rows=%+v hits=%d err=%v",
+			rows, hits, err)
+	}
+}

@@ -11,9 +11,11 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf16"
 
 	"github.com/jackc/pgx/v5"
 
@@ -35,6 +37,16 @@ import (
 // (assertComplete, sebagian = gagal nol upsert), lalu upsert per
 // baris berurutan (gagal tengah: baris awal tetap, sync nama tidak
 // jalan). Tanpa kunci sinkron penuh persis legacy (Q8 dicatat).
+// Parsing halaman longgar ala JS legacy (gerbang korpus Batch 7):
+// recordsFiltered dikoersi Number(), baris non-array diindeks
+// seperti JS, raw_json = JSON.stringify(row) termasuk urutan kunci
+// objek bersarang. Kedalaman JSON dicap 10.000 persis
+// maxNestingDepth Unmarshal lama (Token() tidak menerapkannya):
+// nesting lebih dalam ditolak error generik, bukan stack overflow.
+// Satu selisih disengaja tercatat: target config
+// di-QueryEscape utuh, bukan interpolasi mentah legacy yang
+// memotong nilai bersimbol dan membuka injeksi parameter query;
+// target alfanumerik normal identik, server menerima nilai utuh.
 
 // RunsnetEnvConfig adalah cadangan env RUNSNET_* backend (diisi
 // main dari os.Getenv, whitelist compose kosong bawaan).
@@ -293,9 +305,112 @@ func stripHTML(raw any) string {
 
 var htmlTagRe = regexp.MustCompile(`<[^>]+>`)
 
+// jsObject adalah objek JSON dengan urutan kunci sisip dipertahankan
+// (map Go mengurut abjad saat marshal, legacy JSON.stringify tidak).
+// Nilai JSON hasil decodeJSJSON hanya: nil, bool, float64, string,
+// []any, *jsObject, kedalaman kontainer ≤ jsMaxDepth.
+// Rekursi jsCellString/writeJSJSON hanya menerima nilai hasil
+// decode itu (sel/baris halaman scrape), jadi ikut tertutup cap
+// yang sama; jangan beri nilai bangun manual yang lebih dalam.
+type jsObject struct {
+	keys []string
+	vals map[string]any
+}
+
+// Cap kedalaman memakai jsMaxDepth paket ini (10.000), persis
+// maxNestingDepth encoding/json yang diterapkan Unmarshal lama:
+// 10.000 kontainer bersarang lolos, kontainer ke-10.001 ditolak.
+// Decoder.Token() tidak menerapkan cap itu, jadi decode rekursif
+// di bawah menegakkannya sendiri; tanpa cap body nesting sangat
+// dalam di bawah runsnetPageCap bisa fatal stack overflow Go.
+var errRunsnetJSONUtuh = errors.New("respons RunsNet bukan JSON utuh")
+
+// decodeJSJSON meniru JSON.parse legacy: kunci dobel nilai terakhir
+// menang di posisi sisip pertama, angka meluber jadi ±Infinity.
+// Kedalaman melebihi jsMaxDepth ditolak error generik
+// yang sama seperti JSON rusak, tanpa rincian isi respons.
+func decodeJSJSON(body []byte) (any, error) {
+	dec := json.NewDecoder(bytes.NewReader(body))
+	dec.UseNumber()
+	value, err := decodeJSValue(dec, 0)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return nil, errRunsnetJSONUtuh
+	}
+	return value, nil
+}
+
+// decodeJSValue membaca satu nilai; depth = jumlah kontainer
+// pembungkus nilai ini (0 di akar).
+func decodeJSValue(dec *json.Decoder, depth int) (any, error) {
+	token, err := dec.Token()
+	if err != nil {
+		return nil, err
+	}
+	switch v := token.(type) {
+	case json.Delim:
+		if v == '{' || v == '[' {
+			depth++
+			if depth > jsMaxDepth {
+				return nil, errRunsnetJSONUtuh
+			}
+		}
+		switch v {
+		case '{':
+			obj := &jsObject{vals: map[string]any{}}
+			for dec.More() {
+				keyToken, err := dec.Token()
+				if err != nil {
+					return nil, err
+				}
+				key, _ := keyToken.(string)
+				item, err := decodeJSValue(dec, depth)
+				if err != nil {
+					return nil, err
+				}
+				if _, seen := obj.vals[key]; !seen {
+					obj.keys = append(obj.keys, key)
+				}
+				obj.vals[key] = item
+			}
+			if _, err := dec.Token(); err != nil {
+				return nil, err
+			}
+			return obj, nil
+		case '[':
+			var arr []any
+			for dec.More() {
+				item, err := decodeJSValue(dec, depth)
+				if err != nil {
+					return nil, err
+				}
+				arr = append(arr, item)
+			}
+			if _, err := dec.Token(); err != nil {
+				return nil, err
+			}
+			if arr == nil {
+				arr = []any{}
+			}
+			return arr, nil
+		}
+		return nil, errRunsnetJSONUtuh
+	case json.Number:
+		// ErrRange memberi ±Inf/0 persis Number JSON.parse.
+		f, _ := strconv.ParseFloat(string(v), 64)
+		return f, nil
+	default:
+		return token, nil
+	}
+}
+
 // jsCellString meniru String(raw) untuk sel DataTables.
 func jsCellString(raw any) string {
 	switch v := raw.(type) {
+	case nil:
+		return "null"
 	case string:
 		return v
 	case bool:
@@ -313,18 +428,190 @@ func jsCellString(raw any) string {
 			}
 		}
 		return strings.Join(parts, ",")
-	case map[string]any:
+	case *jsObject:
 		return "[object Object]"
 	default:
 		return fmt.Sprint(v)
 	}
 }
 
-func runsnetJSNumber(v float64) string {
-	if v == math.Trunc(v) && math.Abs(v) < 1e21 {
-		return strconv.FormatFloat(v, 'f', -1, 64)
+// jsNumberValue meniru Number(value) legacy untuk recordsFiltered
+// yang bukan angka (string "3", bool, array, objek).
+func jsNumberValue(raw any) float64 {
+	switch v := raw.(type) {
+	case nil:
+		return 0
+	case bool:
+		if v {
+			return 1
+		}
+		return 0
+	case float64:
+		return v
+	case string:
+		return fase1.JSNumberString(v)
+	case []any:
+		return fase1.JSNumberString(jsCellString(v))
+	default:
+		return math.NaN()
 	}
-	return strconv.FormatFloat(v, 'g', -1, 64)
+}
+
+// runsnetJSNumber meniru Number::toString ECMAScript (String(n) dan
+// JSON.stringify(n) untuk n hingga): 1e21 -> "1e+21", 1e-7 -> "1e-7",
+// 0.000001 tetap desimal, -0 -> "0".
+func runsnetJSNumber(v float64) string {
+	switch {
+	case math.IsNaN(v):
+		return "NaN"
+	case math.IsInf(v, 1):
+		return "Infinity"
+	case math.IsInf(v, -1):
+		return "-Infinity"
+	case v == 0:
+		return "0"
+	}
+	sign := ""
+	if v < 0 {
+		sign, v = "-", -v
+	}
+	// Digit terpendek + eksponen dari bentuk saintifik Go:
+	// d.dddde±xx berarti nilai = digits * 10^(n-k).
+	sci := strconv.FormatFloat(v, 'e', -1, 64)
+	mantissa, expText, _ := strings.Cut(sci, "e")
+	exp, _ := strconv.Atoi(expText)
+	digits := strings.Replace(mantissa, ".", "", 1)
+	k := len(digits)
+	n := exp + 1
+	switch {
+	case k <= n && n <= 21:
+		return sign + digits + strings.Repeat("0", n-k)
+	case 0 < n && n <= 21:
+		return sign + digits[:n] + "." + digits[n:]
+	case -6 < n && n <= 0:
+		return sign + "0." + strings.Repeat("0", -n) + digits
+	case k == 1:
+		return sign + digits + "e" + jsExponent(n-1)
+	default:
+		return sign + digits[:1] + "." + digits[1:] + "e" + jsExponent(n-1)
+	}
+}
+
+func jsExponent(e int) string {
+	if e >= 0 {
+		return "+" + strconv.Itoa(e)
+	}
+	return strconv.Itoa(e)
+}
+
+// jsJSONStringify meniru JSON.stringify(row) legacy persis untuk
+// nilai hasil JSON.parse: urutan kunci objek sisip (kunci indeks
+// integer naik lebih dulu, aturan properti JS), angka tak hingga
+// jadi null, string tanpa escape HTML/unicode selain wajib JSON.
+func jsJSONStringify(raw any) string {
+	var b strings.Builder
+	writeJSJSON(&b, raw)
+	return b.String()
+}
+
+func writeJSJSON(b *strings.Builder, raw any) {
+	switch v := raw.(type) {
+	case nil:
+		b.WriteString("null")
+	case bool:
+		if v {
+			b.WriteString("true")
+		} else {
+			b.WriteString("false")
+		}
+	case float64:
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			b.WriteString("null")
+		} else {
+			b.WriteString(runsnetJSNumber(v))
+		}
+	case string:
+		writeJSJSONString(b, v)
+	case []any:
+		b.WriteByte('[')
+		for i, item := range v {
+			if i > 0 {
+				b.WriteByte(',')
+			}
+			writeJSJSON(b, item)
+		}
+		b.WriteByte(']')
+	case *jsObject:
+		b.WriteByte('{')
+		for i, key := range jsPropertyOrder(v.keys) {
+			if i > 0 {
+				b.WriteByte(',')
+			}
+			writeJSJSONString(b, key)
+			b.WriteByte(':')
+			writeJSJSON(b, v.vals[key])
+		}
+		b.WriteByte('}')
+	}
+}
+
+func writeJSJSONString(b *strings.Builder, s string) {
+	b.WriteByte('"')
+	for _, r := range s {
+		switch r {
+		case '"':
+			b.WriteString(`\"`)
+		case '\\':
+			b.WriteString(`\\`)
+		case '\b':
+			b.WriteString(`\b`)
+		case '\f':
+			b.WriteString(`\f`)
+		case '\n':
+			b.WriteString(`\n`)
+		case '\r':
+			b.WriteString(`\r`)
+		case '\t':
+			b.WriteString(`\t`)
+		default:
+			if r < 0x20 {
+				fmt.Fprintf(b, `\u%04x`, r)
+			} else {
+				b.WriteRune(r)
+			}
+		}
+	}
+	b.WriteByte('"')
+}
+
+// jsPropertyOrder: kunci indeks array kanonik (0..2^32-2) naik
+// numerik dulu, sisanya urutan sisip — urutan Object.keys JS.
+func jsPropertyOrder(keys []string) []string {
+	var indexed, rest []string
+	for _, key := range keys {
+		if _, ok := runsnetArrayIndexKey(key); ok {
+			indexed = append(indexed, key)
+		} else {
+			rest = append(rest, key)
+		}
+	}
+	sort.Slice(indexed, func(i, j int) bool {
+		a, _ := runsnetArrayIndexKey(indexed[i])
+		c, _ := runsnetArrayIndexKey(indexed[j])
+		return a < c
+	})
+	return append(indexed, rest...)
+}
+
+func runsnetArrayIndexKey(key string) (uint64, bool) {
+	if key == "" || (len(key) > 1 && key[0] == '0') {
+		return 0, false
+	}
+	n, err := strconv.ParseUint(key, 10, 64)
+	if err != nil || n >= 1<<32-1 || strconv.FormatUint(n, 10) != key {
+		return 0, false
+	}
+	return n, true
 }
 
 func extractAttr(raw any, attr string) string {
@@ -365,11 +652,57 @@ func buildDtParams(start, length int) url.Values {
 	return p
 }
 
-func cellAt(row []any, i int) any {
-	if i < len(row) {
-		return row[i]
+// rowCell meniru row[i] JS legacy untuk baris apa pun: array per
+// indeks, string per code unit UTF-16 (baris "bukan-array" jadi
+// custId "u", nama "k", dst; belahan pasangan surrogate jadi
+// U+FFFD seperti terkirim ke DB), objek per kunci "i", angka/bool
+// undefined. Baris null ditolak pemanggil (legacy TypeError).
+func rowCell(row any, units []uint16, i int) any {
+	switch v := row.(type) {
+	case []any:
+		if i < len(v) {
+			return v[i]
+		}
+	case string:
+		if i < len(units) {
+			if u := units[i]; u < 0xd800 || u > 0xdfff {
+				return string(rune(u))
+			}
+			return "\ufffd"
+		}
+	case *jsObject:
+		return v.vals[strconv.Itoa(i)]
 	}
 	return nil
+}
+
+// jsPageRows meniru `if (!json.data || json.data.length === 0)
+// break; for (const row of json.data)` legacy. Data string tak
+// kosong diiterasi per code point dan tiap baris 1 karakter selalu
+// custId kosong, jadi nol baris tetapi start tetap maju; data
+// angka/bool/objek (selain length 0) tidak iterable: TypeError.
+func jsPageRows(data any) (rows []any, empty bool, err error) {
+	switch v := data.(type) {
+	case nil:
+		return nil, true, nil
+	case bool:
+		if !v {
+			return nil, true, nil
+		}
+	case float64:
+		if v == 0 {
+			return nil, true, nil
+		}
+	case string:
+		return nil, v == "", nil
+	case []any:
+		return v, len(v) == 0, nil
+	case *jsObject:
+		if length, ok := v.vals["length"].(float64); ok && length == 0 {
+			return nil, true, nil
+		}
+	}
+	return nil, false, errors.New("data RunsNet tidak iterable")
 }
 
 // scrapeRunsnetCustomers menarik semua pelanggan pagination 100,
@@ -380,6 +713,8 @@ func (s *CustomersWriteStore) scrapeRunsnetCustomers(ctx context.Context, cfg ru
 	const length = 100
 	total := math.Inf(1)
 	for float64(start) < total {
+		// QueryEscape disengaja (selisih disetujui tercatat, lihat
+		// kepala file): jangan kembalikan interpolasi mentah legacy.
 		target := cfg.url + "/view/model/previewc/query/pelanggan.php?data1=&data2=&data3=&data4=&target=" +
 			url.QueryEscape(cfg.target) + "&data6="
 		res, err := s.rfetch(ctx, http.MethodPost, target,
@@ -405,51 +740,71 @@ func (s *CustomersWriteStore) scrapeRunsnetCustomers(ctx context.Context, cfg ru
 		if int64(len(body)) > runsnetPageCap {
 			return nil, errors.New("respons RunsNet terlalu besar")
 		}
-		var page struct {
-			RecordsFiltered *float64 `json:"recordsFiltered"`
-			Data            [][]any  `json:"data"`
-		}
-		if err := json.Unmarshal(body, &page); err != nil {
+		page, err := decodeJSJSON(body)
+		if err != nil {
 			return nil, err
 		}
-		total = 0
-		if page.RecordsFiltered != nil {
-			total = *page.RecordsFiltered
+		if page == nil {
+			// Legacy json.recordsFiltered pada null: TypeError.
+			return nil, errors.New("respons RunsNet bukan objek halaman")
 		}
-		if len(page.Data) == 0 {
+		obj, isObj := page.(*jsObject)
+		if !isObj {
+			// Legacy: recordsFiltered/data undefined, total 0, break.
+			total = 0
 			break
 		}
-		for _, row := range page.Data {
-			custID := stripHTML(cellAt(row, 1))
+		// Legacy total = recordsFiltered || 0 lalu dibandingkan
+		// numerik; Number() menyamakan string "3"/bool/array dan
+		// membuat assertComplete ikut memeriksa total string tak
+		// lengkap (legacy menerimanya parsial; ini lebih aman).
+		total = 0
+		if rawTotal, seen := obj.vals["recordsFiltered"]; seen {
+			total = jsNumberValue(rawTotal)
+		}
+		rows, empty, err := jsPageRows(obj.vals["data"])
+		if err != nil {
+			return nil, err
+		}
+		if empty {
+			break
+		}
+		for _, row := range rows {
+			if row == nil {
+				// Legacy row[1] pada null: TypeError, nol upsert.
+				return nil, errors.New("baris RunsNet null")
+			}
+			var units []uint16
+			if text, isText := row.(string); isText {
+				units = utf16.Encode([]rune(text))
+			}
+			cell := func(i int) any { return rowCell(row, units, i) }
+			custID := stripHTML(cell(1))
 			if custID == "" {
-				custID = extractAttr(cellAt(row, 0), "value")
+				custID = extractAttr(cell(0), "value")
 			}
 			if custID == "" {
 				continue
 			}
-			name := stripHTML(cellAt(row, 2))
+			name := stripHTML(cell(2))
 			if name == "" {
 				name = custID
 			}
-			status := stripHTML(cellAt(row, 10))
+			status := stripHTML(cell(10))
 			if status == "" {
 				status = "Active"
 			}
-			var rawBuf bytes.Buffer
-			enc := json.NewEncoder(&rawBuf)
-			enc.SetEscapeHTML(false)
-			_ = enc.Encode(row)
 			result = append(result, parsedRunsnetCustomer{
 				custID:         custID,
 				name:           name,
-				serviceProfile: stripHTML(cellAt(row, 3)),
-				typ:            stripHTML(cellAt(row, 5)),
-				spkDate:        stripHTML(cellAt(row, 6)),
-				activeDate:     stripHTML(cellAt(row, 7)),
-				expiredDate:    stripHTML(cellAt(row, 8)),
-				connectivity:   stripHTML(cellAt(row, 9)),
+				serviceProfile: stripHTML(cell(3)),
+				typ:            stripHTML(cell(5)),
+				spkDate:        stripHTML(cell(6)),
+				activeDate:     stripHTML(cell(7)),
+				expiredDate:    stripHTML(cell(8)),
+				connectivity:   stripHTML(cell(9)),
 				status:         status,
-				rawJSON:        strings.TrimRight(rawBuf.String(), "\n"),
+				rawJSON:        jsJSONStringify(row),
 			})
 		}
 		start += length

@@ -15,7 +15,9 @@ export type GoGroup =
   | "alignment"
   | "infrastructure"
   | "customers-read"
-  | "customers-write";
+  | "customers-write"
+  | "map-read"
+  | "peta-read";
 
 // Nama flag env per grup (di Next saja; Go tidak membaca flag).
 export const GO_GROUPS: Record<GoGroup, string> = {
@@ -28,6 +30,8 @@ export const GO_GROUPS: Record<GoGroup, string> = {
   infrastructure: "GO_INFRASTRUCTURE",
   "customers-read": "GO_CUSTOMERS_READ",
   "customers-write": "GO_CUSTOMERS_WRITE",
+  "map-read": "GO_MAP_READ",
+  "peta-read": "GO_PETA_READ",
 };
 
 // Cap body per grup, ditegakkan di proxy sebelum buffering (proxy jalan
@@ -44,6 +48,9 @@ export const GO_BODY_CAPS: Record<GoGroup, number> = {
   "customers-read": 16 * 1024,
   // Mutasi customers body kecil semua (koordinat/durasi/pullFresh).
   "customers-write": 16 * 1024,
+  // Batch 8 GET tanpa body (body dibuang proxy): cap nominal.
+  "map-read": 16 * 1024,
+  "peta-read": 16 * 1024,
 };
 
 // Fail-closed: hanya "1" menyalakan; nilai lain/typo = jalur legacy.
@@ -74,6 +81,10 @@ export const GO_PROXY_TIMEOUTS_MS: Record<GoGroup, number> = {
   infrastructure: 12_000,
   "customers-read": 12_000,
   "customers-write": 180_000,
+  // Batch 8 payload full-scan besar + GenieACS/MikroTik/seed VLAN:
+  // proxy 30 detik, handler Go ctx 25 detik (Q tercatat).
+  "map-read": 30_000,
+  "peta-read": 30_000,
 };
 
 // Grup yang DELETE-nya membaca body (Batch 5 infrastructure:

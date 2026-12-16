@@ -22,6 +22,8 @@ test("peta grup -> nama flag env + cap body", () => {
     infrastructure: "GO_INFRASTRUCTURE",
     "customers-read": "GO_CUSTOMERS_READ",
     "customers-write": "GO_CUSTOMERS_WRITE",
+    "map-read": "GO_MAP_READ",
+    "peta-read": "GO_PETA_READ",
   });
   assert.equal(core.GO_BODY_CAPS.notes, 128 * 1024);
   assert.equal(core.GO_BODY_CAPS.tutorial, 256 * 1024);
@@ -32,10 +34,15 @@ test("peta grup -> nama flag env + cap body", () => {
   assert.equal(core.GO_BODY_CAPS.infrastructure, 256 * 1024);
   assert.equal(core.GO_BODY_CAPS["customers-read"], 16 * 1024);
   assert.equal(core.GO_BODY_CAPS["customers-write"], 16 * 1024);
+  assert.equal(core.GO_BODY_CAPS["map-read"], 16 * 1024);
+  assert.equal(core.GO_BODY_CAPS["peta-read"], 16 * 1024);
   // Timeout per grup Q7: alignment 30 detik, sisanya 12.
   // Batch 7 customers-write 180 detik (capture + pullFresh).
   assert.equal(core.GO_PROXY_TIMEOUTS_MS.alignment, 30_000);
   assert.equal(core.GO_PROXY_TIMEOUTS_MS["customers-write"], 180_000);
+  // Batch 8 map/peta 30 detik (payload besar + GenieACS/MikroTik).
+  assert.equal(core.GO_PROXY_TIMEOUTS_MS["map-read"], 30_000);
+  assert.equal(core.GO_PROXY_TIMEOUTS_MS["peta-read"], 30_000);
   for (const group of [
     "notes",
     "tutorial",
@@ -557,4 +564,109 @@ test("route Batch 7 customers-write: 8 sisipan mutasi saja, GET utuh", () => {
     proxy,
     /group === "customers-read" \|\| group === "customers-write"/,
   );
+});
+
+test("route Batch 8 map/peta: 27 sisipan GET saja, mutasi utuh", () => {
+  const mapRoutes = [
+    "../src/app/api/map/cables/route.ts",
+    "../src/app/api/map/cables/zoom/route.ts",
+    "../src/app/api/map/config/route.ts",
+    "../src/app/api/map/customers/route.ts",
+    "../src/app/api/map/customers/viewport/route.ts",
+    "../src/app/api/map/customers/[id]/route.ts",
+    "../src/app/api/map/customers/[id]/location/route.ts",
+    "../src/app/api/map/data-source/route.ts",
+    "../src/app/api/map/drawing-layers/route.ts",
+    "../src/app/api/map/drawing-layers/[id]/route.ts",
+    "../src/app/api/map/hierarchy/route.ts",
+    "../src/app/api/map/infrastructure/route.ts",
+    "../src/app/api/map/infrastructure/[id]/route.ts",
+    "../src/app/api/map/infrastructure/[id]/location/route.ts",
+    "../src/app/api/map/layers/route.ts",
+    "../src/app/api/map/legend/route.ts",
+    "../src/app/api/map/markers/route.ts",
+    "../src/app/api/map/network/route.ts",
+    "../src/app/api/map/routes/route.ts",
+    "../src/app/api/map/routes/[id]/tail/route.ts",
+    "../src/app/api/map/unified/route.ts",
+  ];
+  const petaRoutes = [
+    "../src/app/api/peta/config/route.ts",
+    "../src/app/api/peta/data/route.ts",
+    "../src/app/api/peta/customers/[id]/detail/route.ts",
+    "../src/app/api/peta/customers/[id]/traffic/route.ts",
+    "../src/app/api/peta/devices/[id]/olt/route.ts",
+    "../src/app/api/peta/layers/route.ts",
+  ];
+  assert.equal(mapRoutes.length + petaRoutes.length, 27);
+  for (const [routes, group] of [
+    [mapRoutes, "map-read"],
+    [petaRoutes, "peta-read"],
+  ]) {
+    for (const path of routes) {
+      const src = read(path);
+      // Tepat satu sisipan per file, di handler GET sebelum guard.
+      assert.equal(
+        src.match(new RegExp(`goFlag\\("${group}"\\)`, "g")).length,
+        1,
+        path,
+      );
+      const getAt = src.indexOf("function GET");
+      const flagAt = src.indexOf(`goFlag("${group}")`);
+      assert.ok(flagAt > getAt, path);
+      const guardAt = Math.min(
+        ...["return withApiSession", "return withApiPermission"]
+          .map((needle) => src.indexOf(needle, getAt))
+          .filter((i) => i >= 0),
+      );
+      assert.ok(flagAt < guardAt, path);
+      // Mutasi file sama tidak ter-proxy: blok tiap handler mutasi
+      // (sampai export berikutnya) tanpa goFlag grup ini. Cables
+      // POST mendahului GET, jadi per-blok bukan sesudah-mutasi.
+      for (const method of ["POST", "PATCH", "PUT", "DELETE"]) {
+        const at = src.indexOf(`function ${method}`);
+        if (at < 0) continue;
+        const next = src.indexOf("export", at + 10);
+        const block = src.slice(at, next === -1 ? undefined : next);
+        assert.equal(block.includes(`goFlag("${group}")`), false, path);
+      }
+    }
+  }
+  // Id teks bebas encoder Batch 5 (PPPoE/nama ber-titik/@).
+  for (const path of [...mapRoutes, ...petaRoutes].filter((p) =>
+    p.includes("[id]"),
+  ))
+    assert.match(
+      read(path),
+      /encodeGoTextPathSegment\(\(await (params|props\.params)\)\.id\)/,
+      path,
+    );
+  // Matriks dua flag independen: compose whitelist kosong keduanya,
+  // env map/tile/GenieACS sama app+backend (dua kemunculan).
+  for (const compose of ["../compose.yaml", "../compose.coolify.yaml"]) {
+    const src = read(compose);
+    assert.match(src, /GO_MAP_READ: \$\{GO_MAP_READ:-\}/);
+    assert.match(src, /GO_PETA_READ: \$\{GO_PETA_READ:-\}/);
+    for (const name of [
+      "NEXT_PUBLIC_MAP_DEFAULT_LAT",
+      "NEXT_PUBLIC_MAP_SATELLITE_URL",
+      "MAP_AREA_NAME",
+      "NEXT_PUBLIC_TILE_PROVIDER",
+      "NEXT_PUBLIC_TILE_URL",
+      "GENIEACS_NBI_USER",
+      "GENIEACS_NBI_PASSWORD",
+      "GENIEACS_TIMEOUT_MS",
+    ])
+      assert.equal(
+        src.match(new RegExp(`${name}: \\$\\{${name}:-\\}`, "g")).length,
+        2,
+        `${compose} ${name}`,
+      );
+  }
+  // Flag literal per grup + log 502 meredaksi id map/peta.
+  const proxy = read("../src/lib/go-proxy.ts");
+  assert.match(proxy, /process\.env\.GO_MAP_READ/);
+  assert.match(proxy, /process\.env\.GO_PETA_READ/);
+  assert.match(proxy, /\/api\/map\/customers\/\{id\}/);
+  assert.match(proxy, /\/api\/peta\/\$1\/\{id\}/);
 });

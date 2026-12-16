@@ -7,9 +7,16 @@ import {
 } from "@/lib/data-source-registry";
 import { checkMapDatabaseHealth } from "@/services/real-map-data.service";
 
+import { goFlag, proxyGo } from "@/lib/go-proxy";
 export const runtime = "nodejs";
 
 export function GET(request: Request) {
+  if (goFlag("map-read"))
+    return proxyGo(
+      request,
+      "map-read",
+      "/api/map/data-source",
+    );
   return withApiSession(request, async () => {
     try {
       const health = await checkMapDatabaseHealth();

@@ -3,6 +3,7 @@ import { withApiSession } from "@/lib/api";
 import { viewportCustomersQuerySchema } from "@/validators/customer-location";
 import { getCustomersByViewport } from "@/services/customer-location.service";
 
+import { goFlag, proxyGo } from "@/lib/go-proxy";
 export const runtime = "nodejs";
 
 /**
@@ -11,6 +12,12 @@ export const runtime = "nodejs";
  * Mendukung bounding box koordinat (minLat, maxLat, minLng, maxLng / south, north, west, east / bbox).
  */
 export function GET(request: Request) {
+  if (goFlag("map-read"))
+    return proxyGo(
+      request,
+      "map-read",
+      "/api/map/customers/viewport",
+    );
   return withApiSession(request, async () => {
     try {
       const url = new URL(request.url);

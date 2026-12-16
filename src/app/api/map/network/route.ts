@@ -2,9 +2,16 @@ import { withApiSession } from "@/lib/api";
 import { getCompleteRealMapData } from "@/services/real-map-data.service";
 // Endpoint data peta terpadu operasional (mengintegrasikan getNetworkMapData dengan relasi kabel dan hierarki)
 
+import { goFlag, proxyGo } from "@/lib/go-proxy";
 export const runtime = "nodejs";
 
 export function GET(request: Request) {
+  if (goFlag("map-read"))
+    return proxyGo(
+      request,
+      "map-read",
+      "/api/map/network",
+    );
   return withApiSession(request, async () => {
     const url = new URL(request.url);
     const includeCables = url.searchParams.get("cables") !== "false";

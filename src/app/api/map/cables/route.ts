@@ -7,6 +7,7 @@ import {
 } from "@/services/cable-map.service";
 import { cableZoomQuerySchema } from "@/validators/cable-query";
 
+import { goFlag, proxyGo } from "@/lib/go-proxy";
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
@@ -43,6 +44,12 @@ export async function POST(request: Request) {
 }
 
 export async function GET(request: Request) {
+  if (goFlag("map-read"))
+    return proxyGo(
+      request,
+      "map-read",
+      "/api/map/cables",
+    );
   return withApiSession(request, async () => {
     try {
       const url = new URL(request.url);

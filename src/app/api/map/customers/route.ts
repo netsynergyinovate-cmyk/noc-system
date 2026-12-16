@@ -3,9 +3,16 @@ import { withApiSession } from "@/lib/api";
 import { geocodedCustomersQuerySchema } from "@/validators/customer-location";
 import { getGeocodedCustomers } from "@/services/customer-location.service";
 
+import { goFlag, proxyGo } from "@/lib/go-proxy";
 export const runtime = "nodejs";
 
 export function GET(request: Request) {
+  if (goFlag("map-read"))
+    return proxyGo(
+      request,
+      "map-read",
+      "/api/map/customers",
+    );
   return withApiSession(request, async () => {
     try {
       const url = new URL(request.url);

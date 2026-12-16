@@ -46,6 +46,10 @@ export function goFlag(group: GoGroup): boolean {
       return goFlagEnabled(process.env.GO_CUSTOMERS_READ);
     case "customers-write":
       return goFlagEnabled(process.env.GO_CUSTOMERS_WRITE);
+    case "map-read":
+      return goFlagEnabled(process.env.GO_MAP_READ);
+    case "peta-read":
+      return goFlagEnabled(process.env.GO_PETA_READ);
   }
 }
 
@@ -54,15 +58,28 @@ function backendUnreachable(
   path: string,
   failure: number | string,
 ): Response {
-  // customers-read/write: segmen {id} bisa PPPoE username (PII);
-  // log hanya templat path, bukan nilai id/query phone.
-  const logPath =
-    group === "customers-read" || group === "customers-write"
-      ? path.replace(
-          /^\/api\/customers\/(?!geocoded$|live-status$|sync-billing-names$)[^/]+/,
-          "/api/customers/{id}",
-        )
-      : path;
+  // customers-read/write + map/peta Batch 8: segmen {id} bisa
+  // PPPoE username/nama perangkat (PII); log hanya templat path,
+  // bukan nilai id/query search. Query tidak pernah dilog.
+  let logPath = path;
+  if (group === "customers-read" || group === "customers-write") {
+    logPath = path.replace(
+      /^\/api\/customers\/(?!geocoded$|live-status$|sync-billing-names$)[^/]+/,
+      "/api/customers/{id}",
+    );
+  } else if (group === "map-read") {
+    logPath = path
+      .replace(
+        /^\/api\/map\/customers\/(?!viewport(?:\/|$))[^/]+/,
+        "/api/map/customers/{id}",
+      )
+      .replace(/^\/api\/map\/(drawing-layers|infrastructure|routes)\/[^/]+/, "/api/map/$1/{id}");
+  } else if (group === "peta-read") {
+    logPath = path.replace(
+      /^\/api\/peta\/(customers|devices)\/[^/]+/,
+      "/api/peta/$1/{id}",
+    );
+  }
   console.error(goProxyFailureLogLine(group, logPath, failure));
   return Response.json(goBackendUnreachableBody(), {
     status: 502,

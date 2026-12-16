@@ -10,6 +10,7 @@ import {
   batchSaveMapDrawingLayers,
 } from "@/services/map-drawing-layers.service";
 
+import { goFlag, proxyGo } from "@/lib/go-proxy";
 export const runtime = "nodejs";
 
 /**
@@ -17,6 +18,12 @@ export const runtime = "nodejs";
  * Mengambil daftar lapisan gambar anotasi peta operasional riil dari PostgreSQL.
  */
 export async function GET(request: Request) {
+  if (goFlag("map-read"))
+    return proxyGo(
+      request,
+      "map-read",
+      "/api/map/drawing-layers",
+    );
   return withApiSession(request, async () => {
     try {
       const url = new URL(request.url);

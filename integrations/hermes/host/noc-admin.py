@@ -27,12 +27,16 @@ import urllib.request
 UUID = os.environ.get("COOLIFY_APP_UUID", "fvw1dgrtejbrtjvgo16c53vj")
 COOLIFY_API = os.environ.get("COOLIFY_API", "http://127.0.0.1:8000/api/v1")
 TOKEN_FILE = os.path.expanduser("~/.config/noc-autodeploy/token")
-# Nama layanan -> pola nama container (Coolify menambah akhiran waktu deploy).
+# Nama layanan -> pola nama container utama persis (Coolify menambah akhiran
+# waktu deploy -YYYYMMDDTHHMMSS). Jangkar akhir wajib: tanpa itu container
+# backup lama (mis. ...-bak-gomarkers-...) dan genieacs-mongo ikut cocok dan
+# bisa terpilih sebagai "app"/"genieacs", memicu alert palsu exited.
+_DEPLOY_SUFFIX = r"(-\d{8}T\d{6})?$"
 SERVICES = {
-    "app": rf"^app-{UUID}",
-    "backend": rf"^backend-{UUID}",
-    "postgres": rf"^postgres-{UUID}",
-    "genieacs": rf"^genieacs-{UUID}",
+    "app": rf"^app-{UUID}{_DEPLOY_SUFFIX}",
+    "backend": rf"^backend-{UUID}{_DEPLOY_SUFFIX}",
+    "postgres": rf"^postgres-{UUID}{_DEPLOY_SUFFIX}",
+    "genieacs": rf"^genieacs-{UUID}{_DEPLOY_SUFFIX}",
     "hermes": r"^hermes-agent-",
     "proxy": r"^coolify-proxy$",
     "tailscale": r"^tailscale$",

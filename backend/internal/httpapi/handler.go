@@ -170,6 +170,13 @@ type Options struct {
 	// Infrastructure melayani infrastructure 14 (Batch 5). Kosong
 	// berarti rute itu tidak terdaftar.
 	Infrastructure InfrastructureStore
+	// CustomersRead melayani customers baca 15 GET (Batch 6). Kosong
+	// berarti rute itu tidak terdaftar. Live-status memakai svc
+	// Customers existing, traffic-live memakai Routers existing.
+	CustomersRead CustomersReadStore
+	// CustomersReadDemo = DashboardMode "demo": traffic-live queue
+	// mock kosong -> data null persis legacy demo.
+	CustomersReadDemo bool
 	// Now adalah jam untuk jawaban yang memuat waktu (nextRunAt pada endpoint
 	// billing). Bawaannya time.Now; tes mengisinya agar jawabannya tetap. Pemeriksaan
 	// tiket tetap memakai jam sistem.
@@ -287,6 +294,14 @@ func NewHandler(opts Options) http.Handler {
 			registerInfrastructure(mux, opts)
 		} else if opts.Logger != nil {
 			opts.Logger.Warn("rute infrastructure Batch 5 tidak didaftarkan: guard kosong")
+		}
+	}
+	// Batch 6 Jalur A: pola sama per domain.
+	if opts.CustomersRead != nil {
+		if opts.Guard != nil {
+			registerCustomersRead(mux, opts)
+		} else if opts.Logger != nil {
+			opts.Logger.Warn("rute customers-read Batch 6 tidak didaftarkan: guard kosong")
 		}
 	}
 

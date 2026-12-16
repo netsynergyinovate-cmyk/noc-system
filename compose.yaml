@@ -63,6 +63,7 @@ services:
       GO_DEVICES: ${GO_DEVICES:-}
       GO_ALIGNMENT: ${GO_ALIGNMENT:-}
       GO_INFRASTRUCTURE: ${GO_INFRASTRUCTURE:-}
+      GO_CUSTOMERS_READ: ${GO_CUSTOMERS_READ:-}
       # OSRM untuk POST /api/snap (compose.osrm.yaml, jaringan yang sama).
       OSRM_BASE_URL: ${OSRM_BASE_URL:-http://osrm:5000}
       LOGTO_ENDPOINT: ${LOGTO_ENDPOINT:-http://localhost:3301}

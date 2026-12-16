@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { withApiSession } from "@/lib/api";
 import { syncCustomerNamesFromBilling } from "@/services/runsnet-billing.service";
 
+import { goFlag, proxyGo } from "@/lib/go-proxy";
 export const runtime = "nodejs";
 
 export function POST(request: Request) {
@@ -32,6 +33,12 @@ export function POST(request: Request) {
 }
 
 export function GET(request: Request) {
+  if (goFlag("customers-read"))
+    return proxyGo(
+      request,
+      "customers-read",
+      "/api/customers/sync-billing-names",
+    );
   return withApiSession(request, async () => {
     try {
       const result = await syncCustomerNamesFromBilling({ pullFresh: false });

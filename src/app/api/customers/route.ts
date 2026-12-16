@@ -5,9 +5,12 @@ import { customers } from "@/db/schema";
 import { asc } from "drizzle-orm";
 import { customerPhonesSql } from "@/services/customer-phones";
 
+import { goFlag, proxyGo } from "@/lib/go-proxy";
 export const runtime = "nodejs";
 
 export function GET(request: Request) {
+  if (goFlag("customers-read"))
+    return proxyGo(request, "customers-read", "/api/customers");
   return withApiSession(request, async () => {
     try {
       const url = new URL(request.url);

@@ -64,6 +64,7 @@ services:
       GO_DEVICES: ${GO_DEVICES:-}
       GO_ALIGNMENT: ${GO_ALIGNMENT:-}
       GO_INFRASTRUCTURE: ${GO_INFRASTRUCTURE:-}
+      GO_CUSTOMERS_READ: ${GO_CUSTOMERS_READ:-}
       GENIEACS_NBI_URL: http://genieacs:7557
       GENIEACS_URL: http://genieacs:7557
       # Domain publik untuk QR verifikasi invoice (mis. Tailscale Funnel); kosong = BETTER_AUTH_URL.

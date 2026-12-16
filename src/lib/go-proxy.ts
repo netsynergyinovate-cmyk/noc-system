@@ -42,6 +42,8 @@ export function goFlag(group: GoGroup): boolean {
       return goFlagEnabled(process.env.GO_ALIGNMENT);
     case "infrastructure":
       return goFlagEnabled(process.env.GO_INFRASTRUCTURE);
+    case "customers-read":
+      return goFlagEnabled(process.env.GO_CUSTOMERS_READ);
   }
 }
 
@@ -50,7 +52,16 @@ function backendUnreachable(
   path: string,
   failure: number | string,
 ): Response {
-  console.error(goProxyFailureLogLine(group, path, failure));
+  // customers-read: segmen {id} bisa PPPoE username (PII); log hanya
+  // templat path, bukan nilai id.
+  const logPath =
+    group === "customers-read"
+      ? path.replace(
+          /^\/api\/customers\/(?!geocoded$|live-status$|sync-billing-names$)[^/]+/,
+          "/api/customers/{id}",
+        )
+      : path;
+  console.error(goProxyFailureLogLine(group, logPath, failure));
   return Response.json(goBackendUnreachableBody(), {
     status: 502,
     headers: { "Cache-Control": "private, no-store" },

@@ -12,7 +12,8 @@ export type GoGroup =
   | "thresholds"
   | "feature-markers"
   | "devices"
-  | "alignment";
+  | "alignment"
+  | "infrastructure";
 
 // Nama flag env per grup (di Next saja; Go tidak membaca flag).
 export const GO_GROUPS: Record<GoGroup, string> = {
@@ -22,6 +23,7 @@ export const GO_GROUPS: Record<GoGroup, string> = {
   "feature-markers": "GO_FEATURE_MARKERS",
   devices: "GO_DEVICES",
   alignment: "GO_ALIGNMENT",
+  infrastructure: "GO_INFRASTRUCTURE",
 };
 
 // Cap body per grup, ditegakkan di proxy sebelum buffering (proxy jalan
@@ -33,6 +35,7 @@ export const GO_BODY_CAPS: Record<GoGroup, number> = {
   "feature-markers": 512 * 1024,
   devices: 256 * 1024,
   alignment: 16 * 1024,
+  infrastructure: 256 * 1024,
 };
 
 // Fail-closed: hanya "1" menyalakan; nilai lain/typo = jalur legacy.
@@ -57,7 +60,15 @@ export const GO_PROXY_TIMEOUTS_MS: Record<GoGroup, number> = {
   "feature-markers": 12_000,
   devices: 12_000,
   alignment: 30_000,
+  infrastructure: 12_000,
 };
+
+// Grup yang DELETE-nya membaca body (Batch 5 infrastructure:
+// DELETE koleksi {id}). Grup lain body DELETE tetap dibuang
+// persis perilaku lama; opt-in per grup, jangan digeneralisasi.
+export const GO_DELETE_BODY_GROUPS: ReadonlySet<GoGroup> = new Set([
+  "infrastructure",
+]);
 
 // Content-Length terdeklarasi > cap: tolak dini 413 tanpa membaca body.
 // Nilai absen/bukan angka utuh = false; cap streaming readBodyCapped
@@ -207,7 +218,7 @@ export function goBackendUnreachableBody(): {
 }
 
 // Body 413 per grup sesuai bentuk error domainnya: hanya tutorial
-// datar; notes/thresholds/feature-markers/devices/alignment bersarang.
+// datar; grup lain (termasuk infrastructure) bersarang.
 export function goPayloadTooLargeBody(
   group: GoGroup,
 ): { error: { code: string; message: string } } | { error: string } {

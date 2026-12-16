@@ -6,6 +6,7 @@ import {
   filterGoRequestHeaders,
   filterGoResponseHeaders,
   GO_BODY_CAPS,
+  GO_DELETE_BODY_GROUPS,
   GO_BODY_READ_TIMEOUT_MS,
   GO_PROXY_TIMEOUTS_MS,
   goBackendUnreachableBody,
@@ -39,6 +40,8 @@ export function goFlag(group: GoGroup): boolean {
       return goFlagEnabled(process.env.GO_DEVICES);
     case "alignment":
       return goFlagEnabled(process.env.GO_ALIGNMENT);
+    case "infrastructure":
+      return goFlagEnabled(process.env.GO_INFRASTRUCTURE);
   }
 }
 
@@ -62,13 +65,15 @@ export async function proxyGo(
   if (!env.BACKEND_INTERNAL_URL) {
     return backendUnreachable(group, path, "konfigurasi");
   }
-  // Body hanya untuk POST/PATCH/PUT; GET/DELETE body dibuang (legacy
-  // mengabaikannya; fetch GET berbody melempar).
+  // Body untuk POST/PATCH/PUT; DELETE hanya grup opt-in
+  // (infrastructure membaca {id}); GET body selalu dibuang
+  // (fetch GET berbody melempar).
   let body: Uint8Array<ArrayBuffer> | undefined;
   if (
     request.method === "POST" ||
     request.method === "PATCH" ||
-    request.method === "PUT"
+    request.method === "PUT" ||
+    (request.method === "DELETE" && GO_DELETE_BODY_GROUPS.has(group))
   ) {
     const payloadTooLarge = () =>
       Response.json(goPayloadTooLargeBody(group), {

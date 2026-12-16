@@ -1,10 +1,13 @@
 import { NextResponse } from "next/server";
 import { withApiSession } from "@/lib/api";
 import { getNetworkHierarchyData } from "@/services/network-hierarchy.service";
+import { goFlag, proxyGo } from "@/lib/go-proxy";
 
 export const runtime = "nodejs";
 
 export async function GET(request: Request) {
+  if (goFlag("infrastructure"))
+    return proxyGo(request, "infrastructure", "/api/infrastructure/hierarchy");
   return withApiSession(request, async () => {
     try {
       const url = new URL(request.url);

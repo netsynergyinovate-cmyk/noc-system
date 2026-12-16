@@ -12,10 +12,13 @@ import {
   updateInfrastructureLocation,
   deleteInfrastructurePoint,
 } from "@/services/map-infrastructure.service";
+import { goFlag, proxyGo } from "@/lib/go-proxy";
 
 export const runtime = "nodejs";
 
 export async function GET(request: Request) {
+  if (goFlag("infrastructure"))
+    return proxyGo(request, "infrastructure", "/api/infrastructure");
   return withApiSession(request, async () => {
     try {
       const url = new URL(request.url);
@@ -52,6 +55,8 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
+  if (goFlag("infrastructure"))
+    return proxyGo(request, "infrastructure", "/api/infrastructure");
   return withApiSession(request, async (session) => {
     try {
       const body = await request.json().catch(() => null);
@@ -88,6 +93,8 @@ export async function POST(request: Request) {
 }
 
 export async function PATCH(request: Request) {
+  if (goFlag("infrastructure"))
+    return proxyGo(request, "infrastructure", "/api/infrastructure");
   return withApiSession(request, async (session) => {
     try {
       const url = new URL(request.url);
@@ -137,6 +144,8 @@ export async function PATCH(request: Request) {
 export const PUT = PATCH;
 
 export async function DELETE(request: Request) {
+  if (goFlag("infrastructure"))
+    return proxyGo(request, "infrastructure", "/api/infrastructure");
   return withApiSession(request, async (session) => {
     try {
       const url = new URL(request.url);

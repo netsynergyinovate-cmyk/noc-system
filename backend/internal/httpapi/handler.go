@@ -167,6 +167,9 @@ type Options struct {
 	// Alignment melayani alignment 3 (Batch 4). Kosong berarti rute
 	// itu tidak terdaftar.
 	Alignment AlignmentStore
+	// Infrastructure melayani infrastructure 14 (Batch 5). Kosong
+	// berarti rute itu tidak terdaftar.
+	Infrastructure InfrastructureStore
 	// Now adalah jam untuk jawaban yang memuat waktu (nextRunAt pada endpoint
 	// billing). Bawaannya time.Now; tes mengisinya agar jawabannya tetap. Pemeriksaan
 	// tiket tetap memakai jam sistem.
@@ -276,6 +279,14 @@ func NewHandler(opts Options) http.Handler {
 			registerAlignment(mux, opts)
 		} else if opts.Logger != nil {
 			opts.Logger.Warn("rute alignment Batch 4 tidak didaftarkan: guard kosong")
+		}
+	}
+	// Batch 5 Jalur A: pola sama per domain.
+	if opts.Infrastructure != nil {
+		if opts.Guard != nil {
+			registerInfrastructure(mux, opts)
+		} else if opts.Logger != nil {
+			opts.Logger.Warn("rute infrastructure Batch 5 tidak didaftarkan: guard kosong")
 		}
 	}
 

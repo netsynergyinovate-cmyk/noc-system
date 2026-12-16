@@ -216,6 +216,7 @@ func run() error {
 		apiOptions.FeatureMarkers = store.NewFeatureMarkersStore(pool)
 		apiOptions.Devices = store.NewDevicesStore(pool)
 		apiOptions.Alignment = store.NewAlignmentStore(pool)
+		apiOptions.Infrastructure = store.NewInfrastructureStore(pool, cfg.DashboardMode == "demo")
 		if guard, err := httpapi.NewGuard(httpapi.GuardConfig{
 			Store:     store.NewGuardStore(pool),
 			Audit:     audit.NewPGRecorder(pool),
@@ -227,7 +228,7 @@ func run() error {
 				"errorClass", fmt.Sprintf("%T", err))
 		} else {
 			apiOptions.Guard = guard
-			logger.Info("guard mutasi Go siap; rute Batch 2 notes/tutorial + Batch 3 thresholds/feature-markers + Batch 4 devices/alignment terdaftar, flag Next GO_NOTES/GO_TUTORIAL/GO_THRESHOLDS/GO_FEATURE_MARKERS/GO_DEVICES/GO_ALIGNMENT yang menentukan")
+			logger.Info("guard mutasi Go siap; rute Batch 2 notes/tutorial + Batch 3 thresholds/feature-markers + Batch 4 devices/alignment + Batch 5 infrastructure terdaftar, flag Next GO_NOTES/GO_TUTORIAL/GO_THRESHOLDS/GO_FEATURE_MARKERS/GO_DEVICES/GO_ALIGNMENT/GO_INFRASTRUCTURE yang menentukan")
 		}
 		// Diagnosa pelanggan 100% Go: worker, trigger otomatis, dan API. Next.js
 		// hanya menampilkan hasil dari tabel diagnostic_runs/diagnostic_findings.

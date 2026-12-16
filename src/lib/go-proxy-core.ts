@@ -12,7 +12,8 @@ export type GoGroup =
   | "thresholds"
   | "feature-markers"
   | "devices"
-  | "alignment";
+  | "alignment"
+  | "infrastructure";
 
 // Nama flag env per grup (di Next saja; Go tidak membaca flag).
 export const GO_GROUPS: Record<GoGroup, string> = {
@@ -22,6 +23,7 @@ export const GO_GROUPS: Record<GoGroup, string> = {
   "feature-markers": "GO_FEATURE_MARKERS",
   devices: "GO_DEVICES",
   alignment: "GO_ALIGNMENT",
+  infrastructure: "GO_INFRASTRUCTURE",
 };
 
 // Cap body per grup, ditegakkan di proxy sebelum buffering (proxy jalan
@@ -33,6 +35,7 @@ export const GO_BODY_CAPS: Record<GoGroup, number> = {
   "feature-markers": 512 * 1024,
   devices: 256 * 1024,
   alignment: 16 * 1024,
+  infrastructure: 256 * 1024,
 };
 
 // Fail-closed: hanya "1" menyalakan; nilai lain/typo = jalur legacy.
@@ -57,7 +60,15 @@ export const GO_PROXY_TIMEOUTS_MS: Record<GoGroup, number> = {
   "feature-markers": 12_000,
   devices: 12_000,
   alignment: 30_000,
+  infrastructure: 12_000,
 };
+
+// Grup yang DELETE-nya membaca body (Batch 5 infrastructure:
+// DELETE koleksi {id}). Grup lain body DELETE tetap dibuang
+// persis perilaku lama; opt-in per grup, jangan digeneralisasi.
+export const GO_DELETE_BODY_GROUPS: ReadonlySet<GoGroup> = new Set([
+  "infrastructure",
+]);
 
 // Content-Length terdeklarasi > cap: tolak dini 413 tanpa membaca body.
 // Nilai absen/bukan angka utuh = false; cap streaming readBodyCapped
@@ -120,6 +131,27 @@ export async function readBodyCapped(
 // (UUID) tidak ber-titik, jadi tidak terpengaruh.
 export function encodeGoPathSegment(value: string): string {
   return encodeURIComponent(value).replaceAll(".", "%252E");
+}
+
+// Encode segmen id teks bebas (infrastructure: id bukan UUID, titik
+// sah, mis. "titik.satu"). Titik tunggal %2E: segmen yang bukan
+// dot-segment murni tidak dinormalisasi parser URL/fetch, dan Go
+// PathValue men-decode-nya kembali jadi titik persis id legacy.
+// Dobel-encode ala encodeGoPathSegment di sini justru merusak id:
+// Go membaca "titik%2Esatu" dan baris asli tidak ketemu (blocker
+// gerbang korpus Batch 5). Dot-segment murni "."/".." tetap
+// dobel-encode persis helper lama: %2E tunggal akan dinormalisasi
+// parser URL ke induknya (traversal), sedangkan %252E sampai Go
+// sebagai "%2E"/"%2E%2E" tanpa mengubah path tujuan. Di permukaan
+// publik Next pun menjawab 308 untuk %2E/%2E%2E sebelum route ini
+// jalan, jadi id "."/".." memang tidak terjangkau handler legacy
+// maupun proxy. Id literal "%2E" tidak bertabrakan dengan id
+// ber-titik: "%" di-encode %25 oleh encodeURIComponent, jadi
+// "%2E" -> "%252E" (Go membaca "%2E"), sedangkan "titik.satu" ->
+// "titik%2Esatu" (Go membaca "titik.satu").
+export function encodeGoTextPathSegment(value: string): string {
+  if (value === "." || value === "..") return encodeGoPathSegment(value);
+  return encodeURIComponent(value).replaceAll(".", "%2E");
 }
 
 // URL tujuan = alamat backend dari env + path konstanta/ter-encode dari
@@ -207,7 +239,7 @@ export function goBackendUnreachableBody(): {
 }
 
 // Body 413 per grup sesuai bentuk error domainnya: hanya tutorial
-// datar; notes/thresholds/feature-markers/devices/alignment bersarang.
+// datar; grup lain (termasuk infrastructure) bersarang.
 export function goPayloadTooLargeBody(
   group: GoGroup,
 ): { error: { code: string; message: string } } | { error: string } {

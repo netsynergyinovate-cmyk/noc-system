@@ -19,6 +19,7 @@ test("peta grup -> nama flag env + cap body", () => {
     "feature-markers": "GO_FEATURE_MARKERS",
     devices: "GO_DEVICES",
     alignment: "GO_ALIGNMENT",
+    infrastructure: "GO_INFRASTRUCTURE",
   });
   assert.equal(core.GO_BODY_CAPS.notes, 128 * 1024);
   assert.equal(core.GO_BODY_CAPS.tutorial, 256 * 1024);
@@ -26,6 +27,7 @@ test("peta grup -> nama flag env + cap body", () => {
   assert.equal(core.GO_BODY_CAPS["feature-markers"], 512 * 1024);
   assert.equal(core.GO_BODY_CAPS.devices, 256 * 1024);
   assert.equal(core.GO_BODY_CAPS.alignment, 16 * 1024);
+  assert.equal(core.GO_BODY_CAPS.infrastructure, 256 * 1024);
   // Timeout per grup Q7: alignment 30 detik, sisanya 12.
   assert.equal(core.GO_PROXY_TIMEOUTS_MS.alignment, 30_000);
   for (const group of [
@@ -34,6 +36,7 @@ test("peta grup -> nama flag env + cap body", () => {
     "thresholds",
     "feature-markers",
     "devices",
+    "infrastructure",
   ])
     assert.equal(core.GO_PROXY_TIMEOUTS_MS[group], 12_000, group);
 });
@@ -132,7 +135,13 @@ test("413 per grup sesuai bentuk error domain", () => {
   assert.deepEqual(core.goPayloadTooLargeBody("tutorial"), {
     error: "Payload terlalu besar",
   });
-  for (const group of ["thresholds", "feature-markers", "devices", "alignment"])
+  for (const group of [
+    "thresholds",
+    "feature-markers",
+    "devices",
+    "alignment",
+    "infrastructure",
+  ])
     assert.deepEqual(core.goPayloadTooLargeBody(group), {
       error: {
         code: "PAYLOAD_TOO_LARGE",
@@ -149,7 +158,11 @@ test("proxy membaca flag literal per grup dan timeout per grup", () => {
   assert.match(src, /process\.env\.GO_FEATURE_MARKERS/);
   assert.match(src, /process\.env\.GO_DEVICES/);
   assert.match(src, /process\.env\.GO_ALIGNMENT/);
-  // Body PUT diteruskan (thresholds), GET/DELETE tetap dibuang.
+  assert.match(src, /process\.env\.GO_INFRASTRUCTURE/);
+  // Body PUT diteruskan (thresholds); DELETE hanya grup opt-in
+  // infrastructure (Batch 5), grup lama tetap dibuang.
+  assert.match(src, /GO_DELETE_BODY_GROUPS\.has\(group\)/);
+  assert.deepEqual([...core.GO_DELETE_BODY_GROUPS], ["infrastructure"]);
   assert.match(src, /request\.method === "PUT"/);
   assert.match(src, /AbortSignal\.timeout\(GO_PROXY_TIMEOUTS_MS\[group\]\)/);
   // Baca body tetap 12 detik semua grup (alignment fetch 30 detik
@@ -207,6 +220,66 @@ test("id dot-segment tidak menormalisasi path tujuan proxy", () => {
       /encodeURIComponent\(\(await context\.params\)\.id\)/,
     );
   }
+});
+
+test("id infrastructure teks bebas ber-titik utuh sampai Go", () => {
+  // Blocker gerbang korpus Batch 5: id "titik.satu" dobel-encode
+  // terbaca Go "titik%2Esatu" (404/no-op). Encoder teks: titik %2E
+  // tunggal, Go PathValue men-decode balik persis id legacy.
+  for (const [id, segment] of [
+    ["titik.satu", "titik%2Esatu"],
+    ["...", "%2E%2E%2E"],
+    [".titik", "%2Etitik"],
+    ["titik.", "titik%2E"],
+    ["..titik", "%2E%2Etitik"],
+    ["titik..satu", "titik%2E%2Esatu"],
+    ["hierarchy.location", "hierarchy%2Elocation"],
+    // Id literal %2E/%2E%2E: "%" jadi %25, tidak bertabrakan id titik.
+    ["%2E", "%252E"],
+    ["%2E%2E", "%252E%252E"],
+    ["titik%persen", "titik%25persen"],
+    ["titik spasi", "titik%20spasi"],
+    ["a/b", "a%2Fb"],
+    // Traversal tetap satu segmen ter-encode, bukan naik ke induk.
+    ["../titik", "%2E%2E%2Ftitik"],
+    ["..\\titik", "%2E%2E%5Ctitik"],
+    [
+      "router-11111111-1111-4111-8111-111111111111",
+      "router-11111111-1111-4111-8111-111111111111",
+    ],
+  ]) {
+    assert.equal(core.encodeGoTextPathSegment(id), segment, id);
+    // Round-trip decode = id persis (yang dibaca Go PathValue).
+    assert.equal(decodeURIComponent(segment), id, id);
+    const url = core.buildGoUrl(
+      "http://backend:8080",
+      `/api/infrastructure/${core.encodeGoTextPathSegment(id)}/location`,
+      "https://noc.example.test/api/infrastructure/x/location",
+    );
+    // Parser URL/fetch tidak menormalisasi segmen ini.
+    assert.equal(
+      new URL(url).pathname,
+      `/api/infrastructure/${segment}/location`,
+      id,
+    );
+  }
+  // Dot-segment murni: tetap dobel-encode anti-traversal persis
+  // helper lama (publik dijawab 308 Next sebelum route, paritas).
+  for (const [id, segment] of [
+    [".", "%252E"],
+    ["..", "%252E%252E"],
+  ]) {
+    assert.equal(core.encodeGoTextPathSegment(id), segment, id);
+    const url = core.buildGoUrl(
+      "http://backend:8080",
+      `/api/infrastructure/${core.encodeGoTextPathSegment(id)}`,
+      "https://noc.example.test/api/infrastructure/x",
+    );
+    assert.equal(new URL(url).pathname, `/api/infrastructure/${segment}`, id);
+  }
+  // Helper UUID batch lama tidak berubah sama sekali.
+  assert.equal(core.encodeGoPathSegment("titik.satu"), "titik%252Esatu");
+  assert.equal(core.encodeGoPathSegment(".."), "%252E%252E");
 });
 
 test("baca body proxy: cap, isi utuh, dan timeout slow-drip", async () => {
@@ -306,5 +379,32 @@ test("route Batch 4 memasang flag sebelum guard + id ter-encode", () => {
     const src = read(compose);
     assert.match(src, /GO_DEVICES: \$\{GO_DEVICES:-\}/);
     assert.match(src, /GO_ALIGNMENT: \$\{GO_ALIGNMENT:-\}/);
+  }
+});
+
+test("route Batch 5 memasang flag sebelum guard + id ter-encode", () => {
+  const routes = [
+    ["../src/app/api/infrastructure/route.ts", 4],
+    ["../src/app/api/infrastructure/[id]/route.ts", 3],
+    ["../src/app/api/infrastructure/[id]/location/route.ts", 2],
+    ["../src/app/api/infrastructure/hierarchy/route.ts", 1],
+  ];
+  for (const [path, count] of routes) {
+    const src = read(path);
+    assert.equal(src.match(/goFlag\("infrastructure"\)/g).length, count, path);
+    assert.ok(
+      src.indexOf('goFlag("infrastructure")') <
+        src.indexOf("return withApiSession"),
+      path,
+    );
+  }
+  for (const path of [
+    "../src/app/api/infrastructure/[id]/route.ts",
+    "../src/app/api/infrastructure/[id]/location/route.ts",
+  ]) {
+    assert.match(read(path), /encodeGoTextPathSegment\(\(await params\)\.id\)/);
+  }
+  for (const compose of ["../compose.yaml", "../compose.coolify.yaml"]) {
+    assert.match(read(compose), /GO_INFRASTRUCTURE: \$\{GO_INFRASTRUCTURE:-\}/);
   }
 });

@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -163,8 +164,14 @@ func TestDevicesStorePG(t *testing.T) {
 		id("pole"), id("pole2")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.HierarchyTree(ctx, id("pole")); err != ErrHierarchyCycle {
+	if _, err := s.HierarchyTree(ctx, id("pole")); !errors.Is(err, ErrHierarchyCycle) {
 		t.Errorf("tree siklus err = %v, want ErrHierarchyCycle", err)
+	} else {
+		var cycle *HierarchyCycleError
+		if !errors.As(err, &cycle) || cycle.Length != 2 ||
+			cycle.FirstIndex != 0 || cycle.LastIndex != 0 {
+			t.Errorf("jalur siklus 2 simpul = %+v", cycle)
+		}
 	}
 	if _, err := pool.Exec(ctx, `
 		UPDATE network_infrastructure SET parent_id = $2 WHERE id = $1`,
@@ -299,5 +306,51 @@ func TestDevicesStorePG(t *testing.T) {
 	relations, err := s.ListRelations(ctx, RelationFilter{DeviceID: id("odc")})
 	if err != nil || len(relations) == 0 {
 		t.Errorf("list relations filter = %d, %v", len(relations), err)
+	}
+
+	// Lone surrogate details: pesan Drizzle legacy, nol baris tertulis
+	// di jalur insert, upsert existing, dan PATCH.
+	lone := json.RawMessage(`{"x":"\ud800"}`)
+	_, err = s.CreateRelation(ctx, CreateRelationInput{
+		ParentID: id("root2"), ChildID: id("pole2"),
+		RelationType: "distribution", Status: "active", Details: lone})
+	if err == nil || !strings.HasPrefix(err.Error(),
+		`Failed query: insert into "network_device_relations"`) ||
+		!strings.Contains(err.Error(), `,{"x":"\ud800"}`) ||
+		strings.Contains(err.Error(), "SQLSTATE") {
+		t.Errorf("insert lone surrogate err = %v", err)
+	}
+	if err := pool.QueryRow(ctx, `
+		SELECT count(*) FROM network_device_relations
+		WHERE parent_id = $1 AND child_id = $2 AND relation_type = 'distribution'`,
+		id("root2"), id("pole2")).Scan(&count); err != nil || count != 0 {
+		t.Errorf("insert lone surrogate menulis %d baris, %v", count, err)
+	}
+	result, err = s.CreateRelation(ctx, CreateRelationInput{
+		ParentID: id("root2"), ChildID: id("pole2"),
+		RelationType: "distribution", Status: "active",
+		Details: json.RawMessage(`{"warna":"biru"}`)})
+	if err != nil || result.Rejected {
+		t.Fatalf("create distribution sah = %+v, %v", result, err)
+	}
+	distributionID := result.Relation.ID
+	_, err = s.CreateRelation(ctx, CreateRelationInput{
+		ParentID: id("root2"), ChildID: id("pole2"),
+		RelationType: "distribution", Status: "active", Details: lone})
+	if err == nil || !strings.HasPrefix(err.Error(),
+		`Failed query: update "network_device_relations" set "parent_port"`) {
+		t.Errorf("upsert lone surrogate err = %v", err)
+	}
+	_, err = s.UpdateRelation(ctx, distributionID, UpdateRelationInput{Details: lone})
+	if err == nil || !strings.HasPrefix(err.Error(),
+		`Failed query: update "network_device_relations" set "relation_type"`) {
+		t.Errorf("patch lone surrogate err = %v", err)
+	}
+	var storedDetails string
+	if err := pool.QueryRow(ctx, `
+		SELECT details::text FROM network_device_relations WHERE id = $1`,
+		distributionID).Scan(&storedDetails); err != nil ||
+		!strings.Contains(storedDetails, "biru") {
+		t.Errorf("details sesudah lone surrogate = %q, %v", storedDetails, err)
 	}
 }

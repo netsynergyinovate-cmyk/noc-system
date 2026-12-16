@@ -149,6 +149,27 @@ type HierarchyNode struct {
 // sirkular -> 500. Handler memetakannya ke pesan TypeError persis.
 var ErrHierarchyCycle = errors.New("siklus parent_id pada rootId")
 
+// HierarchyCycleError membawa jalur siklus yang pertama ditemui
+// urutan DFS children (persis JSON.stringify legacy): Length jumlah
+// simpul siklus, FirstIndex indeks anak berikutnya di children simpul
+// yang berulang, LastIndex indeks simpul berulang di children
+// pendahulunya (penutup lingkaran). Handler menyusun pesan V8 dari
+// ketiganya; siklus 1 simpul FirstIndex tidak dipakai.
+type HierarchyCycleError struct {
+	Length     int
+	FirstIndex int
+	LastIndex  int
+}
+
+func (e *HierarchyCycleError) Error() string {
+	return fmt.Sprintf("%s (panjang %d, indeks %d->%d)",
+		ErrHierarchyCycle, e.Length, e.FirstIndex, e.LastIndex)
+}
+
+func (e *HierarchyCycleError) Is(target error) bool {
+	return target == ErrHierarchyCycle
+}
+
 type TestResultRow struct {
 	DeviceType     string
 	Host           string
@@ -611,6 +632,11 @@ func (s *DevicesStore) CreateRelation(ctx context.Context, in CreateRelationInpu
 			if details == nil {
 				details = existing.Details
 			}
+			if err := legacyDetailsError(in.Details, func(param string) string {
+				return drizzleUpsertRelationError(existing.ID, parentPort, childPort, in.Status, param)
+			}); err != nil {
+				return nil, err
+			}
 			relation, err = scanRelation(tx.QueryRow(ctx, `
 				UPDATE network_device_relations
 				SET parent_port = $2, child_port = $3, status = $4,
@@ -626,13 +652,19 @@ func (s *DevicesStore) CreateRelation(ctx context.Context, in CreateRelationInpu
 			if details == nil {
 				details = json.RawMessage(`{}`)
 			}
+			newID := newRelationID()
+			if err := legacyDetailsError(in.Details, func(param string) string {
+				return drizzleInsertRelationError(newID, in, param)
+			}); err != nil {
+				return nil, err
+			}
 			relation, err = scanRelation(tx.QueryRow(ctx, `
 				INSERT INTO network_device_relations
 				  (id, parent_id, child_id, relation_type, parent_port,
 				   child_port, status, details)
 				VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 				RETURNING `+relationColumns,
-				newRelationID(), in.ParentID, in.ChildID, in.RelationType,
+				newID, in.ParentID, in.ChildID, in.RelationType,
 				in.ParentPort, in.ChildPort, in.Status, details))
 			if err != nil {
 				return nil, err
@@ -686,6 +718,11 @@ func (s *DevicesStore) UpdateRelation(ctx context.Context, id string, in UpdateR
 		details := existing.Details
 		if in.Details != nil {
 			details = in.Details
+		}
+		if err := legacyDetailsError(in.Details, func(param string) string {
+			return drizzlePatchRelationError(id, relationType, parentPort, childPort, status, param)
+		}); err != nil {
+			return nil, err
 		}
 		updated, err := scanRelation(tx.QueryRow(ctx, `
 			UPDATE network_device_relations
@@ -804,23 +841,46 @@ func (s *DevicesStore) HierarchyTree(ctx context.Context, rootID string) ([]*Hie
 			return []*HierarchyNode{}, nil
 		}
 		// Siklus terjangkau dari root = JSON sirkular legacy.
-		seen := map[string]bool{}
-		var walk func(n *HierarchyNode) bool
-		walk = func(n *HierarchyNode) bool {
-			if seen[n.ID] {
-				return true
-			}
-			seen[n.ID] = true
-			for _, child := range n.Children {
-				if walk(child) {
-					return true
+		// Telusuri DFS urutan children seperti JSON.stringify dan
+		// catat jalur siklus pertama: simpul leluhur yang ditemui
+		// lagi sebagai anak menutup lingkaran.
+		type frame struct {
+			node  *HierarchyNode
+			index int // indeks di children induknya
+		}
+		var stack []frame
+		inStack := map[string]int{}
+		done := map[string]bool{}
+		var walk func(n *HierarchyNode, index int) *HierarchyCycleError
+		walk = func(n *HierarchyNode, index int) *HierarchyCycleError {
+			inStack[n.ID] = len(stack)
+			stack = append(stack, frame{n, index})
+			defer func() {
+				stack = stack[:len(stack)-1]
+				delete(inStack, n.ID)
+				done[n.ID] = true
+			}()
+			for i, child := range n.Children {
+				if at, ok := inStack[child.ID]; ok {
+					length := len(stack) - at
+					first := i
+					if length > 1 {
+						first = stack[at+1].index
+					}
+					return &HierarchyCycleError{
+						Length: length, FirstIndex: first, LastIndex: i}
+				}
+				if done[child.ID] {
+					continue
+				}
+				if cycle := walk(child, i); cycle != nil {
+					return cycle
 				}
 			}
-			delete(seen, n.ID)
-			return false
+			return nil
 		}
-		if walk(node) {
-			return nil, ErrHierarchyCycle
+		if cycle := walk(node, 0); cycle != nil {
+			return nil, cycle
 		}
 		return []*HierarchyNode{node}, nil
 	}

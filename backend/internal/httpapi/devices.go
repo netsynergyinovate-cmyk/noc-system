@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"math"
 	"net/http"
+	"strings"
 	"time"
 
 	"noc-isp/backend/internal/auth"
@@ -97,6 +98,15 @@ func writeFlat500(w http.ResponseWriter, message string, err error) {
 	writeFase1JSON(w, http.StatusInternalServerError, struct {
 		Error   string `json:"error"`
 		Message string `json:"message"`
+	}{message, detail})
+}
+
+// writeFlat500Raw sama, tetapi message sudah literal string JSON
+// (pesan V8 bisa memuat lone surrogate yang tak terwakili string Go).
+func writeFlat500Raw(w http.ResponseWriter, message string, detail json.RawMessage) {
+	writeFase1JSON(w, http.StatusInternalServerError, struct {
+		Error   string          `json:"error"`
+		Message json.RawMessage `json:"message"`
 	}{message, detail})
 }
 
@@ -434,9 +444,11 @@ func (api *devicesAPI) readRelationsBody(w http.ResponseWriter, r *http.Request,
 			"Body permintaan terlalu besar.")
 		return nil, false, "", false
 	}
+	rawBody := body          // asli untuk pesan V8: decode menelan 1 BOM saja
+	body = trimUTF8BOM(body) // request.json legacy menelan BOM awal
 	values, _, isObject, valid := parseOrderedJSONObject(body)
 	if !valid {
-		writeFlat500(w, flatMessage, errors.New(jsJSONErrorMessage(body)))
+		writeFlat500Raw(w, flatMessage, jsJSONErrorMessage(rawBody))
 		return nil, false, "", false
 	}
 	kind := "object"
@@ -444,51 +456,6 @@ func (api *devicesAPI) readRelationsBody(w http.ResponseWriter, r *http.Request,
 		kind = jsonKind(body)
 	}
 	return values, isObject, kind, true
-}
-
-// jsJSONErrorMessage pendekatan pesan SyntaxError V8 untuk kasus umum.
-func jsJSONErrorMessage(body []byte) string {
-	trimmed := bytes.TrimSpace(body)
-	if len(trimmed) == 0 {
-		return "Unexpected end of JSON input"
-	}
-	dec := json.NewDecoder(bytes.NewReader(body))
-	var whole json.RawMessage
-	if err := dec.Decode(&whole); err != nil {
-		var syntaxErr *json.SyntaxError
-		if errors.As(err, &syntaxErr) {
-			offset := int(syntaxErr.Offset)
-			if offset > len(body) {
-				offset = len(body)
-			}
-			// Terpotong di akhir = end of input ala V8.
-			if offset >= len(bytes.TrimRight(body, " \t\r\n")) &&
-				!bytes.ContainsAny(trimmed, "}]") {
-				return "Unexpected end of JSON input"
-			}
-			if offset >= 1 && offset <= len(body) {
-				token := string(body[offset-1])
-				snippet := string(trimmed)
-				if len(snippet) > 60 {
-					snippet = snippet[:60]
-				}
-				return fmt.Sprintf("Unexpected token '%s', %q is not valid JSON", token, snippet)
-			}
-		}
-		return "Unexpected end of JSON input"
-	}
-	// Nilai sah + sisa non-spasi.
-	consumed := int(dec.InputOffset())
-	rest := body[consumed:]
-	leading := len(rest) - len(bytes.TrimLeft(rest, " \t\r\n"))
-	pos := consumed + leading
-	line := 1 + bytes.Count(body[:pos], []byte("\n"))
-	col := pos + 1
-	if idx := bytes.LastIndex(body[:pos], []byte("\n")); idx >= 0 {
-		col = pos - idx
-	}
-	return fmt.Sprintf("Unexpected non-whitespace character after JSON at position %d (line %d column %d)",
-		pos, line, col)
 }
 
 func annotateRelationAudit(r *http.Request, rel *store.DeviceRelation) {
@@ -804,6 +771,28 @@ func toHierarchyJSON(node *store.HierarchyNode) hierarchyNodeJSON {
 		node.ParentPort, node.ChildPort, node.RelationType, children}
 }
 
+// circularJSONMessage meniru pesan TypeError JSON.stringify V8 untuk
+// siklus children: mulai di simpul yang berulang, indeks anak pertama
+// jalur siklus, elipsis bila siklus >=3 simpul, indeks penutup.
+func circularJSONMessage(length, firstIndex, lastIndex int) string {
+	var b strings.Builder
+	b.WriteString("Converting circular structure to JSON\n" +
+		"    --> starting at object with constructor 'Object'\n" +
+		"    |     property 'children' -> object with constructor 'Array'\n")
+	if length == 2 {
+		fmt.Fprintf(&b, "    |     index %d -> object with constructor 'Object'\n"+
+			"    |     property 'children' -> object with constructor 'Array'\n",
+			firstIndex)
+	} else if length >= 3 {
+		fmt.Fprintf(&b, "    |     index %d -> object with constructor 'Object'\n"+
+			"    |     ...\n"+
+			"    |     property 'children' -> object with constructor 'Array'\n",
+			firstIndex)
+	}
+	fmt.Fprintf(&b, "    --- index %d closes the circle", lastIndex)
+	return b.String()
+}
+
 func (api *devicesAPI) tree(w http.ResponseWriter, r *http.Request) {
 	rootID, _ := firstQueryValue(r.URL.RawQuery, "rootId")
 	ctx, cancel := batch2Context(r)
@@ -813,8 +802,13 @@ func (api *devicesAPI) tree(w http.ResponseWriter, r *http.Request) {
 		api.logger.Error("devices handler gagal", "path", "/api/devices/hierarchy/tree",
 			"errorClass", fmt.Sprintf("%T", err))
 		if errors.Is(err, store.ErrHierarchyCycle) {
-			writeFlat500(w, "Gagal memuat pohon hierarki perangkat.", errors.New(
-				"Converting circular structure to JSON\n    --> starting at object with constructor 'Object'\n    |     property 'children' -> object with constructor 'Array'\n    --- index 0 closes the circle"))
+			length, first, last := 1, 0, 0
+			var cycle *store.HierarchyCycleError
+			if errors.As(err, &cycle) {
+				length, first, last = cycle.Length, cycle.FirstIndex, cycle.LastIndex
+			}
+			writeFlat500(w, "Gagal memuat pohon hierarki perangkat.",
+				errors.New(circularJSONMessage(length, first, last)))
 			return
 		}
 		writeFlat500(w, "Gagal memuat pohon hierarki perangkat.", err)

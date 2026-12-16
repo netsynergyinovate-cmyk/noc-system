@@ -321,7 +321,7 @@ func TestRelationsValidationShapes(t *testing.T) {
 		{"POST", "/api/devices/relations", `[]`, 400,
 			`"Invalid input: expected object, received array"`},
 		{"POST", "/api/devices/relations", `{rusak`, 500,
-			`{"error":"Gagal menyimpan relasi perangkat.","message":"Unexpected token`},
+			`{"error":"Gagal menyimpan relasi perangkat.","message":"Expected property name or '}' in JSON at position 1 (line 1 column 2)"}`},
 		{"POST", "/api/devices/relations", ``, 500,
 			`"message":"Unexpected end of JSON input"`},
 		{"PATCH", "/api/devices/relations/rel-1", `{"relationType":"x"}`, 400,

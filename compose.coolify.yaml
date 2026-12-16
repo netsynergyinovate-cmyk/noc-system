@@ -65,6 +65,7 @@ services:
       GO_ALIGNMENT: ${GO_ALIGNMENT:-}
       GO_INFRASTRUCTURE: ${GO_INFRASTRUCTURE:-}
       GO_CUSTOMERS_READ: ${GO_CUSTOMERS_READ:-}
+      GO_CUSTOMERS_WRITE: ${GO_CUSTOMERS_WRITE:-}
       GENIEACS_NBI_URL: http://genieacs:7557
       GENIEACS_URL: http://genieacs:7557
       # Domain publik untuk QR verifikasi invoice (mis. Tailscale Funnel); kosong = BETTER_AUTH_URL.
@@ -115,6 +116,12 @@ services:
       REALTIME_TOKEN_SECRET: ${REALTIME_TOKEN_SECRET:?Wajib isi REALTIME_TOKEN_SECRET min 32 karakter}
       DEVICE_SECRET: ${DEVICE_SECRET:?Wajib isi DEVICE_SECRET persis 32 karakter (openssl rand -hex 16)}
       DASHBOARD_DATA: live
+      # Batch 7 pullFresh RunsNet backend Go: config DB billing_credentials
+      # dulu, env ini cadangan; kosong = pullFresh gagal (tanpa fallback tertanam).
+      RUNSNET_URL: ${RUNSNET_URL:-}
+      RUNSNET_USERNAME: ${RUNSNET_USERNAME:-}
+      RUNSNET_PASSWORD: ${RUNSNET_PASSWORD:-}
+      RUNSNET_TARGET: ${RUNSNET_TARGET:-}
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:3000}
       # Origin aplikasi untuk guard mutasi Go. Default kosong: bila
       # BETTER_AUTH_URL tidak diisi, perilaku lama backend (effectiveHTTPS

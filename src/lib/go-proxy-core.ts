@@ -14,7 +14,8 @@ export type GoGroup =
   | "devices"
   | "alignment"
   | "infrastructure"
-  | "customers-read";
+  | "customers-read"
+  | "customers-write";
 
 // Nama flag env per grup (di Next saja; Go tidak membaca flag).
 export const GO_GROUPS: Record<GoGroup, string> = {
@@ -26,6 +27,7 @@ export const GO_GROUPS: Record<GoGroup, string> = {
   alignment: "GO_ALIGNMENT",
   infrastructure: "GO_INFRASTRUCTURE",
   "customers-read": "GO_CUSTOMERS_READ",
+  "customers-write": "GO_CUSTOMERS_WRITE",
 };
 
 // Cap body per grup, ditegakkan di proxy sebelum buffering (proxy jalan
@@ -40,6 +42,8 @@ export const GO_BODY_CAPS: Record<GoGroup, number> = {
   infrastructure: 256 * 1024,
   // GET tanpa body (body dibuang proxy): cap nominal pelengkap peta.
   "customers-read": 16 * 1024,
+  // Mutasi customers body kecil semua (koordinat/durasi/pullFresh).
+  "customers-write": 16 * 1024,
 };
 
 // Fail-closed: hanya "1" menyalakan; nilai lain/typo = jalur legacy.
@@ -57,6 +61,9 @@ export const GO_BODY_READ_TIMEOUT_MS = 12_000;
 // Timeout fetch proxy->Go per grup (Q7 Batch 4): alignment
 // insert-select bisa lewat 12 detik, legacy tanpa timeout; grup
 // lain tetap 12 detik. Baca body klien tidak ikut peta ini.
+// Batch 7 customers-write 180 detik (Q3): capture torch maks
+// durasi+15 dan scrape RunsNet pullFresh lambat; lewat batas 502
+// proxy dan tulisan parsial mungkin sudah terjadi (tercatat).
 export const GO_PROXY_TIMEOUTS_MS: Record<GoGroup, number> = {
   notes: 12_000,
   tutorial: 12_000,
@@ -66,6 +73,7 @@ export const GO_PROXY_TIMEOUTS_MS: Record<GoGroup, number> = {
   alignment: 30_000,
   infrastructure: 12_000,
   "customers-read": 12_000,
+  "customers-write": 180_000,
 };
 
 // Grup yang DELETE-nya membaca body (Batch 5 infrastructure:

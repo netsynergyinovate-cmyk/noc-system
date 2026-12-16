@@ -60,7 +60,9 @@ type customersReadAPI struct {
 	now     func() time.Time
 }
 
-func registerCustomersRead(mux *http.ServeMux, opts Options) {
+// writeRegistered: stub 405 method mutasi Batch 7 dilewati karena
+// registerCustomersWrite mendaftarkan rute aslinya + stub sisanya.
+func registerCustomersRead(mux *http.ServeMux, opts Options, writeRegistered bool) {
 	api := &customersReadAPI{
 		store:   opts.CustomersRead,
 		routers: opts.Routers,
@@ -84,8 +86,8 @@ func registerCustomersRead(mux *http.ServeMux, opts Options) {
 			[]auth.Permission{auth.PermSystemManage})(h)
 	}
 	// Literal menang {id} (mux Go). Method lain Go-direct 405
-	// tercatat; mutasi Batch 7 di file route sama tetap legacy
-	// karena proxy hanya menyisip di handler GET.
+	// tercatat; mutasi Batch 7 terdaftar terpisah bila store-nya
+	// terisi, proxy Next yang menentukan flag baca/tulis.
 	mux.Handle("GET /api/customers", session(api.list))
 	mux.Handle("GET /api/customers/geocoded", session(api.geocoded))
 	mux.Handle("GET /api/customers/live-status", session(api.liveStatus))
@@ -110,6 +112,13 @@ func registerCustomersRead(mux *http.ServeMux, opts Options) {
 	} {
 		for _, method := range []string{
 			"POST", "PATCH", "PUT", "DELETE", "OPTIONS"} {
+			// Batch 7 mengklaim sync + {id} seluruh method stub-nya
+			// (POST sync + PATCH {id} rute asli, sisanya stub Allow baru).
+			if writeRegistered &&
+				(path == "/api/customers/sync-billing-names" ||
+					path == "/api/customers/{id}") {
+				continue
+			}
 			mux.Handle(method+" "+path, methodNotAllowed("GET, HEAD"))
 		}
 	}
@@ -121,6 +130,13 @@ func registerCustomersRead(mux *http.ServeMux, opts Options) {
 		"/api/customers/{id}/bot-access", "/api/customers/{id}/cpe/hosts",
 		"/api/customers/{id}/cpe/tasks", "/api/customers/{id}/capture",
 	} {
+		// Batch 7 mengklaim location/bot-access/capture methodless.
+		if writeRegistered &&
+			(path == "/api/customers/{id}/location" ||
+				path == "/api/customers/{id}/bot-access" ||
+				path == "/api/customers/{id}/capture") {
+			continue
+		}
 		mux.Handle(path, methodNotAllowed("GET, HEAD"))
 	}
 }

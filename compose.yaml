@@ -64,6 +64,7 @@ services:
       GO_ALIGNMENT: ${GO_ALIGNMENT:-}
       GO_INFRASTRUCTURE: ${GO_INFRASTRUCTURE:-}
       GO_CUSTOMERS_READ: ${GO_CUSTOMERS_READ:-}
+      GO_CUSTOMERS_WRITE: ${GO_CUSTOMERS_WRITE:-}
       # OSRM untuk POST /api/snap (compose.osrm.yaml, jaringan yang sama).
       OSRM_BASE_URL: ${OSRM_BASE_URL:-http://osrm:5000}
       LOGTO_ENDPOINT: ${LOGTO_ENDPOINT:-http://localhost:3301}
@@ -115,6 +116,12 @@ services:
       # Kunci yang sama dengan aplikasi: membuka kata sandi router terenkripsi di database.
       DEVICE_SECRET: ${DEVICE_SECRET:-noc-device-secret-key-32chars-ok}
       DASHBOARD_DATA: ${DASHBOARD_DATA:-live}
+      # Batch 7 pullFresh RunsNet backend Go: config DB billing_credentials
+      # dulu, env ini cadangan; kosong = pullFresh gagal (tanpa fallback tertanam).
+      RUNSNET_URL: ${RUNSNET_URL:-}
+      RUNSNET_USERNAME: ${RUNSNET_USERNAME:-}
+      RUNSNET_PASSWORD: ${RUNSNET_PASSWORD:-}
+      RUNSNET_TARGET: ${RUNSNET_TARGET:-}
       # Ikat profil TR-069 ke ONU baru di OLT secara otomatis (backend MENULIS ke OLT).
       # new (bawaan) = hanya ONU yang muncul sesudah dinyalakan; all = semua ONU online;
       # off = mati. Profil TR-069 (OLT_TR069_PROFILE_ID) harus SUDAH dibuat di OLT lewat

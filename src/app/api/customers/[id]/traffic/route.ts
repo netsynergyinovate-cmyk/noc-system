@@ -6,11 +6,19 @@ import {
 } from "@/services/customer-traffic.service";
 import { customerTrafficQuerySchema } from "@/validators/customer-traffic";
 
+import { goFlag, proxyGo } from "@/lib/go-proxy";
+import { encodeGoTextPathSegment } from "@/lib/go-proxy-core";
 export const runtime = "nodejs";
 type Context = { params: Promise<{ id: string }> };
 
 // GET /api/customers/{id}/traffic?range=live|24h|3d|7d|30d|90d
-export function GET(request: Request, context: Context) {
+export async function GET(request: Request, context: Context) {
+  if (goFlag("customers-read"))
+    return proxyGo(
+      request,
+      "customers-read",
+      `/api/customers/${encodeGoTextPathSegment((await context.params).id)}/traffic`,
+    );
   return withApiSession(request, async () => {
     const { id, range } = customerTrafficQuerySchema.parse({
       id: (await context.params).id,

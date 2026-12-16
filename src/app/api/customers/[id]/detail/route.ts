@@ -3,12 +3,20 @@ import { withApiSession } from "@/lib/api";
 import { customerDetailQuerySchema } from "@/validators/customer-location";
 import { getCustomerMapDetail } from "@/services/customer-location.service";
 
+import { goFlag, proxyGo } from "@/lib/go-proxy";
+import { encodeGoTextPathSegment } from "@/lib/go-proxy-core";
 export const runtime = "nodejs";
 
-export function GET(
+export async function GET(
   request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
+  if (goFlag("customers-read"))
+    return proxyGo(
+      request,
+      "customers-read",
+      `/api/customers/${encodeGoTextPathSegment((await params).id)}/detail`,
+    );
   return withApiSession(request, async () => {
     try {
       const { id } = await params;

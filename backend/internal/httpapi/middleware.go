@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -41,8 +42,41 @@ func (r *statusRecorder) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 // Unwrap membuat http.ResponseController bisa menjangkau ResponseWriter aslinya.
 func (r *statusRecorder) Unwrap() http.ResponseWriter { return r.ResponseWriter }
 
+// logPath meredaksi segmen {id} rute customers: id sah berupa PPPoE
+// username (PII), jadi log hanya memuat templatnya. Rute literal
+// geocoded/live-status/sync-billing-names utuh; path di luar awalan
+// /api/customers/ tidak diubah. Suffix sesudah id hanya dipertahankan
+// bila subrute customers yang dikenal — suffix asing dibuang agar
+// potongan id (mis. username ber-%2F yang terdekode jadi "/") tidak
+// ikut tercatat sebagian.
+func logPath(path string) string {
+	const prefix = "/api/customers/"
+	rest, ok := strings.CutPrefix(path, prefix)
+	if !ok || rest == "" {
+		return path
+	}
+	switch rest {
+	case "geocoded", "live-status", "sync-billing-names":
+		return path
+	}
+	_, suffix, hasSuffix := strings.Cut(rest, "/")
+	if !hasSuffix {
+		return prefix + "{id}"
+	}
+	if suffix == "" {
+		return prefix + "{id}/"
+	}
+	switch strings.TrimSuffix(suffix, "/") {
+	case "detail", "location", "onu", "traffic", "evidence",
+		"incident-series", "bot-access", "cpe/hosts", "cpe/tasks",
+		"capture":
+		return prefix + "{id}/" + suffix
+	}
+	return prefix + "{id}"
+}
+
 // logRequests mencatat satu baris per permintaan. Query string sengaja tidak
-// dicatat karena bisa memuat token.
+// dicatat karena bisa memuat token; path lewat logPath (redaksi id customers).
 func logRequests(logger *slog.Logger, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		started := time.Now()
@@ -50,7 +84,7 @@ func logRequests(logger *slog.Logger, next http.Handler) http.Handler {
 		next.ServeHTTP(recorder, r)
 		logger.Info("request",
 			"method", r.Method,
-			"path", r.URL.Path,
+			"path", logPath(r.URL.Path),
 			"status", recorder.status,
 			"duration", time.Since(started).String(),
 		)

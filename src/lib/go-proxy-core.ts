@@ -13,7 +13,8 @@ export type GoGroup =
   | "feature-markers"
   | "devices"
   | "alignment"
-  | "infrastructure";
+  | "infrastructure"
+  | "customers-read";
 
 // Nama flag env per grup (di Next saja; Go tidak membaca flag).
 export const GO_GROUPS: Record<GoGroup, string> = {
@@ -24,6 +25,7 @@ export const GO_GROUPS: Record<GoGroup, string> = {
   devices: "GO_DEVICES",
   alignment: "GO_ALIGNMENT",
   infrastructure: "GO_INFRASTRUCTURE",
+  "customers-read": "GO_CUSTOMERS_READ",
 };
 
 // Cap body per grup, ditegakkan di proxy sebelum buffering (proxy jalan
@@ -36,6 +38,8 @@ export const GO_BODY_CAPS: Record<GoGroup, number> = {
   devices: 256 * 1024,
   alignment: 16 * 1024,
   infrastructure: 256 * 1024,
+  // GET tanpa body (body dibuang proxy): cap nominal pelengkap peta.
+  "customers-read": 16 * 1024,
 };
 
 // Fail-closed: hanya "1" menyalakan; nilai lain/typo = jalur legacy.
@@ -61,6 +65,7 @@ export const GO_PROXY_TIMEOUTS_MS: Record<GoGroup, number> = {
   devices: 12_000,
   alignment: 30_000,
   infrastructure: 12_000,
+  "customers-read": 12_000,
 };
 
 // Grup yang DELETE-nya membaca body (Batch 5 infrastructure:

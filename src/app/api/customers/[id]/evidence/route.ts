@@ -3,11 +3,19 @@ import { customerExists } from "@/services/customer-traffic.service";
 import { getCustomerEvidence } from "@/services/customer-evidence.service";
 import { customerEvidenceQuerySchema } from "@/validators/customer-evidence";
 
+import { goFlag, proxyGo } from "@/lib/go-proxy";
+import { encodeGoTextPathSegment } from "@/lib/go-proxy-core";
 export const runtime = "nodejs";
 type Context = { params: Promise<{ id: string }> };
 
 // GET /api/customers/{id}/evidence?range=24h|3d|7d|30d|90d
-export function GET(request: Request, context: Context) {
+export async function GET(request: Request, context: Context) {
+  if (goFlag("customers-read"))
+    return proxyGo(
+      request,
+      "customers-read",
+      `/api/customers/${encodeGoTextPathSegment((await context.params).id)}/evidence`,
+    );
   return withApiSession(request, async () => {
     const { id, range } = customerEvidenceQuerySchema.parse({
       id: (await context.params).id,

@@ -58,6 +58,12 @@ export async function PATCH(
   request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
+  if (goFlag("map-drawing-write"))
+    return proxyGo(
+      request,
+      "map-drawing-write",
+      `/api/map/drawing-layers/${encodeGoTextPathSegment((await params).id)}`,
+    );
   return withApiSession(request, async () => {
     try {
       const { id } = await params;
@@ -107,6 +113,12 @@ export async function DELETE(
   request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
+  if (goFlag("map-drawing-write"))
+    return proxyGo(
+      request,
+      "map-drawing-write",
+      `/api/map/drawing-layers/${encodeGoTextPathSegment((await params).id)}`,
+    );
   return withApiSession(request, async () => {
     try {
       const { id } = await params;

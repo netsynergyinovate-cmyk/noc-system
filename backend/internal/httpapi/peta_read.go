@@ -33,7 +33,9 @@ type petaReadAPI struct {
 	logger *slog.Logger
 }
 
-func registerPetaRead(mux *http.ServeMux, opts Options) {
+// petaWriteRegistered (Batch 9): stub layers Allow gabungan
+// GET baca + POST tulis.
+func registerPetaRead(mux *http.ServeMux, opts Options, petaWriteRegistered bool) {
 	api := &petaReadAPI{store: opts.PetaRead, logger: batch2Logger(opts)}
 	guard := opts.Guard
 	session := func(h http.HandlerFunc) http.Handler {
@@ -49,10 +51,15 @@ func registerPetaRead(mux *http.ServeMux, opts Options) {
 		"/api/peta/config", "/api/peta/data",
 		"/api/peta/customers/{id}/detail",
 		"/api/peta/customers/{id}/traffic",
-		"/api/peta/devices/{id}/olt", "/api/peta/layers",
+		"/api/peta/devices/{id}/olt",
 	} {
 		mux.Handle(path, methodNotAllowed("GET, HEAD"))
 	}
+	allowLayers := "GET, HEAD"
+	if petaWriteRegistered {
+		allowLayers = "GET, HEAD, POST"
+	}
+	mux.Handle("/api/peta/layers", methodNotAllowed(allowLayers))
 }
 
 // petaError: PetaError -> status/code/message persis; lain generik.

@@ -83,3 +83,19 @@ func TestLogRequestsCanaryUsernameAbsent(t *testing.T) {
 		}
 	}
 }
+
+// C1 gerbang Batch 9: UUID layer peta tidak boleh mentah di log akses Go.
+func TestBatch9LogPathRedactsPetaLayersID(t *testing.T) {
+	cases := map[string]string{
+		"/api/peta/layers/11111111-1111-4111-8111-111111111111":  "/api/peta/layers/{id}",
+		"/api/peta/layers/11111111-1111-4111-8111-111111111111/": "/api/peta/layers/{id}/",
+		"/api/peta/layers/abc/asing":                             "/api/peta/layers/{id}",
+		"/api/peta/layers":                                       "/api/peta/layers",
+		"/api/peta/layers/":                                      "/api/peta/layers/",
+	}
+	for in, want := range cases {
+		if got := logPath(in); got != want {
+			t.Errorf("logPath(%q) = %q, mau %q", in, got, want)
+		}
+	}
+}

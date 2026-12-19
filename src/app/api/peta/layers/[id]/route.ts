@@ -4,6 +4,8 @@ import { LayerNotFoundError } from "@/services/map/types";
 import { z } from "zod";
 import { idSchema, layerFields } from "../schema";
 
+import { goFlag, proxyGo } from "@/lib/go-proxy";
+import { encodeGoPathSegment } from "@/lib/go-proxy-core";
 export const runtime = "nodejs";
 
 const updateLayerSchema = z
@@ -24,10 +26,16 @@ function notFound(err: unknown): never {
   throw err;
 }
 
-export function PUT(
+export async function PUT(
   request: Request,
   props: { params: Promise<{ id: string }> },
 ) {
+  if (goFlag("peta-layers-write"))
+    return proxyGo(
+      request,
+      "peta-layers-write",
+      `/api/peta/layers/${encodeGoPathSegment((await props.params).id)}`,
+    );
   return withApiPermission(request, { map: ["manage"] }, async () => {
     const id = idSchema.parse((await props.params).id);
     const parsed = updateLayerSchema.parse(await readJson(request));
@@ -40,10 +48,16 @@ export function PUT(
   });
 }
 
-export function DELETE(
+export async function DELETE(
   request: Request,
   props: { params: Promise<{ id: string }> },
 ) {
+  if (goFlag("peta-layers-write"))
+    return proxyGo(
+      request,
+      "peta-layers-write",
+      `/api/peta/layers/${encodeGoPathSegment((await props.params).id)}`,
+    );
   return withApiPermission(request, { map: ["manage"] }, async () => {
     const id = idSchema.parse((await props.params).id);
     try {

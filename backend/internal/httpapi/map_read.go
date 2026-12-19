@@ -53,7 +53,9 @@ func mapContext(r *http.Request) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(r.Context(), 25*time.Second)
 }
 
-func registerMapRead(mux *http.ServeMux, opts Options) {
+// drawingWriteRegistered (Batch 9): stub drawing collection/{id}
+// Allow gabungan GET baca + mutasi tulis.
+func registerMapRead(mux *http.ServeMux, opts Options, drawingWriteRegistered bool) {
 	api := &mapReadAPI{store: opts.MapRead, logger: batch2Logger(opts)}
 	guard := opts.Guard
 	session := func(h http.HandlerFunc) http.Handler {
@@ -95,8 +97,7 @@ func registerMapRead(mux *http.ServeMux, opts Options) {
 	for _, path := range []string{
 		"/api/map/cables", "/api/map/cables/zoom", "/api/map/config",
 		"/api/map/customers", "/api/map/customers/{id}/location",
-		"/api/map/data-source", "/api/map/drawing-layers",
-		"/api/map/drawing-layers/{id}", "/api/map/hierarchy",
+		"/api/map/data-source", "/api/map/hierarchy",
 		"/api/map/infrastructure", "/api/map/infrastructure/{id}",
 		"/api/map/infrastructure/{id}/location", "/api/map/layers",
 		"/api/map/legend", "/api/map/markers", "/api/map/network",
@@ -105,6 +106,15 @@ func registerMapRead(mux *http.ServeMux, opts Options) {
 	} {
 		mux.Handle(path, methodNotAllowed("GET, HEAD"))
 	}
+	allowDrawing := "GET, HEAD"
+	allowDrawingID := "GET, HEAD"
+	if drawingWriteRegistered {
+		allowDrawing = "GET, HEAD, POST, PUT"
+		allowDrawingID = "GET, HEAD, PATCH, DELETE"
+	}
+	mux.Handle("/api/map/drawing-layers", methodNotAllowed(allowDrawing))
+	mux.Handle("/api/map/drawing-layers/{id}",
+		methodNotAllowed(allowDrawingID))
 }
 
 // --- error helpers bentuk persis legacy, pesan DB generik ---

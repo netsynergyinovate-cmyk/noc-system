@@ -7,8 +7,11 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"strings"
 	"testing"
+
+	"noc-isp/backend/internal/state"
 	"time"
 )
 
@@ -201,5 +204,44 @@ func TestHTTPServerReadTimeoutCutsSlowDripBody(t *testing.T) {
 	}
 	if strings.Contains(string(data), "utuh") {
 		t.Errorf("body tidak utuh dijawab sukses: %q", data)
+	}
+}
+
+func TestNetflowResolverPrivateSourceSingleRouter(t *testing.T) {
+	one := func() []state.Router {
+		return []state.Router{{ID: "r1", Host: "103.167.70.136", Active: true}}
+	}
+	resolve := netflowResolver(nil, one)
+	// NAT Docker, WireGuard, CGNAT, loopback: dipetakan ke satu-satunya router.
+	for _, ip := range []string{"172.17.0.1", "172.31.250.2", "100.90.25.113", "127.0.0.1", "192.168.1.1", "10.0.15.1"} {
+		if id, ok := resolve(netip.MustParseAddr(ip)); !ok || id != "r1" {
+			t.Errorf("sumber privat %s = %q,%v want r1,true", ip, id, ok)
+		}
+	}
+	// Host terdaftar persis tetap diterima; IP publik asing ditolak.
+	if id, ok := resolve(netip.MustParseAddr("103.167.70.136")); !ok || id != "r1" {
+		t.Errorf("host terdaftar = %q,%v want r1,true", id, ok)
+	}
+	if _, ok := resolve(netip.MustParseAddr("8.8.8.8")); ok {
+		t.Error("IP publik tak dikenal harus ditolak")
+	}
+}
+
+func TestNetflowResolverPrivateSourceAmbiguousOrMapped(t *testing.T) {
+	two := func() []state.Router {
+		return []state.Router{{ID: "r1", Host: "10.0.0.1"}, {ID: "r2", Host: "10.0.0.2"}}
+	}
+	if _, ok := netflowResolver(nil, two)(netip.MustParseAddr("172.17.0.1")); ok {
+		t.Error("sumber privat dengan dua router harus ditolak (ambigu)")
+	}
+	// Source-map menang walau banyak router / IP publik.
+	mapped := netflowResolver(
+		map[netip.Addr]string{netip.MustParseAddr("8.8.4.4"): "r2"}, two)
+	if id, ok := mapped(netip.MustParseAddr("8.8.4.4")); !ok || id != "r2" {
+		t.Errorf("source-map = %q,%v want r2,true", id, ok)
+	}
+	if _, ok := netflowResolver(nil, func() []state.Router { return nil })(
+		netip.MustParseAddr("172.17.0.1")); ok {
+		t.Error("tanpa router terdaftar sumber privat harus ditolak")
 	}
 }

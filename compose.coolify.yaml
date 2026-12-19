@@ -178,6 +178,7 @@ services:
       OLT_TR069_PROFILE_ID: ${OLT_TR069_PROFILE_ID:-1}
       OLT_TR069_MAX_PER_ROUND: ${OLT_TR069_MAX_PER_ROUND:-5}
       SYSLOG_ADDR: 0.0.0.0:5514
+      NETFLOW_ENABLED: "true"
       NETFLOW_ADDR: :2055
     depends_on:
       postgres:

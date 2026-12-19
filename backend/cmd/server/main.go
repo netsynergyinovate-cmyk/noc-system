@@ -495,18 +495,9 @@ func run() error {
 			logger.Error("kolektor NetFlow tidak bisa dibuka, dilewati", "addr", cfg.NetflowAddr, "error", err)
 		} else {
 			apiOptions.Netflow = netflowServer
-			// Hanya router terdaftar (Host) atau yang dipetakan NETFLOW_SOURCE_MAP.
-			netflowServer.SetResolver(func(addr netip.Addr) (string, bool) {
-				if id, ok := cfg.NetflowSources[addr]; ok {
-					return id, true
-				}
-				for _, r := range manager.Routers() {
-					if a, ok := collector.RouterAddr(r.Host); ok && a == addr {
-						return r.ID, true
-					}
-				}
-				return "", false
-			})
+			// Router terdaftar (Host), NETFLOW_SOURCE_MAP, atau sumber privat
+			// (NAT Docker/WireGuard) bila tepat satu router terdaftar.
+			netflowServer.SetResolver(netflowResolver(cfg.NetflowSources, manager.Routers))
 			if aggregator != nil {
 				go aggregator.Run(ctx)
 			}
@@ -534,6 +525,39 @@ func run() error {
 		"websocket_hub", cfg.RealtimeSecret != "")
 	logger.Info("backend mendengarkan", "addr", listener.Addr().String(), "version", version)
 	return serve(ctx, srv, listener, shutdownGrace)
+}
+
+// netflowResolver memetakan alamat sumber UDP NetFlow ke ID router.
+// Urutan: NETFLOW_SOURCE_MAP persis, Host router persis, lalu fallback
+// sumber privat (RFC1918/CGNAT 100.64.0.0/10/loopback/link-local, mis.
+// gateway NAT Docker atau peer WireGuard yang alamatnya tidak sama Host
+// terdaftar) HANYA bila tepat satu router terdaftar sehingga tidak ambigu.
+// IP publik tak dikenal tetap ditolak (unknownSources).
+func netflowResolver(sources map[netip.Addr]string, routers func() []state.Router) func(netip.Addr) (string, bool) {
+	return func(addr netip.Addr) (string, bool) {
+		addr = addr.Unmap()
+		if id, ok := sources[addr]; ok {
+			return id, true
+		}
+		list := routers()
+		for _, r := range list {
+			if a, ok := collector.RouterAddr(r.Host); ok && a.Unmap() == addr {
+				return r.ID, true
+			}
+		}
+		if len(list) == 1 && isPrivateNetflowSource(addr) {
+			return list[0].ID, true
+		}
+		return "", false
+	}
+}
+
+var cgnatPrefix = netip.MustParsePrefix("100.64.0.0/10")
+
+func isPrivateNetflowSource(addr netip.Addr) bool {
+	addr = addr.Unmap()
+	return addr.IsPrivate() || addr.IsLoopback() ||
+		addr.IsLinkLocalUnicast() || cgnatPrefix.Contains(addr)
 }
 
 // archiveMaxConns cukup untuk query histori bersamaan (httpapi membatasinya

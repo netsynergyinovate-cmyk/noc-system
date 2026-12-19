@@ -6,12 +6,21 @@ import { useSearchParams } from "next/navigation";
 import {
   Activity,
   ArrowDownUp,
+  ArrowRightLeft,
   Download,
   Filter,
+  Gauge,
+  Globe,
+  Info,
+  Network,
   Radio,
   RefreshCw,
+  Router,
   Search,
   Server,
+  ShieldAlert,
+  ShieldCheck,
+  Trophy,
   Users,
 } from "lucide-react";
 import { CustomerLiveCapturePanel } from "./customer-live-capture-panel";
@@ -26,6 +35,14 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { formatAlertTime } from "@/lib/dashboard/alerts";
 import { formatInteger } from "@/lib/dashboard/format";
 import { NetflowTrendChart } from "@/components/dashboard/netflow-trend-chart";
@@ -125,7 +142,25 @@ const sortOptions: { value: string; label: string; sort: FlowSortOption }[] = [
 const selectClass =
   "h-9 rounded-md border bg-background px-2.5 text-xs sm:text-sm focus-visible:outline-2 focus-visible:outline-ring";
 
-type NetflowTab = "ringkasan" | "sesi" | "fup" | "exporter" | "capture";
+type NetflowTab =
+  | "ringkasan" | "flow" | "pelanggan" | "situs" | "protokol" | "router"
+  | "top" | "sesi" | "fup" | "capture" | "exporter" | "anomali" | "audit";
+
+const NETFLOW_TABS: { value: NetflowTab; label: string; icon: typeof Activity; info: string }[] = [
+  { value: "ringkasan", label: "Ringkasan", icon: Activity, info: "KPI Rx/Tx, pemakaian uplink, tren throughput, dan top talkers ringkas pada rentang terpilih." },
+  { value: "flow", label: "Flow", icon: ArrowRightLeft, info: "Flow searah teragregasi per IP asal ke IP tujuan:port dan protokol, dengan download/upload dan terakhir terlihat." },
+  { value: "pelanggan", label: "Pelanggan", icon: Users, info: "Agregat trafik per pelanggan/IP klien dari flow: sesi, download, upload, total, dan terakhir terlihat." },
+  { value: "situs", label: "Situs/Aplikasi", icon: Globe, info: "Perkiraan kategori situs/aplikasi (YouTube, TikTok, Facebook, Instagram, WhatsApp, Telegram, X, Threads, Snapchat, Discord, Gaming, Streaming, Situs 18+, Lainnya) dari prefix IP tujuan yang dikenal, port, dan nama aplikasi flow. Bukan DPI/isi trafik; CDN bersama bisa membuat perkiraan meleset." },
+  { value: "protokol", label: "Protokol", icon: Network, info: "Porsi TCP, UDP, dan ICMP: sesi, download, upload, total volume, dan paket." },
+  { value: "router", label: "Router", icon: Router, info: "Agregat flow per router pengirim: sesi, volume, paket, dan terakhir terlihat." },
+  { value: "top", label: "Top Talkers", icon: Trophy, info: "Pemakai trafik terbesar yang dipetakan ke pelanggan, sama dengan data Ringkasan." },
+  { value: "sesi", label: "Sesi", icon: ArrowDownUp, info: "Daftar sesi/percakapan jaringan per flow dengan tombol Detail dan ekspor CSV." },
+  { value: "fup", label: "Pemakaian", icon: Gauge, info: "Pemakaian pelanggan bahan penilaian FUP: unduh, unggah, total, puncak lonjakan, dan status batas." },
+  { value: "capture", label: "Torch", icon: Radio, info: "Tangkapan akses real-time (Torch) per pelanggan langsung ke router." },
+  { value: "exporter", label: "Exporter", icon: Server, info: "Kesehatan penerima NetFlow Go UDP 2055 dan router exporter: format, sampling, flow, paket, terakhir terlihat." },
+  { value: "anomali", label: "Anomali/DDoS", icon: ShieldAlert, info: "Flow anomali dari evaluateFlowAnomaly, volume besar, laju paket tinggi, ICMP besar, dan terduga target flood/DDoS yang mendominasi paket." },
+  { value: "audit", label: "Audit Keamanan", icon: ShieldCheck, info: "Sesi port sensitif (SSH/Telnet/SMB/RDP/database dan lain-lain), volume sangat besar, kategori Situs 18+, sumber tak dikenal yang ditolak, dan exporter tidak aktif." },
+];
 
 function Kpi({
   label,
@@ -153,6 +188,118 @@ function Kpi({
   );
 }
 
+// --- Klasifikasi Situs/Aplikasi & agregasi tab tambahan (data existing) ---
+export type SiteCategory =
+  | "YouTube" | "TikTok" | "Facebook" | "Instagram" | "WhatsApp"
+  | "Telegram" | "X" | "Threads" | "Snapchat" | "Discord"
+  | "Gaming" | "Streaming" | "Situs 18+" | "Lainnya";
+
+const SITE_PREFIXES: { category: SiteCategory; prefixes: string[] }[] = [
+  { category: "YouTube", prefixes: ["142.250.", "172.217.", "216.58.", "74.125.", "108.177.", "209.85.", "64.233.", "66.102.", "72.14.", "173.194.", "216.239.", "64.18."] },
+  { category: "TikTok", prefixes: ["161.117.", "110.242.", "111.225.", "183.232.", "103.136."] },
+  { category: "Telegram", prefixes: ["149.154.16", "149.154.17", "91.108.4.", "91.108.5.", "91.108.56.", "95.161.64."] },
+  { category: "X", prefixes: ["104.244.42.", "192.133.76.", "199.16.156.", "199.59.148."] },
+  { category: "Discord", prefixes: ["162.159.128.", "162.159.129.", "162.159.130.", "162.159.131.", "162.159.132.", "162.159.133.", "162.159.134.", "162.159.135.", "162.159.136.", "162.159.137.", "66.22."] },
+  { category: "Streaming", prefixes: ["45.57.", "198.38.", "198.45.", "185.2.220.", "23.246.", "52.89.", "54.239."] },
+  // Meta (Facebook/Instagram/WhatsApp/Threads berbagi rentang): tanpa nama
+  // aplikasi dari flow, perkiraan awal Facebook; nama aplikasi menang.
+  { category: "Facebook", prefixes: ["31.13.", "157.240.", "179.60.", "185.60.", "69.63.", "69.171.", "173.252.", "204.15.20.", "129.134."] },
+];
+
+const GAMING_PORTS = new Set([3074, 3478, 3479, 3480, 3724, 5055, 5056, 5057, 5058, 6112, 7777, 25565, 27015, 27016, 27017, 27018, 27019, 27020]);
+
+function isPrivateIp(ip: string): boolean {
+  const p = ip.split(".").map(Number);
+  if (p.length !== 4 || p.some(Number.isNaN)) return false;
+  return p[0] === 10 || p[0] === 127 || (p[0] === 172 && p[1] >= 16 && p[1] <= 31) ||
+    (p[0] === 192 && p[1] === 168) || (p[0] === 100 && p[1] >= 64 && p[1] <= 127) ||
+    (p[0] === 169 && p[1] === 254);
+}
+
+interface FlowSides { customer: string; clientIp: string; remoteIp: string; remotePort: number; download: number; upload: number }
+function flowSides(f: NetflowRecord): FlowSides {
+  const srcPrivate = isPrivateIp(f.srcIp);
+  const dstPrivate = isPrivateIp(f.dstIp);
+  const down = f.direction === "down" || (dstPrivate && !srcPrivate);
+  const clientIp = down ? f.dstIp : f.srcIp;
+  return {
+    customer: f.customerName || resolveCustomerForIp(clientIp)?.name || clientIp,
+    clientIp,
+    remoteIp: down ? f.srcIp : f.dstIp,
+    remotePort: down ? f.srcPort : f.dstPort,
+    download: down ? f.bytes : 0,
+    upload: down ? 0 : f.bytes,
+  };
+}
+
+function classifySite(f: NetflowRecord, remoteIp: string, remotePort: number): { category: SiteCategory; basis: string } {
+  const app = (f.app || "").toLowerCase();
+  const byApp: [string[], SiteCategory][] = [
+    [["youtube", "googlevideo"], "YouTube"], [["tiktok", "musical.ly", "bytedance"], "TikTok"],
+    [["instagram"], "Instagram"], [["whatsapp"], "WhatsApp"], [["telegram"], "Telegram"],
+    [["threads"], "Threads"], [["snapchat"], "Snapchat"], [["discord"], "Discord"],
+    [["facebook", "fbcdn", "meta"], "Facebook"], [["twitter"], "X"],
+    [["porn", "adult", "xvideos", "pornhub", "xnxx", "xxx"], "Situs 18+"],
+    [["netflix", "twitch", "spotify", "disney", "hbo", "viu", "iflix", "stream"], "Streaming"],
+    [["steam", "game", "gaming", "roblox", "minecraft", "valorant", "mobile legends", "free fire", "pubg"], "Gaming"],
+  ];
+  for (const [keys, category] of byApp)
+    if (keys.some((k) => app.includes(k))) return { category, basis: `nama aplikasi flow: ${f.app}` };
+  if (app === "x" || app.startsWith("x ")) return { category: "X", basis: `nama aplikasi flow: ${f.app}` };
+  for (const { category, prefixes } of SITE_PREFIXES)
+    if (prefixes.some((p) => remoteIp.startsWith(p)))
+      return { category, basis: `prefix IP tujuan dikenal: ${remoteIp}` };
+  if (GAMING_PORTS.has(remotePort) || (remotePort >= 27015 && remotePort <= 27050))
+    return { category: "Gaming", basis: `port gaming: ${remotePort}` };
+  if (remotePort === 5222) return { category: "WhatsApp", basis: "port XMPP/WhatsApp 5222" };
+  return { category: "Lainnya", basis: `IP tujuan ${remoteIp}:${remotePort} belum dikenal` };
+}
+
+const SENSITIVE_PORTS: Record<number, string> = {
+  21: "FTP", 22: "SSH", 23: "Telnet", 25: "SMTP", 53: "DNS", 111: "RPC", 123: "NTP",
+  135: "RPC Windows", 139: "NetBIOS", 161: "SNMP", 445: "SMB", 1900: "SSDP/UPnP",
+  3306: "MySQL", 3389: "RDP", 5432: "PostgreSQL", 5900: "VNC", 6379: "Redis",
+  9200: "Elasticsearch", 11211: "Memcached", 27017: "MongoDB",
+};
+
+interface GenericDetail { title: string; rows: [string, string][] }
+
+function SectionCard({ title, desc, children }: { title: string; desc?: string; children: React.ReactNode }) {
+  return (
+    <Card>
+      <CardHeader className="pb-2">
+        <h3 className="text-sm font-semibold text-foreground">{title}</h3>
+        {desc && <p className="text-xs text-muted-foreground">{desc}</p>}
+      </CardHeader>
+      <CardContent>{children}</CardContent>
+    </Card>
+  );
+}
+
+function SimpleTable({ head, rows, onRow, empty }: {
+  head: string[]; rows: React.ReactNode[][]; onRow?: (i: number) => void; empty: string;
+}) {
+  if (rows.length === 0) return <p className="py-6 text-center text-xs text-muted-foreground">{empty}</p>;
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full text-left text-sm">
+        <thead className="border-b text-xs uppercase text-muted-foreground">
+          <tr>{head.map((h, i) => <th key={i} className={`py-2 pr-3 font-medium ${i >= 2 ? "text-right" : ""}`}>{h}</th>)}</tr>
+        </thead>
+        <tbody className="divide-y divide-border">
+          {rows.map((r, i) => (
+            <tr key={i} onClick={onRow ? () => onRow(i) : undefined}
+              className={`transition-colors hover:bg-muted/40 ${onRow ? "cursor-pointer" : ""}`}
+              title={onRow ? "Klik untuk rincian" : undefined}>
+              {r.map((c, j) => <td key={j} className={`py-2.5 pr-3 ${j >= 2 ? "text-right tabular-nums" : ""}`}>{c}</td>)}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 export function NetflowBoard() {
   const isDemoMode = useSession(selectPreviewEnabled);
   const storeRouters = useDashboardStore((state) => state.routers);
@@ -172,6 +319,8 @@ export function NetflowBoard() {
   const [filter, setFilter] = useState<FlowFilter>(defaultFlowFilter);
   const [sortValue, setSortValue] = useState(sortOptions[0].value);
   const [selected, setSelected] = useState<NetflowRecord | null>(null);
+  const [infoTab, setInfoTab] = useState<(typeof NETFLOW_TABS)[number] | null>(null);
+  const [detail, setDetail] = useState<GenericDetail | null>(null);
   const [activeTab, setActiveTab] = useState<NetflowTab>("ringkasan");
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [customerSearch, setCustomerSearch] = useState("");
@@ -381,6 +530,70 @@ export function NetflowBoard() {
         c.odpName.toLowerCase().includes(q),
     );
   }, [view, customerSearch]);
+
+  const extra = useMemo(() => {
+    const flows = view?.allFlows ?? [];
+    const enriched = flows.map((f) => {
+      const sides = flowSides(f);
+      const site = classifySite(f, sides.remoteIp, sides.remotePort);
+      return { f, ...sides, ...site };
+    });
+    type Agg = { key: string; label: string; sub: string; bytes: number; packets: number; sessions: number; download: number; upload: number; last: number; sample: NetflowRecord };
+    const aggregate = (keyOf: (e: (typeof enriched)[number]) => [string, string, string]): Agg[] => {
+      const map = new Map<string, Agg>();
+      for (const e of enriched) {
+        const [key, label, sub] = keyOf(e);
+        const cur = map.get(key) ?? { key, label, sub, bytes: 0, packets: 0, sessions: 0, download: 0, upload: 0, last: 0, sample: e.f };
+        cur.bytes += e.f.bytes; cur.packets += e.f.packets; cur.sessions += 1;
+        cur.download += e.download; cur.upload += e.upload;
+        cur.last = Math.max(cur.last, e.f.endedAt);
+        if (e.f.bytes > cur.sample.bytes) cur.sample = e.f;
+        map.set(key, cur);
+      }
+      return [...map.values()].sort((a, b) => b.bytes - a.bytes);
+    };
+    const flowAgg = aggregate((e) => [
+      `${e.f.srcIp}|${e.f.dstIp}|${e.f.dstPort}|${e.f.protocol}`,
+      `${e.f.srcIp} → ${e.f.dstIp}:${e.f.dstPort}`, `${e.f.protocol} · ${e.category} · ${e.customer}`,
+    ]);
+    const customerAgg = aggregate((e) => [e.customer, e.customer, e.clientIp]);
+    const siteAgg = aggregate((e) => [e.category, e.category, e.basis]);
+    const customerSite = aggregate((e) => [
+      `${e.customer}|${e.category}`, e.customer, e.category,
+    ]);
+    const protocolAgg = aggregate((e) => [e.f.protocol, e.f.protocol, e.f.app]);
+    const routerAgg = aggregate((e) => [e.f.routerId || e.f.routerName, e.f.routerName, e.f.routerId]);
+    const anomalies = enriched.flatMap((e) => {
+      const a = evaluateFlowAnomaly(e.f);
+      const reasons: string[] = [];
+      if (a.isAnomaly && a.reason) reasons.push(a.reason);
+      if (e.f.bytes >= 100 * 1024 * 1024 && !a.isAnomaly) reasons.push("Volume besar (≥ 100 MB)");
+      if (e.f.packets / Math.max(1, e.f.durationSec) >= 5000) reasons.push("Laju paket sangat tinggi (≥ 5.000 paket/detik, indikasi flood/DDoS)");
+      if (e.f.protocol === "ICMP" && e.f.bytes >= 10 * 1024 * 1024) reasons.push("ICMP volume besar (indikasi ICMP flood)");
+      return reasons.map((reason) => ({ ...e, reason, severity: a.severity }));
+    }).sort((x, y) => y.f.bytes - x.f.bytes);
+    // Indikasi DDoS: tujuan publik yang menerima porsi paket dominan.
+    const byDst = aggregate((e) => [e.f.dstIp, e.f.dstIp, e.category]);
+    const totalPackets = flows.reduce((n, f) => n + f.packets, 0);
+    const ddosSuspects = byDst.filter((d) => totalPackets > 0 && d.packets / totalPackets >= 0.5 && d.sessions >= 20);
+    const audit = enriched.flatMap((e) => {
+      const findings: (typeof e & { reason: string; severity: string; advice: string })[] = [];
+      const port = SENSITIVE_PORTS[e.remotePort] ? e.remotePort : SENSITIVE_PORTS[e.f.dstPort] ? e.f.dstPort : 0;
+      if (port) findings.push({ ...e, reason: `Port sensitif ${port} (${SENSITIVE_PORTS[port]})`, severity: [23, 445, 3389, 6379, 27017].includes(port) ? "Tinggi" : "Sedang", advice: "Pastikan layanan memang perlu, batasi sumber, dan periksa login gagal." });
+      if (e.f.bytes >= 500 * 1024 * 1024) findings.push({ ...e, reason: "Volume aliran sangat besar (> 500 MB)", severity: "Sedang", advice: "Periksa apakah unduhan/unggahan sah atau eksfiltrasi data." });
+      if (e.category === "Situs 18+") findings.push({ ...e, reason: "Kategori Situs 18+ (perkiraan dari IP/nama aplikasi)", severity: "Info", advice: "Terapkan kebijakan pemblokiran DNS/filter bila sesuai aturan layanan." });
+      return findings;
+    }).sort((x, y) => y.f.bytes - x.f.bytes);
+    return { enriched, flowAgg, customerAgg, siteAgg, customerSite, protocolAgg, routerAgg, anomalies, ddosSuspects, totalPackets, audit };
+  }, [view]);
+
+  const openAgg = (title: string, a: { label: string; sub: string; bytes: number; packets: number; sessions: number; download: number; upload: number; last: number }) =>
+    setDetail({ title, rows: [
+      ["Nama", a.label], ["Rincian", a.sub], ["Sesi/flow", formatInteger(a.sessions)],
+      ["Download", formatDataVolume(a.download)], ["Upload", formatDataVolume(a.upload)],
+      ["Total", formatDataVolume(a.bytes)], ["Paket", formatPacketCount(a.packets)],
+      ["Terakhir terlihat", a.last ? formatAlertTime(a.last, state?.now ?? a.last) : "-"],
+    ] });
 
   const downloadSessionCsv = () => {
     if (!view) return;
@@ -667,42 +880,27 @@ export function NetflowBoard() {
         onValueChange={(v) => setActiveTab(v as NetflowTab)}
         className="w-full gap-4"
       >
-        <TabsList className="grid w-full grid-cols-2 gap-1 sm:grid-cols-5 sm:w-auto h-auto p-1 bg-muted/60">
-          <TabsTrigger
-            value="ringkasan"
-            className="flex items-center gap-1.5 py-1.5 text-xs sm:text-sm"
-          >
-            <Activity className="size-4" />
-            <span>Ringkasan & Tren</span>
-          </TabsTrigger>
-          <TabsTrigger
-            value="sesi"
-            className="flex items-center gap-1.5 py-1.5 text-xs sm:text-sm"
-          >
-            <ArrowDownUp className="size-4" />
-            <span>Sesi & Percakapan</span>
-          </TabsTrigger>
-          <TabsTrigger
-            value="fup"
-            className="flex items-center gap-1.5 py-1.5 text-xs sm:text-sm"
-          >
-            <Users className="size-4" />
-            <span>Pemakaian Pelanggan (FUP)</span>
-          </TabsTrigger>
-          <TabsTrigger
-            value="capture"
-            className="flex items-center gap-1.5 py-1.5 text-xs sm:text-sm"
-          >
-            <Radio className="size-4" />
-            <span>Tangkapan Akses (Torch)</span>
-          </TabsTrigger>
-          <TabsTrigger
-            value="exporter"
-            className="flex items-center gap-1.5 py-1.5 text-xs sm:text-sm"
-          >
-            <Server className="size-4" />
-            <span>Exporter & Kesehatan</span>
-          </TabsTrigger>
+        <TabsList className="flex h-auto w-full flex-nowrap justify-start gap-1 overflow-x-auto rounded-full bg-muted/60 p-1">
+          {NETFLOW_TABS.map((t) => (
+            <div key={t.value} className="flex shrink-0 items-center gap-1">
+              <TabsTrigger
+                value={t.value}
+                className="flex items-center gap-1.5 whitespace-nowrap rounded-full py-1.5 text-xs sm:text-sm"
+              >
+                <t.icon className="size-4" />
+                <span>{t.label}</span>
+              </TabsTrigger>
+              <button
+                type="button"
+                aria-label={`Penjelasan tab ${t.label}`}
+                title={`Penjelasan tab ${t.label}`}
+                className="grid size-5 shrink-0 place-items-center rounded-full border bg-background text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+                onClick={(e) => { e.stopPropagation(); setInfoTab(t); }}
+              >
+                <Info className="size-3" />
+              </button>
+            </div>
+          ))}
         </TabsList>
 
         {!view ? (
@@ -1041,7 +1239,8 @@ export function NetflowBoard() {
                             return (
                               <tr
                                 key={f.id}
-                                className="hover:bg-muted/30 transition-colors"
+                                onClick={() => setSelected(f)}
+                                className="cursor-pointer hover:bg-muted/30 transition-colors"
                                 data-testid="netflow-row"
                               >
                                 <td className="py-2 pr-3 tabular-nums">
@@ -1206,7 +1405,16 @@ export function NetflowBoard() {
                         {filteredFupList.slice(0, 25).map((cust, i) => (
                           <tr
                             key={cust.customerId}
-                            className="hover:bg-muted/30 transition-colors"
+                            onClick={() => setDetail({ title: "Rincian Pemakaian Pelanggan", rows: [
+                              ["Pelanggan", cust.customerName], ["PPPoE", cust.pppoeUsername],
+                              ["Paket", `${cust.planMbps} Mbps`], ["ODP", cust.odpName],
+                              ["Download (Rx)", formatDataVolume(cust.rxBytes)],
+                              ["Upload (Tx)", formatDataVolume(cust.txBytes)],
+                              ["Total", formatDataVolume(cust.totalBytes)],
+                              ["Status FUP", cust.status],
+                              ["Sesi/flow", formatInteger(cust.flowCount)],
+                            ] })}
+                            className="cursor-pointer hover:bg-muted/30 transition-colors"
                           >
                             <td className="py-2.5 pr-3 tabular-nums">
                               {i + 1}
@@ -1434,7 +1642,14 @@ export function NetflowBoard() {
                           {view.exporters.map((exp) => (
                             <tr
                               key={exp.routerId}
-                              className="hover:bg-muted/20"
+                              onClick={() => setDetail({ title: "Rincian Exporter", rows: [
+                                ["Router", exp.routerName], ["Host", exp.host],
+                                ["Format", exp.version], ["Sampling", `${exp.samplingRate} (${exp.multiplier}x)`],
+                                ["Total flow", formatInteger(exp.totalFlows)],
+                                ["Total paket", formatInteger(exp.totalPackets)],
+                                ["Terakhir terlihat", exp.lastSeenText], ["Status", exp.status],
+                              ] })}
+                              className="cursor-pointer hover:bg-muted/20"
                             >
                               <td className="py-2.5 px-3 font-medium">
                                 {exp.routerName}
@@ -1554,10 +1769,182 @@ export function NetflowBoard() {
                 </Card>
               )}
             </TabsContent>
+            {/* TAB BARU: FLOW */}
+            <TabsContent value="flow" forceMount className="data-[state=inactive]:hidden flex flex-col gap-4 outline-none">
+              <SectionCard title="Flow Teragregasi (5-Tuple)" desc="Flow searah digabung per IP asal → IP tujuan:port + protokol. Klik baris untuk pop-up detail flow terbesarnya.">
+                <SimpleTable empty="Belum ada flow pada rentang/saringan ini."
+                  head={["Flow", "Protokol · Situs · Pelanggan", "Sesi", "Download", "Upload", "Total", "Paket", "Terakhir"]}
+                  rows={extra.flowAgg.slice(0, 50).map((a) => [
+                    <span key="l" className="font-mono text-xs">{a.label}</span>, <span key="s" className="text-xs text-muted-foreground">{a.sub}</span>,
+                    a.sessions, formatDataVolume(a.download), formatDataVolume(a.upload), formatDataVolume(a.bytes), formatPacketCount(a.packets),
+                    formatAlertTime(a.last, state?.now ?? a.last),
+                  ])}
+                  onRow={(i) => setSelected(extra.flowAgg[i].sample)} />
+              </SectionCard>
+            </TabsContent>
+
+            {/* TAB BARU: PELANGGAN */}
+            <TabsContent value="pelanggan" forceMount className="data-[state=inactive]:hidden flex flex-col gap-4 outline-none">
+              <SectionCard title="Pelanggan dari Flow" desc="Agregat per pelanggan/IP klien pada rentang terpilih. Klik baris untuk rincian; situs yang dibuka ada di tab Situs/Aplikasi.">
+                <SimpleTable empty="Belum ada pelanggan terpetakan dari flow."
+                  head={["Pelanggan", "IP Klien", "Sesi", "Download", "Upload", "Total", "Paket", "Terakhir"]}
+                  rows={extra.customerAgg.slice(0, 50).map((a) => [
+                    <span key="l" className="font-medium">{a.label}</span>, <span key="s" className="font-mono text-xs">{a.sub}</span>,
+                    a.sessions, formatDataVolume(a.download), formatDataVolume(a.upload), formatDataVolume(a.bytes), formatPacketCount(a.packets),
+                    formatAlertTime(a.last, state?.now ?? a.last),
+                  ])}
+                  onRow={(i) => openAgg("Rincian Pelanggan", extra.customerAgg[i])} />
+              </SectionCard>
+            </TabsContent>
+
+            {/* TAB BARU: SITUS/APLIKASI */}
+            <TabsContent value="situs" forceMount className="data-[state=inactive]:hidden flex flex-col gap-4 outline-none">
+              <SectionCard title="Situs/Aplikasi (Perkiraan dari IP Tujuan)" desc="Klasifikasi perkiraan dari prefix IP publik yang dikenal + port + nama aplikasi flow; bukan isi trafik/DPI dan bisa meleset di CDN bersama. Klik kategori/pelanggan untuk rincian.">
+                <SimpleTable empty="Belum ada sesi untuk diklasifikasikan."
+                  head={["Kategori", "Dasar Perkiraan Terbesar", "Sesi", "Download", "Upload", "Total", "Terakhir"]}
+                  rows={extra.siteAgg.map((a) => [
+                    <Badge key="l" variant="secondary">{a.label}</Badge>, <span key="s" className="text-xs text-muted-foreground">{a.sub}</span>,
+                    a.sessions, formatDataVolume(a.download), formatDataVolume(a.upload), formatDataVolume(a.bytes),
+                    formatAlertTime(a.last, state?.now ?? a.last),
+                  ])}
+                  onRow={(i) => openAgg(`Rincian Kategori ${extra.siteAgg[i].label}`, extra.siteAgg[i])} />
+              </SectionCard>
+              <SectionCard title="Situs/Aplikasi Dibuka per Pelanggan" desc="Per pelanggan: kategori situs/aplikasi, download/upload, dan terakhir terlihat (perkiraan dari IP tujuan).">
+                <SimpleTable empty="Belum ada data situs per pelanggan."
+                  head={["Pelanggan", "Situs/Aplikasi", "Sesi", "Download", "Upload", "Total", "Terakhir Terlihat"]}
+                  rows={extra.customerSite.slice(0, 100).map((a) => [
+                    <span key="l" className="font-medium">{a.label}</span>, <Badge key="s" variant="outline">{a.sub}</Badge>,
+                    a.sessions, formatDataVolume(a.download), formatDataVolume(a.upload), formatDataVolume(a.bytes),
+                    formatAlertTime(a.last, state?.now ?? a.last),
+                  ])}
+                  onRow={(i) => openAgg(`Situs Dibuka — ${extra.customerSite[i].label}`, extra.customerSite[i])} />
+              </SectionCard>
+            </TabsContent>
+
+            {/* TAB BARU: PROTOKOL */}
+            <TabsContent value="protokol" forceMount className="data-[state=inactive]:hidden flex flex-col gap-4 outline-none">
+              <SectionCard title="Protokol" desc="Porsi TCP/UDP/ICMP dari flow terpilih. Klik baris untuk rincian.">
+                <SimpleTable empty="Belum ada data protokol."
+                  head={["Protokol", "Aplikasi Contoh", "Sesi", "Download", "Upload", "Total", "Paket"]}
+                  rows={extra.protocolAgg.map((a) => [
+                    <Badge key="l" variant="secondary">{a.label}</Badge>, a.sub, a.sessions,
+                    formatDataVolume(a.download), formatDataVolume(a.upload), formatDataVolume(a.bytes), formatPacketCount(a.packets),
+                  ])}
+                  onRow={(i) => openAgg(`Rincian Protokol ${extra.protocolAgg[i].label}`, extra.protocolAgg[i])} />
+              </SectionCard>
+            </TabsContent>
+
+            {/* TAB BARU: ROUTER */}
+            <TabsContent value="router" forceMount className="data-[state=inactive]:hidden flex flex-col gap-4 outline-none">
+              <SectionCard title="Router Pengirim Flow" desc="Agregat flow per router; status exporter rinci ada di tab Exporter. Klik baris untuk rincian.">
+                <SimpleTable empty="Belum ada flow dari router mana pun."
+                  head={["Router", "ID Router", "Sesi", "Download", "Upload", "Total", "Paket", "Terakhir"]}
+                  rows={extra.routerAgg.map((a) => [
+                    <span key="l" className="font-medium">{a.label}</span>, <span key="s" className="font-mono text-xs">{a.sub || "-"}</span>,
+                    a.sessions, formatDataVolume(a.download), formatDataVolume(a.upload), formatDataVolume(a.bytes), formatPacketCount(a.packets),
+                    formatAlertTime(a.last, state?.now ?? a.last),
+                  ])}
+                  onRow={(i) => openAgg(`Rincian Router ${extra.routerAgg[i].label}`, extra.routerAgg[i])} />
+              </SectionCard>
+            </TabsContent>
+
+            {/* TAB BARU: TOP TALKERS */}
+            <TabsContent value="top" forceMount className="data-[state=inactive]:hidden flex flex-col gap-4 outline-none">
+              <SectionCard title="Top Talkers" desc="Pemakai trafik terbesar (data yang sama dengan Ringkasan). Klik baris untuk rincian.">
+                <SimpleTable empty="Belum ada top talker."
+                  head={["Pelanggan / IP", "Aplikasi Dominan", "Volume", "Throughput", "Sesi"]}
+                  rows={view.topTalkers.map((t, i) => [
+                    <span key="l" className="font-medium">{t.customer ? (isDemoMode ? t.customer.name : `Pelanggan #${i + 1}`) : t.ip}</span>,
+                    t.topApp, formatDataVolume(t.bytes), formatBandwidthRate(t.throughputBps), t.flowCount,
+                  ])}
+                  onRow={(i) => { const t = view.topTalkers[i]; setDetail({ title: "Rincian Top Talker", rows: [
+                    ["IP klien", t.ip], ["Pelanggan", t.customer?.name ?? "Belum terpetakan"],
+                    ["PPPoE", t.customer?.pppoeUsername || "-"], ["ODP", t.customer?.odpName ?? "-"],
+                    ["Aplikasi dominan", String(t.topApp)], ["Volume", formatDataVolume(t.bytes)],
+                    ["Throughput", formatBandwidthRate(t.throughputBps)], ["Sesi", formatInteger(t.flowCount)],
+                  ] }); }} />
+              </SectionCard>
+            </TabsContent>
+
+            {/* TAB BARU: ANOMALI/DDoS */}
+            <TabsContent value="anomali" forceMount className="data-[state=inactive]:hidden flex flex-col gap-4 outline-none">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <Kpi label="Flow Anomali" value={formatInteger(extra.anomalies.length)} sub="Dari evaluateFlowAnomaly + volume/laju paket" />
+                <Kpi label="Terduga Target DDoS/Flood" value={formatInteger(extra.ddosSuspects.length)} sub="Tujuan menerima ≥50% paket dari ≥20 sesi" />
+                <Kpi label="Sumber Tak Dikenal Ditolak" value={goHealth ? formatInteger(goHealth.unknownSources) : "tidak dapat dibaca"} sub="unknownSources collector Go" />
+              </div>
+              {extra.ddosSuspects.length > 0 && (
+                <SectionCard title="Terduga Target Flood/DDoS" desc="Satu IP tujuan mendominasi paket; verifikasi di MikroTik sebelum mitigasi. Klik untuk rincian.">
+                  <SimpleTable empty="-" head={["IP Tujuan", "Kategori", "Sesi", "Total", "Paket"]}
+                    rows={extra.ddosSuspects.map((a) => [<span key="l" className="font-mono text-xs">{a.label}</span>, a.sub, a.sessions, formatDataVolume(a.bytes), formatPacketCount(a.packets)])}
+                    onRow={(i) => openAgg("Rincian Terduga Target DDoS", extra.ddosSuspects[i])} />
+                </SectionCard>
+              )}
+              <SectionCard title="Anomali Flow" desc="Klik baris untuk pop-up detail flow.">
+                <SimpleTable empty="Tidak ada anomali pada rentang/saringan ini."
+                  head={["Pelanggan / IP", "Alasan", "Sesi", "Total", "Paket", "Terakhir"]}
+                  rows={extra.anomalies.slice(0, 50).map((a) => [
+                    <span key="l" className="font-medium">{a.customer}</span>,
+                    <Badge key="s" variant="outline" className="border-amber-500/50 bg-amber-500/10 text-amber-700 dark:text-amber-300">{a.reason}</Badge>,
+                    1, formatDataVolume(a.f.bytes), formatPacketCount(a.f.packets), formatAlertTime(a.f.endedAt, state?.now ?? a.f.endedAt),
+                  ])}
+                  onRow={(i) => setSelected(extra.anomalies[i].f)} />
+              </SectionCard>
+            </TabsContent>
+
+            {/* TAB BARU: AUDIT KEAMANAN */}
+            <TabsContent value="audit" forceMount className="data-[state=inactive]:hidden flex flex-col gap-4 outline-none">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <Kpi label="Temuan Audit" value={formatInteger(extra.audit.length)} sub="Port sensitif, volume besar, Situs 18+" />
+                <Kpi label="Sumber Tak Dikenal Ditolak" value={goHealth ? formatInteger(goHealth.unknownSources) : "tidak dapat dibaca"} sub="IP publik asing tetap ditolak collector" />
+                <Kpi label="Exporter Tidak Aktif" value={formatInteger(view.exporters.filter((e) => e.status !== "active").length)} sub={`Dari ${view.exporters.length} exporter terdaftar`} />
+              </div>
+              <SectionCard title="Audit Keamanan Flow" desc="Sesi port sensitif/volume besar dari data flow existing. Klik baris untuk pop-up detail flow.">
+                <SimpleTable empty="Tidak ada temuan audit pada rentang/saringan ini."
+                  head={["Pelanggan / IP", "Temuan", "Sesi", "Total", "Paket", "Terakhir"]}
+                  rows={extra.audit.slice(0, 50).map((a) => [
+                    <span key="l" className="font-medium">{a.customer}</span>,
+                    <span key="s" className="text-xs"><Badge variant="outline" className="mr-1">{a.severity}</Badge>{a.reason} — {a.advice}</span>,
+                    1, formatDataVolume(a.f.bytes), formatPacketCount(a.f.packets), formatAlertTime(a.f.endedAt, state?.now ?? a.f.endedAt),
+                  ])}
+                  onRow={(i) => setSelected(extra.audit[i].f)} />
+              </SectionCard>
+            </TabsContent>
           </>
         )}
       </Tabs>
 
+      <Dialog open={infoTab !== null} onOpenChange={(open) => !open && setInfoTab(null)}>
+        <DialogContent className="sm:max-w-xl">
+          <DialogHeader>
+            <DialogTitle>{infoTab ? `Tab ${infoTab.label}` : ""}</DialogTitle>
+            <DialogDescription>Rincian penjelasan tab NetFlow ini.</DialogDescription>
+          </DialogHeader>
+          <p className="text-sm leading-relaxed text-muted-foreground">{infoTab?.info}</p>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setInfoTab(null)}>Tutup</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+      <Dialog open={detail !== null} onOpenChange={(open) => !open && setDetail(null)}>
+        <DialogContent className="sm:max-w-xl">
+          <DialogHeader>
+            <DialogTitle>{detail?.title}</DialogTitle>
+            <DialogDescription>Rincian dari data flow yang sudah dimuat.</DialogDescription>
+          </DialogHeader>
+          <dl className="max-h-[60vh] overflow-y-auto">
+            {detail?.rows.map(([label, value]) => (
+              <div key={label} className="grid grid-cols-[9rem_1fr] gap-2 border-t py-1.5 text-sm first:border-t-0">
+                <dt className="text-muted-foreground">{label}</dt>
+                <dd className="min-w-0 break-words">{value}</dd>
+              </div>
+            ))}
+          </dl>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setDetail(null)}>Tutup</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
       <NetflowDetailDialog
         flow={selected}
         now={state?.now ?? 0}

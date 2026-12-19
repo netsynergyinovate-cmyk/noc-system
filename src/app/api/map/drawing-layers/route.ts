@@ -51,6 +51,8 @@ export async function GET(request: Request) {
  * Menyimpan lapisan gambar / anotasi baru ke PostgreSQL nyata.
  */
 export async function POST(request: Request) {
+  if (goFlag("map-drawing-write"))
+    return proxyGo(request, "map-drawing-write", "/api/map/drawing-layers");
   return withApiSession(request, async (session) => {
     try {
       const body = await request.json().catch(() => null);
@@ -93,6 +95,8 @@ export async function POST(request: Request) {
  * Menyimpan seluruh lapisan gambar sekaligus (batch update) ke PostgreSQL dalam satu operasi.
  */
 export async function PUT(request: Request) {
+  if (goFlag("map-drawing-write"))
+    return proxyGo(request, "map-drawing-write", "/api/map/drawing-layers");
   return withApiSession(request, async () => {
     try {
       const body = await request.json().catch(() => null);

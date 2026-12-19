@@ -28,6 +28,8 @@ export function GET(request: Request) {
 }
 
 export function POST(request: Request) {
+  if (goFlag("peta-layers-write"))
+    return proxyGo(request, "peta-layers-write", "/api/peta/layers");
   return withApiPermission(request, { map: ["manage"] }, async () => {
     const parsed = createLayerSchema.parse(await readJson(request));
     const layer = await MapDataAdapter.createLayer(parsed);

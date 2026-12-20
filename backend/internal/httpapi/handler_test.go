@@ -233,6 +233,9 @@ func (f *fakeNetflowQuery) CustomerUsage(_ context.Context, _ string, _ int) ([]
 func (f *fakeNetflowQuery) Sessions(_ context.Context, _ netflow.SessionFilter) ([]netflow.SessionRecord, error) {
 	return []netflow.SessionRecord{}, nil
 }
+func (f *fakeNetflowQuery) Sites(_ context.Context, _, _ string) (*netflow.SitesData, error) {
+	return &netflow.SitesData{}, nil
+}
 
 func TestNetflowQueryEndpointsAcceptAllowedParams(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil))

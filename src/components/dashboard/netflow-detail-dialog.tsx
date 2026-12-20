@@ -30,7 +30,7 @@ function Row({
   children: React.ReactNode;
 }) {
   return (
-    <div className="grid grid-cols-[9rem_1fr] gap-2 border-t py-1.5 text-sm first:border-t-0">
+    <div className="grid grid-cols-[7rem_minmax(0,1fr)] gap-2 border-t py-1.5 text-sm first:border-t-0 sm:grid-cols-[10rem_minmax(0,1fr)]">
       <dt className="text-muted-foreground">{label}</dt>
       <dd className="min-w-0 break-words">{children}</dd>
     </div>
@@ -53,7 +53,7 @@ export function NetflowDetailDialog({
   const anomaly = flow ? evaluateFlowAnomaly(flow) : null;
   return (
     <Dialog open={flow !== null} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent data-testid="flow-detail-dialog" className="sm:max-w-xl">
+      <DialogContent data-testid="flow-detail-dialog" className="max-h-[90vh] w-[calc(100vw-2rem)] overflow-y-auto rounded-2xl sm:max-w-xl">
         <DialogHeader>
           <DialogTitle>Rincian Aliran Trafik NetFlow</DialogTitle>
           <DialogDescription>
@@ -65,6 +65,19 @@ export function NetflowDetailDialog({
             <Row label="ID Aliran">
               <span className="font-mono text-xs">{flow.id}</span>
             </Row>
+            <Row label="Pelanggan">
+              <span className="font-semibold">{flow.customerName?.trim() || "Belum terpetakan"}</span>
+              {(flow.pppoeUsername || flow.customerId) && (
+                <span className="block break-all text-xs text-muted-foreground">
+                  {[flow.pppoeUsername, flow.direction === "down" ? flow.dstIp : flow.srcIp].filter(Boolean).join(" · ")}
+                </span>
+              )}
+            </Row>
+            <Row label="Situs/Aplikasi">
+              {flow.domain?.trim()
+                ? flow.domain
+                : `${flow.app} · ${flow.direction === "down" ? flow.srcIp : flow.dstIp} (domain belum terpetakan)`}
+            </Row>
             <Row label="Router Asal">{flow.routerName}</Row>
             <Row label="Waktu Mulai">
               {formatAlertTime(flow.startedAt, now)}
@@ -74,7 +87,7 @@ export function NetflowDetailDialog({
             </Row>
             <Row label="Durasi">{formatDuration(flow.durationSec)}</Row>
             <Row label="Endpoint">
-              <span className="font-mono text-xs">
+              <span className="break-all font-mono text-xs">
                 {flow.srcIp}:{flow.srcPort} → {flow.dstIp}:{flow.dstPort}
               </span>
             </Row>

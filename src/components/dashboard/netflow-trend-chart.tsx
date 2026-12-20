@@ -7,8 +7,8 @@ import {
   type NetflowTimeSeries,
 } from "@/lib/dashboard/netflow";
 
-const HEIGHT = 220;
-const PAD = { top: 12, right: 16, bottom: 26, left: 64 };
+const HEIGHT = 150;
+const PAD = { top: 12, right: 12, bottom: 26, left: 78 };
 
 function formatTick(epoch: number, range: FlowRange): string {
   const d = new Date(epoch * 1000);
@@ -89,7 +89,7 @@ export function NetflowTrendChart({
       PAD.left + (n <= 1 ? plotW / 2 : (i / (n - 1)) * plotW);
     const y = (v: number) => PAD.top + plotH - (v / max) * plotH;
 
-    ctx.font = "11px system-ui, sans-serif";
+    ctx.font = "10px system-ui, sans-serif";
     ctx.fillStyle = textColor;
     ctx.strokeStyle = gridColor;
     ctx.lineWidth = 1;

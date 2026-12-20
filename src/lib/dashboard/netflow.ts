@@ -33,6 +33,8 @@ export interface NetflowRecord {
   routerName: string;
   customerId?: string | null;
   customerName?: string | null;
+  pppoeUsername?: string | null;
+  domain?: string | null;
   direction?: "up" | "down" | null;
   ponPort?: string | null;
   srcIp: string;
@@ -387,6 +389,16 @@ export interface GoSummaryData {
   busyInterfaceName: string | null;
   busyRouterName: string | null;
   busyThroughputBps: number | null;
+  currentRxBps?: number;
+  currentTxBps?: number;
+  currentAt?: number;
+  todayRxBytes?: number;
+  todayTxBytes?: number;
+  todayTotalBytes?: number;
+  peakBps?: number;
+  peakAt?: number;
+  avgBps?: number;
+  mappedCustomers?: number;
 }
 
 export interface GoTopTalkerRecord {
@@ -430,6 +442,9 @@ interface RawBackendNetflowSession {
   routerName?: string | null;
   customerId?: string | null;
   customerName?: string | null;
+  pppoeUsername?: string | null;
+  app?: string | null;
+  domain?: string | null;
   direction?: string | null;
   ponPort?: string | null;
   srcIp: string;
@@ -452,7 +467,7 @@ export async function loadNetflow(
         "/api/v1/netflow/sessions",
         {
           range: "7d",
-          limit: 200,
+          limit: 500,
         },
       );
       if (Array.isArray(rawSessions)) {
@@ -462,6 +477,8 @@ export async function loadNetflow(
           routerName: s.routerName ?? "Router tidak dikenal",
           customerId: s.customerId ?? null,
           customerName: s.customerName ?? null,
+          pppoeUsername: s.pppoeUsername ?? null,
+          domain: s.domain ?? null,
           direction:
             s.direction === "up" || s.direction === "down" ? s.direction : null,
           ponPort: s.ponPort ?? null,
@@ -470,7 +487,7 @@ export async function loadNetflow(
           dstIp: s.dstIp,
           dstPort: s.dstPort,
           protocol: (s.protocol?.toUpperCase() as FlowProtocol) || "TCP",
-          app: appForPort(s.protocol || "TCP", s.dstPort),
+          app: s.app || appForPort(s.protocol || "TCP", s.direction === "down" ? s.srcPort : s.dstPort),
           bytes: Number(s.bytes) || 0,
           packets: Number(s.packets) || 0,
           startedAt: s.capturedAt || now,

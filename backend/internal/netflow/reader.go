@@ -39,6 +39,18 @@ type SummaryData struct {
 	BusyInterfaceName  *string `json:"busyInterfaceName"`  // nil bila tidak diketahui
 	BusyRouterName     *string `json:"busyRouterName"`     // nil bila tidak diketahui
 	BusyThroughputBps  *float64 `json:"busyThroughputBps"` // nil bila tidak diketahui
+	// Upgrade Ringkasan: laju bucket 5 menit terakhir (paling dekat real-time
+	// dari data tersimpan), total hari ini (WIB), puncak & rata-rata rentang.
+	CurrentRxBps       float64 `json:"currentRxBps"`
+	CurrentTxBps       float64 `json:"currentTxBps"`
+	CurrentAt          int64   `json:"currentAt"` // epoch bucket terakhir, 0 bila kosong
+	TodayRxBytes       int64   `json:"todayRxBytes"`
+	TodayTxBytes       int64   `json:"todayTxBytes"`
+	TodayTotalBytes    int64   `json:"todayTotalBytes"`
+	PeakBps            float64 `json:"peakBps"`
+	PeakAt             int64   `json:"peakAt"`
+	AvgBps             float64 `json:"avgBps"`
+	MappedCustomers    int64   `json:"mappedCustomers"`
 }
 
 // TopTalkerRecord mewakili pelanggan/IP pemakai terbesar.
@@ -85,6 +97,9 @@ type SessionRecord struct {
 	RouterName string `json:"routerName"`
 	CustomerID *string `json:"customerId"`
 	CustomerName *string `json:"customerName"`
+	PppoeUsername *string `json:"pppoeUsername"`
+	App string `json:"app"`
+	Domain string `json:"domain"`
 	Direction  string `json:"direction"`
 	SrcIP      string `json:"srcIp"`
 	SrcPort    int    `json:"srcPort"`
@@ -153,6 +168,57 @@ func (r *Reader) Summary(ctx context.Context, rangeStr string, routerID string) 
 		Packets:    totalPkts,
 		Flows:      totalFlows,
 	}
+
+	res.AvgBps = res.TotalBps
+	// Bucket 5 menit: laju terakhir + puncak pada rentang terpilih.
+	bucketQuery := `
+		SELECT EXTRACT(EPOCH FROM captured_at)::bigint,
+			COALESCE(SUM(CASE WHEN direction = 'down' THEN bytes ELSE 0 END), 0)::bigint,
+			COALESCE(SUM(CASE WHEN direction = 'up' THEN bytes ELSE 0 END), 0)::bigint
+		FROM netflow_samples
+		WHERE captured_at >= $1`
+	bucketArgs := []any{from}
+	if routerID != "" {
+		bucketQuery += " AND router_id = $2"
+		bucketArgs = append(bucketArgs, routerID)
+	}
+	bucketQuery += " GROUP BY captured_at ORDER BY captured_at"
+	if rows, err := r.db.Query(ctx, bucketQuery, bucketArgs...); err == nil {
+		for rows.Next() {
+			var at, rx, tx int64
+			if err := rows.Scan(&at, &rx, &tx); err != nil {
+				break
+			}
+			// Bucket agregat 5 menit (BucketSize aggregator).
+			res.CurrentRxBps = float64(rx*8) / BucketSize.Seconds()
+			res.CurrentTxBps = float64(tx*8) / BucketSize.Seconds()
+			res.CurrentAt = at
+			if bps := float64((rx+tx)*8) / BucketSize.Seconds(); bps > res.PeakBps {
+				res.PeakBps = bps
+				res.PeakAt = at
+			}
+		}
+		rows.Close()
+	}
+	// Total hari ini menurut WIB (zona operasi), terlepas rentang terpilih.
+	wib := time.FixedZone("WIB", 7*60*60)
+	nowWib := time.Now().In(wib)
+	dayStart := time.Date(nowWib.Year(), nowWib.Month(), nowWib.Day(), 0, 0, 0, 0, wib)
+	todayQuery := `
+		SELECT
+			COALESCE(SUM(CASE WHEN direction = 'down' THEN bytes ELSE 0 END), 0)::bigint,
+			COALESCE(SUM(CASE WHEN direction = 'up' THEN bytes ELSE 0 END), 0)::bigint,
+			COALESCE(SUM(bytes), 0)::bigint,
+			COUNT(DISTINCT customer_id)::bigint
+		FROM netflow_samples
+		WHERE captured_at >= $1`
+	todayArgs := []any{dayStart}
+	if routerID != "" {
+		todayQuery += " AND router_id = $2"
+		todayArgs = append(todayArgs, routerID)
+	}
+	_ = r.db.QueryRow(ctx, todayQuery, todayArgs...).Scan(
+		&res.TodayRxBytes, &res.TodayTxBytes, &res.TodayTotalBytes, &res.MappedCustomers)
 
 	// Cari antarmuka tersibuk dari router dengan sampel terbanyak
 	busyQuery := `
@@ -392,6 +458,7 @@ func (r *Reader) Sessions(ctx context.Context, filter SessionFilter) ([]SessionR
 			COALESCE(r.name, 'Router tidak dikenal'),
 			ns.customer_id::text,
 			c.name,
+			c.pppoe_username,
 			COALESCE(ns.direction, ''),
 			ns.src_ip,
 			ns.src_port,
@@ -454,6 +521,7 @@ func (r *Reader) Sessions(ctx context.Context, filter SessionFilter) ([]SessionR
 			s        SessionRecord
 			custID   *string
 			custName *string
+			pppoe    *string
 			pon      *string
 		)
 		if err := rows.Scan(
@@ -462,6 +530,7 @@ func (r *Reader) Sessions(ctx context.Context, filter SessionFilter) ([]SessionR
 			&s.RouterName,
 			&custID,
 			&custName,
+			&pppoe,
 			&s.Direction,
 			&s.SrcIP,
 			&s.SrcPort,
@@ -478,6 +547,9 @@ func (r *Reader) Sessions(ctx context.Context, filter SessionFilter) ([]SessionR
 		}
 		s.CustomerID = custID
 		s.CustomerName = custName
+		s.PppoeUsername = pppoe
+		s.App = AppForFlow(s.Protocol, s.Direction, s.SrcPort, s.DstPort)
+		s.Domain = ""
 		s.PonPort = pon
 		sessions = append(sessions, s)
 	}
@@ -485,4 +557,46 @@ func (r *Reader) Sessions(ctx context.Context, filter SessionFilter) ([]SessionR
 		return nil, err
 	}
 	return sessions, nil
+}
+
+// AppForFlow memberi nama aplikasi dari protokol+port flow existing.
+// Bukan DPI: HTTPS di port 443 tidak membuktikan situs/domain tujuan.
+func AppForFlow(protocol, direction string, srcPort, dstPort int) string {
+	// Port layanan ada di sisi remote: down = src, up = dst.
+	port := dstPort
+	if direction == "down" {
+		port = srcPort
+	}
+	if port == 0 {
+		port = srcPort + dstPort
+	}
+	switch strings.ToUpper(protocol) {
+	case "ICMP":
+		return "ICMP"
+	case "UDP":
+		switch port {
+		case 53:
+			return "DNS"
+		case 443:
+			return "QUIC"
+		case 123:
+			return "NTP"
+		case 27015:
+			return "Steam"
+		}
+	default: // TCP dan lainnya
+		switch port {
+		case 443:
+			return "HTTPS"
+		case 80:
+			return "HTTP"
+		case 5222:
+			return "WhatsApp"
+		case 22:
+			return "SSH"
+		case 53:
+			return "DNS"
+		}
+	}
+	return "Lainnya"
 }

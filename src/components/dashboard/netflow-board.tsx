@@ -213,7 +213,7 @@ export type SiteCategory =
   | "Gaming" | "Streaming" | "Situs 18+" | "Lainnya";
 
 const SITE_PREFIXES: { category: SiteCategory; prefixes: string[] }[] = [
-  { category: "YouTube", prefixes: ["142.250.", "172.217.", "216.58.", "74.125.", "108.177.", "209.85.", "64.233.", "66.102.", "72.14.", "173.194.", "216.239.", "64.18."] },
+  { category: "YouTube", prefixes: ["142.250.", "172.217.", "216.58.", "74.125.", "108.177.", "209.85.", "64.233.", "66.102.", "72.14.", "173.194.", "216.239.", "64.18.", "35.191.", "130.211.", "172.253.", "216.239."] },
   { category: "TikTok", prefixes: ["161.117.", "110.242.", "111.225.", "183.232.", "103.136."] },
   { category: "Telegram", prefixes: ["149.154.16", "149.154.17", "91.108.4.", "91.108.5.", "91.108.56.", "95.161.64."] },
   { category: "X", prefixes: ["104.244.42.", "192.133.76.", "199.16.156.", "199.59.148."] },
@@ -221,10 +221,10 @@ const SITE_PREFIXES: { category: SiteCategory; prefixes: string[] }[] = [
   { category: "Streaming", prefixes: ["45.57.", "198.38.", "198.45.", "185.2.220.", "23.246.", "52.89.", "54.239."] },
   // Meta (Facebook/Instagram/WhatsApp/Threads berbagi rentang): tanpa nama
   // aplikasi dari flow, perkiraan awal Facebook; nama aplikasi menang.
-  { category: "Facebook", prefixes: ["31.13.", "157.240.", "179.60.", "185.60.", "69.63.", "69.171.", "173.252.", "204.15.20.", "129.134."] },
+  { category: "Facebook", prefixes: ["31.13.", "157.240.", "179.60.", "185.60.", "69.63.", "69.171.", "173.252.", "204.15.20.", "129.134.", "102.132.", "45.64.40.", "163.70."] },
 ];
 
-const GAMING_PORTS = new Set([3074, 3478, 3479, 3480, 3724, 5055, 5056, 5057, 5058, 6112, 7777, 25565, 27015, 27016, 27017, 27018, 27019, 27020]);
+const GAMING_PORTS = new Set([3074, 3724, 5055, 5056, 5057, 5058, 6112, 7777, 25565, 27015, 27016, 27017, 27018, 27019, 27020]);
 
 function isPrivateIp(ip: string): boolean {
   const p = ip.split(".").map(Number);
@@ -279,6 +279,7 @@ function classifySite(f: NetflowRecord, remoteIp: string, remotePort: number): {
   if (GAMING_PORTS.has(remotePort) || (remotePort >= 27015 && remotePort <= 27050))
     return { category: "Gaming", basis: `port gaming: ${remotePort}` };
   if (remotePort === 5222) return { category: "WhatsApp", basis: "port XMPP/WhatsApp 5222" };
+  if (remotePort === 3478) return { category: "WhatsApp", basis: "port STUN 3478 (panggilan WhatsApp/WebRTC, perkiraan)" };
   return { category: "Lainnya", basis: `IP tujuan ${remoteIp}:${remotePort} belum dikenal` };
 }
 
@@ -342,9 +343,10 @@ export function NetflowBoard() {
   const routersList = storeRouters;
 
   const [filter, setFilter] = useState<FlowFilter>(defaultFlowFilter);
+  const [selectedCustomer, setSelectedCustomer] = useState<{ name: string; sub?: string; id?: string } | null>(null);
   const loadFn = useCallback(
-    (now: number) => loadNetflow(now, isDemoMode, filter.range),
-    [isDemoMode, filter.range],
+    (now: number) => loadNetflow(now, isDemoMode, filter.range, selectedCustomer?.id),
+    [isDemoMode, filter.range, selectedCustomer?.id],
   );
   const { state, failed, retry } = usePolled(loadFn, REFRESH_MS);
   const [sortValue, setSortValue] = useState(sortOptions[0].value);
@@ -353,7 +355,6 @@ export function NetflowBoard() {
   const [detail, setDetail] = useState<GenericDetail | null>(null);
   const [activeTab, setActiveTab] = useState<NetflowTab>("ringkasan");
   const [showAdvanced, setShowAdvanced] = useState(false);
-  const [selectedCustomer, setSelectedCustomer] = useState<{ name: string; sub?: string } | null>(null);
   const [headerSearch, setHeaderSearch] = useState("");
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
   const [goSummary, setGoSummary] = useState<GoSummaryData | null>(null);
@@ -575,7 +576,9 @@ export function NetflowBoard() {
       const domain = f.domain?.trim();
       const siteLabel = domain
         ? domain
-        : site.category !== "Lainnya"
+        : sides.remoteIp === "0.0.0.0"
+          ? "Sisa lawan di luar Top 10 per pelanggan (IP tidak dirinci)"
+          : site.category !== "Lainnya"
           ? `${site.category} · ${sides.remoteIp}`
           : `Belum terpetakan · ${sides.remoteIp}:${sides.remotePort} · ${f.app}`;
       return { f, ...sides, ...site, siteLabel };
@@ -607,7 +610,7 @@ export function NetflowBoard() {
     const siteDetail = aggregate((e) => [
       `${e.category}|${e.siteLabel}`, e.siteLabel, e.category,
     ]);
-    const protocolAgg = aggregate((e) => [e.f.protocol, e.f.protocol, e.f.app]);
+    const protocolAgg = aggregate((e) => [e.f.protocol, String(e.f.protocol) === "lainnya" ? "Sisa di luar Top 10 lawan" : e.f.protocol, String(e.f.protocol) === "lainnya" ? "gabungan lawan kecil per pelanggan, bukan protokol" : e.f.app]);
     const ponAgg = aggregate((e) => [e.f.ponPort || "", e.f.ponPort || "Belum ada data PON", "jalur PON"]);
     const hourAgg = aggregate((e) => {
       const h = new Date(e.f.endedAt * 1000).getHours();
@@ -620,7 +623,7 @@ export function NetflowBoard() {
       const reasons: string[] = [];
       if (a.isAnomaly && a.reason) reasons.push(a.reason);
       if (e.f.bytes >= 100 * 1024 * 1024 && !a.isAnomaly) reasons.push("Volume besar (≥ 100 MB)");
-      if (e.f.packets / Math.max(1, e.f.durationSec) >= 5000) reasons.push("Laju paket sangat tinggi (≥ 5.000 paket/detik, indikasi flood/DDoS)");
+      if (e.f.packets / (e.f.durationSec > 0 ? e.f.durationSec : 300) >= 5000) reasons.push("Laju paket sangat tinggi (≥ 5.000 paket/detik, indikasi flood/DDoS)");
       if (e.f.protocol === "ICMP" && e.f.bytes >= 10 * 1024 * 1024) reasons.push("ICMP volume besar (indikasi ICMP flood)");
       return reasons.map((reason) => ({ ...e, reason, severity: a.severity }));
     }).sort((x, y) => y.f.bytes - x.f.bytes);
@@ -709,10 +712,10 @@ export function NetflowBoard() {
   // Pilih pelanggan dari header/Top Pelanggan: semua tab terfilter dan
   // pilihan Torch ikut sinkron ke pelanggan yang sama.
   const selectCustomer = (name: string, sub?: string) => {
-    setSelectedCustomer({ name, sub });
     const found = (storeCustomers || []).find(
       (c) => c.name === name || (sub !== undefined && c.pppoeUsername !== "" && sub.includes(c.pppoeUsername)),
     );
+    setSelectedCustomer({ name, sub, id: found?.id });
     if (found) setSelectedCaptureCustomer({ id: found.id, name: found.name, pppoeUsername: found.pppoeUsername });
   };
   const clearCustomer = () => {
@@ -776,6 +779,11 @@ export function NetflowBoard() {
               ? `Penerima UDP 2055 Aktif (v5, v9, IPFIX) · ${formatInteger(goHealth.totalPackets)} Paket`
               : "Penerima UDP 2055 Belum Terhubung / Mode Demo"}
           </span>
+          {view && view.directional.txBytes > 0 && view.directional.rxBytes < view.directional.txBytes * 0.05 && (
+            <Badge variant="outline" className="border-warning/50 bg-warning/10 text-warning text-[11px]">
+              Download NetFlow jauh di bawah upload: titik export/NAT MikroTik belum menangkap arah download, angka download belum klop counter interface
+            </Badge>
+          )}
           <span className="text-[11px]" title="Download = trafik ke pelanggan, Upload = dari pelanggan. Tab selain KPI Ringkasan dihitung dari baris bucket agregat 5 menit yang dimuat; KPI Ringkasan dari agregasi penuh backend. Volume NetFlow hanya flow pelanggan terpetakan, jadi tidak sama persis dengan counter interface uplink.">
             Download = ke pelanggan · Upload = dari pelanggan · {state ? `${formatInteger(state.data.length)} baris bucket 5 menit rentang ${ranges.find((r) => r.value === filter.range)?.label}${state.data.length >= 5000 ? " (batas 5.000, terpotong)" : ""}` : "memuat baris…"}
           </span>
@@ -1503,7 +1511,7 @@ export function NetflowBoard() {
                                   title={`Durasi ${formatTrafficDuration(f.durationSec)}`}
                                 >
                                   {formatBandwidthRate(
-                                    (f.bytes * 8) / Math.max(1, f.durationSec),
+                                    (f.bytes * 8) / (f.durationSec > 0 ? f.durationSec : 300),
                                   )}
                                 </td>
                                 <td className="py-2">
@@ -1683,7 +1691,7 @@ export function NetflowBoard() {
                                   variant="outline"
                                   className="text-[11px] text-muted-foreground"
                                 >
-                                  Belum dipantau
+                                  Paket/FUP belum ditetapkan
                                 </Badge>
                               ) : (
                                 <span className="text-xs text-muted-foreground">
@@ -1793,6 +1801,11 @@ export function NetflowBoard() {
                     <h4 className="mb-2 text-xs font-semibold uppercase text-muted-foreground">
                       Router Pengirim (Exporters)
                     </h4>
+                    {view.exporters.length === 0 && (
+                      <p className="mb-2 text-xs text-warning">
+                        Tabel exporter kosong dari collector{goHealth ? ` (template belum dikenal: ${goHealth.unknownTemplates})` : ""}; status penerima di atas tetap dari health collector.
+                      </p>
+                    )}
                     <div className="max-h-72 overflow-auto rounded-md border">
                       <table className="w-full min-w-[760px] text-left text-sm">
                         <thead className="border-b bg-muted/40 text-xs text-muted-foreground">
@@ -1956,8 +1969,7 @@ export function NetflowBoard() {
                 </div>
               ) : (
                 <Card className="p-8 text-center text-xs text-muted-foreground border-dashed">
-                  Silakan pilih salah satu pelanggan di atas untuk memulai sesi
-                  inspeksi aliran paket (Torch).
+                  Silakan pilih salah satu pelanggan di atas untuk memulai sesi inspeksi aliran paket (Torch). Hasil capture belum terbukti sampai ada baris sesi tampil.
                 </Card>
               )}
             </TabsContent>

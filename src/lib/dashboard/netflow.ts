@@ -461,6 +461,7 @@ export async function loadNetflow(
   now: number,
   isDemo = false,
   range: FlowRange = "24h",
+  customerId?: string,
 ): Promise<NetflowRecord[]> {
   if (!isDemo) {
     try {
@@ -471,6 +472,7 @@ export async function loadNetflow(
           // 5 menit per pelanggan/arah/lawan, bukan flow mentah.
           range,
           limit: 5000,
+          ...(customerId ? { customer_id: customerId } : {}),
         },
       );
       if (Array.isArray(rawSessions)) {

@@ -8,7 +8,7 @@ export const metadata: Metadata = { title: "Analisis Trafik NetFlow" };
 export default async function NetflowPage() {
   await requireSession();
   return (
-    <div className="flex w-full min-w-0 flex-col gap-2 max-sm:h-[calc(100dvh-10.75rem)] sm:gap-6">
+    <div className="flex w-full min-w-0 max-w-full flex-col gap-2 overflow-x-clip max-sm:h-[calc(100dvh-10.75rem)] sm:gap-4">
       <div className="flex min-w-0 flex-col gap-1 sm:gap-2">
         <div className="flex min-w-0 flex-wrap items-center gap-2 sm:gap-3">
           <h1 className="min-w-0 break-words text-lg font-semibold leading-tight tracking-tight sm:text-3xl">

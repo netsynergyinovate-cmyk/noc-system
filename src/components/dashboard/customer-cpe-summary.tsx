@@ -60,15 +60,15 @@ export function CustomerCpeSummary({
   const activeHosts = cpe?.hosts.filter((h) => h.active) ?? [];
 
   return (
-    <Card>
-      <CardHeader className="flex-row items-start justify-between gap-2 pb-3">
+    <Card className="gap-2 py-3 shadow-2xs">
+      <CardHeader className="flex-row items-start justify-between gap-2 px-3 pb-1 sm:px-4">
         <div className="flex flex-col gap-1.5">
-          <CardTitle className="text-base">Modem (CPE) &amp; Wi-Fi</CardTitle>
-          <CardDescription>Dari GenieACS (TR-069).</CardDescription>
+          <CardTitle className="text-sm font-semibold">Modem (CPE) &amp; Wi-Fi</CardTitle>
+          <CardDescription className="text-[11px]">Dari GenieACS (TR-069): modem, Wi-Fi, dan perangkat terhubung.</CardDescription>
         </div>
         <CustomerCpeDialog customer={customer} />
       </CardHeader>
-      <CardContent className="flex flex-col gap-3 text-sm">
+      <CardContent className="flex flex-col gap-2 px-3 text-xs sm:px-4">
         {state === "loading" && (
           <p role="status" className="text-muted-foreground">
             Memuat data modem…

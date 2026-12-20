@@ -243,8 +243,8 @@ export function IncidentDetailChart({
   const xEndMarker = incident.to !== null ? getX(incident.to) : null;
 
   return (
-    <div className="flex flex-col gap-3 rounded-lg border border-border/80 bg-muted/20 p-3 text-xs">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-2">
+    <div className="flex flex-col gap-2 rounded-lg border border-border/80 bg-muted/20 p-2 text-[11px]">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-1.5">
         <div className="flex items-center gap-2">
           <span className="font-semibold text-foreground">
             Grafik Bukti Trafik & Detil Gangguan
@@ -255,10 +255,10 @@ export function IncidentDetailChart({
         </div>
         <div className="flex items-center gap-3 text-[11px] text-muted-foreground">
           <span className="inline-flex items-center gap-1.5">
-            <span className="inline-block h-0.5 w-3 bg-primary" /> Unduh (Mbps)
+            <span className="inline-block h-0.5 w-3 bg-success" /> Unduh (Mbps)
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="inline-block h-0.5 w-3 bg-emerald-500" /> Unggah
+            <span className="inline-block h-0.5 w-3 bg-[var(--chart-2)]" /> Unggah
             (Mbps)
           </span>
           <span className="inline-flex items-center gap-1.5">
@@ -269,7 +269,7 @@ export function IncidentDetailChart({
       </div>
 
       {loading ? (
-        <div className="flex h-44 flex-col items-center justify-center gap-2 rounded-md border border-border bg-background/50 text-muted-foreground">
+        <div className="flex h-24 flex-col items-center justify-center gap-1.5 rounded-md border border-border bg-background/50 text-muted-foreground">
           <RefreshCw className="size-4 animate-spin motion-reduce:animate-none" />
           <span className="text-xs">
             Memuat data trafik di sekitar gangguan…
@@ -402,7 +402,7 @@ export function IncidentDetailChart({
                   key={`down-${i}`}
                   d={dPath}
                   fill="none"
-                  className="stroke-primary stroke-2"
+                  className="stroke-success stroke-2"
                 />
               ))}
 
@@ -412,7 +412,7 @@ export function IncidentDetailChart({
                   key={`up-${i}`}
                   d={uPath}
                   fill="none"
-                  className="stroke-emerald-500 stroke-1.5"
+                  className="stroke-[var(--chart-2)] stroke-1.5"
                   strokeDasharray="2 1"
                 />
               ))}

@@ -10,6 +10,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { InfoDisclosure } from "./info-disclosure";
 import { TrafficChart, type HistoryWindow } from "./traffic-chart";
 import { formatBitrate, formatBytes } from "@/lib/dashboard/routers";
 import type { TrafficRangeId } from "@/lib/dashboard/ranges";
@@ -75,12 +76,12 @@ const dateTime = new Intl.DateTimeFormat("id-ID", {
 
 function Pair({ label, value }: { label: string; value: Bytes | null }) {
   return (
-    <div className="rounded-md border p-3">
-      <div className="text-xs text-muted-foreground">{label}</div>
-      <div className="mt-1 flex flex-wrap gap-x-3 text-sm font-semibold tabular-nums">
+    <div className="rounded-md border p-2">
+      <div className="text-[11px] text-muted-foreground">{label}</div>
+      <div className="mt-0.5 flex flex-wrap gap-x-3 text-[13px] font-semibold tabular-nums">
         <span className="inline-flex items-center gap-1">
           <ArrowDown
-            className="size-3.5 text-[var(--chart-1)]"
+            className="size-3.5 text-success"
             aria-label="Unduh"
           />
           {value ? formatBytes(value.download) : "—"}
@@ -200,22 +201,36 @@ export function CustomerTrafficPanel({ customerId }: { customerId: string }) {
     chartWindow.series.times.length === 0;
 
   return (
-    <Card>
-      <CardHeader className="pb-3">
-        <CardTitle className="text-base">Trafik &amp; pemakaian</CardTitle>
-        <CardDescription>
-          Dari simple queue PPPoE pelanggan di router. Histori dirangkum per 5
-          menit oleh backend.
+    <Card className="gap-2 py-3 shadow-2xs">
+      <CardHeader className="px-3 pb-1 sm:px-4">
+        <CardTitle className="flex flex-wrap items-center gap-2 text-sm font-semibold">
+          Trafik &amp; pemakaian
+          {cur && (
+            <span className="inline-flex items-center gap-1 rounded-full border border-success/40 bg-success/10 px-1.5 py-0.5 text-[10px] font-medium text-success">
+              <span className="size-1.5 animate-pulse rounded-full bg-success" aria-hidden="true" />
+              Live · {new Date(cur.sampledAt * 1000).toLocaleTimeString("id-ID", { hour12: false, timeZone: "Asia/Jakarta" })} WIB
+            </span>
+          )}
+        </CardTitle>
+        <CardDescription className="text-[11px] leading-snug">
+          Laju sekarang dibaca dari router tiap 3 detik; histori dirangkum per
+          5 menit oleh backend Go.{" "}
+          <InfoDisclosure>
+            Panah turun hijau = unduh (download), panah naik oranye = unggah
+            (upload). Pemakaian adalah perkiraan dari laju rata-rata, bukan
+            angka tagihan. Bila laju mendekati batas paket terus-menerus,
+            pelanggan akan terasa lemot walau sinyal bagus.
+          </InfoDisclosure>
         </CardDescription>
       </CardHeader>
-      <CardContent className="flex flex-col gap-4">
-        <div className="grid gap-3 sm:grid-cols-3">
-          <div className="rounded-md border p-3">
-            <div className="text-xs text-muted-foreground">Laju sekarang</div>
-            <div className="mt-1 flex flex-wrap gap-x-3 text-sm font-semibold tabular-nums">
+      <CardContent className="flex flex-col gap-2.5 px-3 sm:px-4">
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+          <div className="rounded-md border p-2">
+            <div className="text-[11px] text-muted-foreground">Laju sekarang</div>
+            <div className="mt-0.5 flex flex-wrap gap-x-3 text-[13px] font-semibold tabular-nums">
               <span className="inline-flex items-center gap-1">
                 <ArrowDown
-                  className="size-3.5 text-[var(--chart-1)]"
+                  className="size-3.5 text-success"
                   aria-label="Unduh"
                 />
                 {cur ? formatBitrate(cur.downloadBps) : "—"}
@@ -228,7 +243,7 @@ export function CustomerTrafficPanel({ customerId }: { customerId: string }) {
                 {cur ? formatBitrate(cur.uploadBps) : "—"}
               </span>
             </div>
-            <div className="mt-1 text-xs text-muted-foreground">
+            <div className="mt-0.5 text-[11px] text-muted-foreground">
               Batas paket:{" "}
               {cur && (cur.maxDownloadBps || cur.maxUploadBps)
                 ? `${formatBitrate(cur.maxDownloadBps)} / ${formatBitrate(cur.maxUploadBps)}`
@@ -265,7 +280,7 @@ export function CustomerTrafficPanel({ customerId }: { customerId: string }) {
             ))}
           </TabsList>
         </Tabs>
-        <div className="flex h-72 flex-col">
+        <div className="flex h-48 flex-col sm:h-56">
           {chartWindow ? (
             <TrafficChart
               key={range}
@@ -281,7 +296,7 @@ export function CustomerTrafficPanel({ customerId }: { customerId: string }) {
             </p>
           )}
         </div>
-        <p className="text-xs text-muted-foreground">
+        <p className="text-[11px] text-muted-foreground">
           {range === "live"
             ? "Grafik 5 menit diisi dari laju router tiap 3 detik sejak halaman ini dibuka."
             : noHistory

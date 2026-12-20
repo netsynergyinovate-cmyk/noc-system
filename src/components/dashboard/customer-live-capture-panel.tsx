@@ -2,9 +2,7 @@
 
 import { useEffect, useState } from "react";
 import {
-  Activity,
   AlertTriangle,
-  Clock,
   Eye,
   Globe,
   Loader2,
@@ -28,6 +26,7 @@ import {
   formatPacketCount,
 } from "@/lib/dashboard/traffic-format-helpers";
 import type { CustomerCaptureFlowItem } from "@/db/schema/customer-traffic-captures";
+import { InfoDisclosure } from "./info-disclosure";
 
 export interface CaptureRecordView {
   id: string;
@@ -67,25 +66,35 @@ export function CustomerLiveCapturePanel({
     useState<CaptureRecordView | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  // Ambil riwayat rekaman tersimpan
+  const [historyUpdatedAt, setHistoryUpdatedAt] = useState<Date | null>(null);
+
+  // Riwayat rekaman diperbarui sendiri tiap 30 detik (tab terlihat saja).
   useEffect(() => {
     let cancelled = false;
-    fetch(`/api/customers/${encodeURIComponent(customerId)}/capture`)
-      .then((res) => res.json())
-      .then((json) => {
-        if (!cancelled && json.data) {
-          setHistory(json.data);
-          if (json.data.length > 0) {
-            setLatestCapture(json.data[0]);
+    const load = () => {
+      fetch(`/api/customers/${encodeURIComponent(customerId)}/capture`)
+        .then((res) => res.json())
+        .then((json) => {
+          if (!cancelled && json.data) {
+            setHistory(json.data);
+            setHistoryUpdatedAt(new Date());
+            if (json.data.length > 0) {
+              setLatestCapture(json.data[0]);
+            }
           }
-        }
-      })
-      .catch(() => {})
-      .finally(() => {
-        if (!cancelled) setLoadingHistory(false);
-      });
+        })
+        .catch(() => {})
+        .finally(() => {
+          if (!cancelled) setLoadingHistory(false);
+        });
+    };
+    load();
+    const timer = setInterval(() => {
+      if (document.visibilityState === "visible") load();
+    }, 30_000);
     return () => {
       cancelled = true;
+      clearInterval(timer);
     };
   }, [customerId]);
 
@@ -145,20 +154,33 @@ export function CustomerLiveCapturePanel({
   const activeDisplay = selectedCapture || latestCapture;
 
   return (
-    <Card className="border shadow-xs">
-      <CardHeader className="pb-3">
+    <Card className="gap-2 border py-3 shadow-2xs">
+      <CardHeader className="px-3 pb-1 sm:px-4">
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <CardTitle className="flex items-center gap-2 text-base font-semibold">
-              <Radio className="size-4.5 text-primary" />
+            <CardTitle className="flex flex-wrap items-center gap-1.5 text-sm font-semibold">
+              <Radio className="size-4 text-primary" />
               <span>
                 Inspeksi Akses Langsung (Live Torch / Platform Capture)
               </span>
             </CardTitle>
-            <CardDescription className="text-xs">
-              Merekam nama domain, website, dan platform yang dibuka oleh{" "}
+            <CardDescription className="text-[11px] leading-snug">
+              Merekam nama domain/website yang dibuka{" "}
               <strong className="text-foreground">{customerName}</strong> (
-              {pppoeUsername}) dalam jendela waktu pilihan.
+              {pppoeUsername}) selama durasi pilihan, langsung dari router.
+              Riwayat di bawah diperbarui sendiri tiap 30 detik
+              {historyUpdatedAt
+                ? ` · terakhir ${historyUpdatedAt.toLocaleTimeString("id-ID", { hour12: false, timeZone: "Asia/Jakarta" })} WIB`
+                : ""}
+              .{" "}
+              <InfoDisclosure>
+                Dipakai saat pelanggan mengeluh lemot: terlihat situs/aplikasi
+                apa yang sedang dibuka dan seberapa besar trafiknya, jadi
+                penyebabnya jelas (misalnya unduhan besar atau streaming).
+                Yang dicatat hanya nama domain dan laju paket dari Torch
+                router, isi konten/URL terenkripsi tidak dibongkar. Rekaman
+                hanya bisa jalan saat pelanggan online.
+              </InfoDisclosure>
             </CardDescription>
           </div>
           <Badge
@@ -171,15 +193,15 @@ export function CustomerLiveCapturePanel({
         </div>
       </CardHeader>
       {errorMessage && (
-        <div className="flex items-center gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-300">
+        <div className="mx-3 flex items-center gap-2 rounded-lg border border-warning/40 bg-warning/10 p-2 text-[11px] text-foreground sm:mx-4">
           <AlertTriangle className="size-4 shrink-0" />
           <span>{errorMessage}</span>
         </div>
       )}
 
-      <CardContent className="space-y-4">
+      <CardContent className="space-y-2.5 px-3 sm:px-4">
         {/* Toggle Waktu & Tombol Aksi */}
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-muted/20 p-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted/20 p-2">
           <div className="flex items-center gap-2">
             <span className="text-xs font-medium text-muted-foreground">
               Durasi Rekam:
@@ -233,7 +255,7 @@ export function CustomerLiveCapturePanel({
 
         {/* Banner Perekaman Aktif */}
         {isRecording && (
-          <div className="flex items-center gap-3 rounded-lg border border-primary/40 bg-primary/5 p-3 text-xs">
+          <div className="flex items-center gap-2 rounded-lg border border-primary/40 bg-primary/5 p-2 text-[11px]">
             <Radio className="size-4 animate-pulse text-primary" />
             <div className="flex-1">
               <p className="font-semibold text-foreground">
@@ -253,7 +275,7 @@ export function CustomerLiveCapturePanel({
 
         {/* Hasil Tangkapan Aktif / Terpilih */}
         {activeDisplay && (
-          <div className="space-y-3 rounded-lg border p-3">
+          <div className="space-y-2 rounded-lg border p-2">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-2">
               <div className="flex items-center gap-2 text-xs">
                 <span className="font-semibold text-foreground">
@@ -267,7 +289,9 @@ export function CustomerLiveCapturePanel({
                   · Waktu:{" "}
                   {new Date(activeDisplay.startedAt).toLocaleTimeString(
                     "id-ID",
-                  )}
+                    { hour12: false, timeZone: "Asia/Jakarta" },
+                  )}{" "}
+                  WIB
                 </span>
               </div>
               <div className="flex items-center gap-3 text-xs tabular-nums text-muted-foreground">
@@ -288,24 +312,24 @@ export function CustomerLiveCapturePanel({
             </div>
 
             {/* Tabel Aliran & Kategori Platform / Website */}
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
+            <div className="max-h-64 overflow-auto">
+              <table className="w-full min-w-[560px] text-left text-[11px]">
                 <thead className="border-b bg-muted/40 text-[11px] text-muted-foreground uppercase">
                   <tr>
-                    <th className="py-2 px-2.5 font-medium">No</th>
-                    <th className="py-2 px-2.5 font-medium">
+                    <th className="py-1.5 px-2 font-medium">No</th>
+                    <th className="py-1.5 px-2 font-medium">
                       Website / Platform yang Dibuka
                     </th>
-                    <th className="py-2 px-2.5 font-medium">
+                    <th className="py-1.5 px-2 font-medium">
                       Klasifikasi Kategori
                     </th>
-                    <th className="py-2 px-2.5 font-medium">
+                    <th className="py-1.5 px-2 font-medium">
                       IP Tujuan : Port
                     </th>
-                    <th className="py-2 px-2.5 text-right font-medium">
+                    <th className="py-1.5 px-2 text-right font-medium">
                       Throughput
                     </th>
-                    <th className="py-2 px-2.5 text-right font-medium">
+                    <th className="py-1.5 px-2 text-right font-medium">
                       Volume Data
                     </th>
                   </tr>
@@ -328,10 +352,10 @@ export function CustomerLiveCapturePanel({
 
                     return (
                       <tr key={i} className="hover:bg-muted/20">
-                        <td className="py-2 px-2.5 tabular-nums text-muted-foreground">
+                        <td className="py-1.5 px-2 tabular-nums text-muted-foreground">
                           {i + 1}
                         </td>
-                        <td className="py-2 px-2.5 font-medium text-foreground">
+                        <td className="py-1.5 px-2 font-medium text-foreground">
                           <div className="flex items-center gap-1.5">
                             <Globe className="size-3 text-muted-foreground shrink-0" />
                             <div className="flex flex-col">
@@ -344,7 +368,7 @@ export function CustomerLiveCapturePanel({
                             </div>
                           </div>
                         </td>
-                        <td className="py-2 px-2.5">
+                        <td className="py-1.5 px-2">
                           {isPorn ? (
                             <Badge
                               variant="destructive"
@@ -357,7 +381,7 @@ export function CustomerLiveCapturePanel({
                           ) : isGambling ? (
                             <Badge
                               variant="outline"
-                              className="gap-1 border-amber-600 bg-amber-500/10 text-amber-700 dark:text-amber-300 text-[10px] font-semibold"
+                              className="gap-1 border-warning/50 bg-warning/10 text-warning text-[10px] font-semibold"
                             >
                               <AlertTriangle className="size-3" />
                               <span>Judi Online</span>
@@ -365,14 +389,14 @@ export function CustomerLiveCapturePanel({
                           ) : isVideo ? (
                             <Badge
                               variant="outline"
-                              className="border-emerald-500/50 text-emerald-600 dark:text-emerald-400 text-[10px]"
+                              className="border-success/50 text-success text-[10px]"
                             >
                               Streaming Video
                             </Badge>
                           ) : isSocial ? (
                             <Badge
                               variant="outline"
-                              className="border-sky-500/50 text-sky-600 dark:text-sky-400 text-[10px]"
+                              className="border-primary/50 text-primary text-[10px]"
                             >
                               Media Sosial
                             </Badge>
@@ -396,15 +420,15 @@ export function CustomerLiveCapturePanel({
                             </Badge>
                           )}
                         </td>
-                        <td className="py-2 px-2.5 font-mono text-[11px] text-muted-foreground">
+                        <td className="py-1.5 px-2 font-mono text-[11px] text-muted-foreground">
                           {f.peerIp}
                           {f.port > 0 ? `:${f.port}` : ""}
                           {f.protocol ? ` (${f.protocol})` : ""}
                         </td>
-                        <td className="py-2 px-2.5 text-right font-medium tabular-nums">
+                        <td className="py-1.5 px-2 text-right font-medium tabular-nums">
                           {formatBandwidthRate(f.throughputBps)}
                         </td>
-                        <td className="py-2 px-2.5 text-right tabular-nums text-muted-foreground">
+                        <td className="py-1.5 px-2 text-right tabular-nums text-muted-foreground">
                           {formatDataVolume(f.bytes)}
                         </td>
                       </tr>
@@ -424,7 +448,7 @@ export function CustomerLiveCapturePanel({
 
         {/* Riwayat Rekaman Terdahulu Pelanggan */}
         <div>
-          <h4 className="mb-2 text-xs font-semibold uppercase text-muted-foreground">
+          <h4 className="mb-1.5 text-[11px] font-semibold uppercase text-muted-foreground">
             Riwayat Rekaman Inspeksi Pelanggan ({history.length} Catatan)
           </h4>
           {loadingHistory ? (
@@ -436,20 +460,20 @@ export function CustomerLiveCapturePanel({
               Belum ada riwayat rekaman inspeksi langsung untuk pelanggan ini.
             </p>
           ) : (
-            <div className="overflow-x-auto rounded-md border">
-              <table className="w-full text-left text-xs">
+            <div className="max-h-48 overflow-auto rounded-md border">
+              <table className="w-full min-w-[560px] text-left text-[11px]">
                 <thead className="border-b bg-muted/40 text-[11px] text-muted-foreground">
                   <tr>
-                    <th className="py-2 px-2.5 font-medium">Waktu Rekam</th>
-                    <th className="py-2 px-2.5 font-medium">Durasi</th>
-                    <th className="py-2 px-2.5 font-medium">Operator</th>
-                    <th className="py-2 px-2.5 font-medium">
+                    <th className="py-1.5 px-2 font-medium">Waktu Rekam</th>
+                    <th className="py-1.5 px-2 font-medium">Durasi</th>
+                    <th className="py-1.5 px-2 font-medium">Operator</th>
+                    <th className="py-1.5 px-2 font-medium">
                       Aplikasi / Domain Teratas
                     </th>
-                    <th className="py-2 px-2.5 text-right font-medium">
+                    <th className="py-1.5 px-2 text-right font-medium">
                       Total Volume
                     </th>
-                    <th className="py-2 px-2.5 text-right font-medium">Aksi</th>
+                    <th className="py-1.5 px-2 text-right font-medium">Aksi</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border">
@@ -460,27 +484,29 @@ export function CustomerLiveCapturePanel({
                         activeDisplay?.id === h.id ? "bg-muted/30" : ""
                       }`}
                     >
-                      <td className="py-2 px-2.5 whitespace-nowrap">
+                      <td className="py-1.5 px-2 whitespace-nowrap">
                         {new Date(h.startedAt).toLocaleString("id-ID", {
                           dateStyle: "short",
                           timeStyle: "medium",
-                        })}
+                          timeZone: "Asia/Jakarta",
+                        })}{" "}
+                        WIB
                       </td>
-                      <td className="py-2 px-2.5">
+                      <td className="py-1.5 px-2">
                         <Badge variant="outline" className="text-[10px]">
                           {h.durationSeconds}s
                         </Badge>
                       </td>
-                      <td className="py-2 px-2.5 text-muted-foreground">
+                      <td className="py-1.5 px-2 text-muted-foreground">
                         {h.recordedBy}
                       </td>
-                      <td className="py-2 px-2.5 font-medium truncate max-w-[200px]">
+                      <td className="py-1.5 px-2 font-medium truncate max-w-[200px]">
                         {h.topApp}
                       </td>
-                      <td className="py-2 px-2.5 text-right tabular-nums">
+                      <td className="py-1.5 px-2 text-right tabular-nums">
                         {formatDataVolume(h.totalBytes)}
                       </td>
-                      <td className="py-2 px-2.5 text-right">
+                      <td className="py-1.5 px-2 text-right">
                         <Button
                           type="button"
                           variant="ghost"

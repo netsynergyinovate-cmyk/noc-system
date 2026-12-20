@@ -18,6 +18,9 @@ export interface Anomaly extends Incident, IncidentImpact {
   routerId: string;
   // Hanya anomali milik satu pelanggan (offline, sinyal optik) yang punya id ini.
   customerId: string | null;
+  // Nama subjek dari API alert (location.name); cadangan bila store pelanggan
+  // belum termuat, supaya daftar tidak menampilkan "Pelanggan tidak dikenal".
+  subjectName?: string | null;
   // Nama interface untuk anomali traffic dan port; kosong untuk lainnya.
   interfaceName: string | null;
   // Nilai terburuk yang terukur saat melewati ambang; kosong untuk "offline"
@@ -143,8 +146,8 @@ export function describeAnomaly(
     }
     case "optical":
       return anomaly.measured === null
-        ? "Rx — angka tidak tercatat (batas -25,0 dBm)"
-        : `Rx ${formatDbm(anomaly.measured)} (batas -25,0 dBm)`;
+        ? "Rx — angka tidak tercatat (batas -26,0 dBm)"
+        : `Rx ${formatDbm(anomaly.measured)} (batas -26,0 dBm)`;
     case "offline":
       return "Tidak ada sesi PPPoE (batas 30 detik)";
   }

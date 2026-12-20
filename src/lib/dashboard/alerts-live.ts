@@ -127,6 +127,7 @@ function toRaw(item: LiveAlertItem): RawAnomaly | null {
     endedAt: item.endedAt,
     routerId: item.routerId ?? "",
     customerId: item.customerId,
+    subjectName: item.customerId ? item.location.name : null,
     interfaceName: item.interfaceName ?? null,
     measured: measuredOf(item),
   };

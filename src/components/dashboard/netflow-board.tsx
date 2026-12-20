@@ -45,7 +45,7 @@ import {
 } from "@/components/ui/dialog";
 import { formatAlertTime } from "@/lib/dashboard/alerts";
 import { formatInteger } from "@/lib/dashboard/format";
-import { NetflowTrendChart } from "@/components/dashboard/netflow-trend-chart";
+import { TrafficChart } from "@/components/dashboard/traffic-chart";
 import { backendGet } from "@/lib/dashboard/backend-api";
 import { useSession } from "@/components/session-provider";
 import { selectPreviewEnabled } from "@/lib/session-store";
@@ -87,7 +87,7 @@ import {
 import { NetflowDetailDialog } from "@/components/dashboard/netflow-detail-dialog";
 import { usePolled } from "@/lib/dashboard/use-polled";
 
-const REFRESH_MS = 30_000;
+const REFRESH_MS = 5_000;
 const ranges: { value: FlowRange; label: string }[] = [
   { value: "1h", label: "1 Jam" },
   { value: "6h", label: "6 Jam" },
@@ -633,6 +633,34 @@ export function NetflowBoard() {
     return { enriched, flowAgg, customerAgg, siteAgg, customerSite, siteDetail, protocolAgg, routerAgg, ponAgg, hourAgg, anomalies, ddosSuspects, totalPackets, audit };
   }, [view]);
 
+  const trafficWindow = useMemo(() => {
+    const now = state?.now ?? Math.floor(Date.now() / 1000);
+    const rangeSec = { "1h": 3600, "6h": 21600, "24h": 86400, "7d": 604800 }[filter.range];
+    const step = Math.max(60, Math.floor(rangeSec / 72));
+    const from = now - rangeSec;
+    const buckets = new Map<number, { rx: number; tx: number }>();
+    for (const e of extra.enriched) {
+      const t = Math.floor(e.f.endedAt / step) * step;
+      const b = buckets.get(t) ?? { rx: 0, tx: 0 };
+      b.rx += e.download; b.tx += e.upload;
+      buckets.set(t, b);
+    }
+    const times: number[] = [], rx: number[] = [], tx: number[] = [];
+    for (let t = Math.floor(from / step) * step; t <= now; t += step) {
+      const b = buckets.get(t);
+      times.push(t);
+      rx.push(b ? (b.rx * 8) / step / 1e6 : 0);
+      tx.push(b ? (b.tx * 8) / step / 1e6 : 0);
+    }
+    // Titik live terbaru (update 4 detik) supaya grafik bergerak/geser.
+    if (goSummary && !selectedCustomer) {
+      times.push(now);
+      rx.push((goSummary.currentRxBps ?? goSummary.rxBps) / 1e6);
+      tx.push((goSummary.currentTxBps ?? goSummary.txBps) / 1e6);
+    }
+    return { series: { times, rx, tx }, from, to: now };
+  }, [extra.enriched, filter.range, state?.now, goSummary, selectedCustomer, lastUpdated]);
+
   const openAgg = (title: string, a: { label: string; sub: string; bytes: number; packets: number; sessions: number; download: number; upload: number; last: number }) =>
     setDetail({ title, rows: [
       ["Nama", a.label], ["Rincian", a.sub], ["Sesi/flow", formatInteger(a.sessions)],
@@ -1145,19 +1173,22 @@ export function NetflowBoard() {
                   sub={`${formatInteger(extra.ddosSuspects.length)} terduga target DDoS · protokol teratas ${view.summary.topProtocol ?? "-"} · aplikasi ${view.summary.topApp ?? "-"}`} />
               </div>
 
-              {/* Trend Chart */}
-              <Card>
-                <CardHeader className="flex flex-row items-center justify-between px-3 pb-1 text-[13px] text-muted-foreground">
-                  <span className="font-semibold text-foreground">
-                    Tren Throughput Aliran Trafik
+              {/* Grafik trafik gaya dashboard NOC (uPlot, Unduh/Unggah), live geser */}
+              <Card className="rounded-lg py-2">
+                <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-1 px-2.5 pb-1">
+                  <span className="text-xs font-semibold text-foreground">
+                    Traffic jaringan
                   </span>
-                  <span className="text-xs">
-                    Rentang{" "}
-                    {ranges.find((r) => r.value === filter.range)?.label}
+                  <span className="flex items-center gap-3 text-[11px] text-muted-foreground">
+                    <span className="flex items-center gap-1"><span className="inline-block h-0.5 w-4 rounded bg-[var(--chart-1)]" />Unduh {formatBandwidthRate(goSummary?.currentRxBps ?? view.directional.rxBps)}</span>
+                    <span className="flex items-center gap-1"><span className="inline-block h-0.5 w-4 rounded bg-[var(--chart-2)]" />Unggah {formatBandwidthRate(goSummary?.currentTxBps ?? view.directional.txBps)}</span>
+                    <span>Rentang {ranges.find((r) => r.value === filter.range)?.label}</span>
                   </span>
                 </CardHeader>
-                <CardContent>
-                  <NetflowTrendChart series={view.trend} range={filter.range} />
+                <CardContent className="px-2.5">
+                  <div className="flex h-44 flex-col [&>div]:min-h-0">
+                    <TrafficChart rangeId={filter.range} history={trafficWindow} incidents={[]} followLive={false} />
+                  </div>
                 </CardContent>
               </Card>
 

@@ -166,18 +166,18 @@ export function AppNav({
   if (variant === "bar") {
     // Untuk layar sempit: hanya halaman yang sudah ada, bisa digulir mendatar.
     return (
-      <nav aria-label="Menu halaman" className="-mx-1 overflow-x-auto">
-        <ul className="flex gap-1 px-1">
+      <nav aria-label="Menu halaman" className="min-w-0 max-w-full overflow-x-auto overflow-y-hidden overscroll-x-contain [-webkit-overflow-scrolling:touch] [scrollbar-width:thin]">
+        <ul className="flex w-max min-w-full gap-1">
           {navItems
             .filter(isItemVisible)
             .map(({ label, href, Icon, alerts, onClick }) => {
               if (onClick) {
                 return (
-                  <li key={label}>
+                  <li key={label} className="shrink-0">
                     <button
                       type="button"
                       onClick={onClick}
-                      className="flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium whitespace-nowrap text-purple-600 dark:text-purple-400 hover:bg-purple-500/10 cursor-pointer"
+                      className="flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-[13px] font-medium whitespace-nowrap text-primary hover:bg-primary/10 sm:px-3 sm:text-sm cursor-pointer"
                     >
                       <Icon className="size-4" aria-hidden="true" />
                       {label}
@@ -188,10 +188,10 @@ export function AppNav({
               const isItemLocked = locked && !isPathExemptFromGate(href);
               return href ? (
                 isItemLocked ? (
-                  <li key={label}>
+                  <li key={label} className="shrink-0">
                     <span
                       aria-disabled="true"
-                      className="flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium whitespace-nowrap text-muted-foreground"
+                      className="flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-[13px] font-medium whitespace-nowrap text-muted-foreground sm:px-3 sm:text-sm"
                     >
                       <Icon className="size-4" aria-hidden="true" />
                       {label}
@@ -201,7 +201,7 @@ export function AppNav({
                     </span>
                   </li>
                 ) : (
-                  <li key={label}>
+                  <li key={label} className="shrink-0">
                     <Link
                       href={href}
                       aria-current={
@@ -209,7 +209,7 @@ export function AppNav({
                       }
                       aria-describedby={alerts ? alertsId : undefined}
                       className={cn(
-                        "flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium whitespace-nowrap",
+                        "flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-[13px] font-medium whitespace-nowrap sm:px-3 sm:text-sm",
                         isCurrent(pathname, href)
                           ? "bg-secondary"
                           : "text-muted-foreground hover:text-foreground",
@@ -309,20 +309,20 @@ export function AppNav({
                       ({ label, href, Icon, alerts, onClick }) => {
                         if (onClick) {
                           return (
-                            <li key={label}>
+                            <li key={label} className="shrink-0">
                               <button
                                 type="button"
                                 onClick={onClick}
-                                className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-purple-600 dark:text-purple-400 hover:bg-purple-500/15 cursor-pointer transition-colors"
+                                className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-primary hover:bg-primary/10 cursor-pointer transition-colors"
                               >
                                 <div className="flex items-center gap-2.5 truncate">
                                   <Icon
-                                    className="size-3.5 shrink-0 text-purple-600 dark:text-purple-400"
+                                    className="size-3.5 shrink-0 text-primary"
                                     aria-hidden="true"
                                   />
                                   <span className="truncate">{label}</span>
                                 </div>
-                                <kbd className="rounded border border-purple-500/30 bg-purple-500/15 px-1 py-0.5 font-mono text-[9px] font-medium text-purple-600 dark:text-purple-300">
+                                <kbd className="rounded border border-primary/30 bg-primary/10 px-1 py-0.5 font-mono text-[9px] font-medium text-primary">
                                   Ctrl+~
                                 </kbd>
                               </button>
@@ -333,7 +333,7 @@ export function AppNav({
                           locked && !isPathExemptFromGate(href);
                         const isItemActive = href && isCurrent(pathname, href);
                         return (
-                          <li key={label}>
+                          <li key={label} className="shrink-0">
                             {href && !isItemLocked ? (
                               <>
                                 <Link

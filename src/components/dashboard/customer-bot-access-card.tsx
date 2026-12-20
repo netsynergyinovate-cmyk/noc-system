@@ -142,9 +142,30 @@ export function CustomerBotAccessCard({
           <p className="text-muted-foreground">Memuat nomor terhubung…</p>
         )}
         {phones && phones.length === 0 && (
-          <p className="rounded-md border border-dashed px-2.5 py-1.5 text-muted-foreground">
-            Belum ada nomor terhubung. Pelanggan belum mendaftar lewat bot.
-          </p>
+          <div className="flex flex-col gap-1.5">
+            <p className="flex items-center gap-1.5 text-muted-foreground">
+              <span className="size-1.5 rounded-full bg-muted-foreground" aria-hidden="true" />
+              Status: belum ada nomor terhubung (0 dari maks 3). Pelanggan
+              bisa daftar sendiri:
+            </p>
+            <ol className="grid gap-1.5 sm:grid-cols-3">
+              {[
+                "Chat ke nomor bot WhatsApp NET.SI",
+                `Ketik DAFTAR NOMOR ${billingId}`,
+                "Nomor pertama langsung jadi nomor utama",
+              ].map((step, i) => (
+                <li
+                  key={step}
+                  className="flex items-start gap-2 rounded-md bg-muted/50 px-2.5 py-1.5 text-[11px] leading-snug"
+                >
+                  <span className="flex size-4 shrink-0 items-center justify-center rounded-full bg-primary/15 text-[10px] font-semibold text-primary">
+                    {i + 1}
+                  </span>
+                  {step}
+                </li>
+              ))}
+            </ol>
+          </div>
         )}
         {phones && phones.length > 0 && (
           <ul className="divide-y divide-border/50 rounded-md border">

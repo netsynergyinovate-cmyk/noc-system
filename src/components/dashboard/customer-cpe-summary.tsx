@@ -180,11 +180,8 @@ export function CustomerCpeSummary({
                 </div>
                 <div className="text-[11px] leading-snug text-muted-foreground">
                   {cpe.wifi.enabled ? "Aktif" : "Mati"} ·{" "}
-                  {cpe.wifi.radioFrequency} ·{" "}
-                  {cpe.wifi.channel
-                    ? `kanal ${cpe.wifi.channel}`
-                    : "kanal belum terbaca"}{" "}
-                  ·{" "}
+                  {cpe.wifi.radioFrequency}
+                  {cpe.wifi.channel ? ` · kanal ${cpe.wifi.channel}` : ""} ·{" "}
                   <span title={`Nilai asli dari modem: ${cpe.wifi.security || "—"}`}>
                     {securityLabel(cpe.wifi.security)}
                   </span>{" "}
@@ -208,25 +205,20 @@ export function CustomerCpeSummary({
                   </span>
                 }
               />
-              <Row
-                label="Model"
-                value={
-                  [cpe.manufacturer, cpe.model].filter(Boolean).join(" ") ||
-                  "belum terbaca"
-                }
-              />
-              <Row
-                label="Serial Number"
-                value={cpe.serialNumber || "belum terbaca"}
-                mono={Boolean(cpe.serialNumber)}
-              />
-              <Row label="Firmware" value={cpe.softwareVersion || "belum terbaca"} />
-              <Row label="Uptime" value={cpe.uptimeText || "belum terbaca"} />
-              <Row
-                label="IP WAN"
-                value={cpe.wanIp || "belum terbaca"}
-                mono={Boolean(cpe.wanIp)}
-              />
+              {[cpe.manufacturer, cpe.model].filter(Boolean).length > 0 && (
+                <Row
+                  label="Model"
+                  value={[cpe.manufacturer, cpe.model].filter(Boolean).join(" ")}
+                />
+              )}
+              {cpe.serialNumber && (
+                <Row label="Serial Number" value={cpe.serialNumber} mono />
+              )}
+              {cpe.softwareVersion && (
+                <Row label="Firmware" value={cpe.softwareVersion} />
+              )}
+              {cpe.uptimeText && <Row label="Uptime" value={cpe.uptimeText} />}
+              {cpe.wanIp && <Row label="IP WAN" value={cpe.wanIp} mono />}
               <Row
                 label="Inform terakhir"
                 value={
@@ -245,11 +237,11 @@ export function CustomerCpeSummary({
                   Tidak ada perangkat yang sedang terhubung saat ini.
                 </p>
               ) : (
-                <ul className="max-h-28 divide-y divide-border/50 overflow-auto pr-1">
+                <ul className={cn("divide-y divide-border/50 pr-1", activeHosts.length > 10 && "max-h-48 overflow-auto")}>
                   {activeHosts.map((h) => (
                     <li
                       key={h.mac}
-                      className="flex items-baseline justify-between gap-3 py-1 text-[11px]"
+                      className="flex items-baseline justify-between gap-3 py-[3px] text-[11px] leading-4"
                     >
                       <span className="min-w-0 truncate font-medium">
                         {h.hostname || h.mac}
@@ -260,6 +252,11 @@ export function CustomerCpeSummary({
                     </li>
                   ))}
                 </ul>
+              )}
+              {activeHosts.length > 10 && (
+                <p className="mt-0.5 text-[10px] text-muted-foreground">
+                  Gulir di dalam daftar ini untuk melihat semua perangkat.
+                </p>
               )}
             </div>
           </>

@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useState, type ReactNode } from "react";
-import { Cable, MapPin } from "lucide-react";
+import Link from "next/link";
+import { Cable, MapPin, Route } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { OpticalRx } from "@/components/dashboard/optical-badge";
 import { InfoDisclosure } from "@/components/dashboard/info-disclosure";
@@ -62,10 +63,6 @@ function Row({
   );
 }
 
-const belumDiisi = (
-  <span className="font-normal text-muted-foreground italic">belum diisi</span>
-);
-
 function CardIcon({ children }: { children: ReactNode }) {
   return (
     <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-primary/10 text-primary">
@@ -79,14 +76,24 @@ function CardIcon({ children }: { children: ReactNode }) {
 // kolom 3 = Modem. Kartu tidak meregang setinggi kartu terpanjang,
 // jadi tidak ada ruang kosong besar. Layanan/ONU diperbarui sendiri
 // tiap 15 detik dari API detail pelanggan (backend Go).
+export interface CustomerBillingInfo {
+  paket: string | null;
+  jenis: string | null;
+  koneksi: string | null;
+  aktifSejak: string | null;
+  berlakuSampai: string | null;
+}
+
 export function CustomerDetailCards({
   customerId,
   initial,
+  billing,
   modem,
   bot,
 }: {
   customerId: string;
   initial: CustomerDetailCardsData;
+  billing: CustomerBillingInfo;
   modem: ReactNode;
   bot: ReactNode;
 }) {
@@ -134,14 +141,13 @@ export function CustomerDetailCards({
 
   return (
     <div className="grid items-start gap-3 lg:grid-cols-3">
-      <div className="flex min-w-0 flex-col gap-3">
         <Card data-testid="layanan-card" className="gap-1.5 py-2.5 shadow-2xs">
           <CardHeader className="px-3 pb-0">
             <CardTitle className="flex flex-wrap items-center gap-2 text-[13px] font-semibold">
               <CardIcon>
                 <MapPin className="size-3.5" aria-hidden="true" />
               </CardIcon>
-              Layanan &amp; lokasi
+              Layanan &amp; jalur
               <span
                 data-testid="service-onu-live"
                 className="ml-auto inline-flex items-center gap-1 rounded-full border border-success/40 bg-success/10 px-1.5 py-0.5 text-[10px] font-medium text-success"
@@ -162,16 +168,16 @@ export function CustomerDetailCards({
               </span>
             </CardTitle>
             <CardDescription className="text-[11px] leading-snug">
-              Router dari MikroTik, lokasi dari data pelanggan. Diperbarui
-              sendiri tiap 15 detik.{" "}
+              Paket dari billing RunsNet, router dari MikroTik, jalur fiber
+              dari OLT. Diperbarui sendiri tiap 15 detik.{" "}
               <InfoDisclosure>
+                Paket adalah profil layanan pelanggan di billing RunsNet.
                 Router adalah perangkat pusat yang melayani koneksi PPPoE
-                pelanggan ini. ODP adalah kotak pembagi fiber di lapangan
-                tempat kabel pelanggan bercabang. Alamat dan koordinat diisi
-                manual oleh admin; tulisan &ldquo;belum diisi&rdquo; berarti
-                datanya memang belum dimasukkan, bukan gangguan. Status
-                diperbarui adalah jam terakhir data pelanggan ini berubah di
-                sistem.
+                pelanggan ini. Jalur fiber menunjukkan nomor PON dan ONU di
+                OLT, berguna saat teknisi menelusuri kabel. ODP, alamat, dan
+                koordinat hanya tampil bila sudah terdata; bila belum, ada
+                tautan untuk mengisinya di Peta Jaringan. Status diperbarui
+                adalah jam terakhir data pelanggan ini berubah di sistem.
               </InfoDisclosure>
             </CardDescription>
           </CardHeader>
@@ -189,32 +195,62 @@ export function CustomerDetailCards({
                       aria-hidden="true"
                     />
                     {detail.isOnline ? "Online" : "Offline"}
+                    {billing.koneksi ? ` · ${billing.koneksi}` : ""}
                   </span>
                 }
               />
-              <Row label="Router" value={detail.routerName || belumDiisi} />
-              <Row label="ODP" value={detail.odpName || belumDiisi} />
-              <Row label="Alamat" value={detail.address || belumDiisi} />
-              <Row
-                label="Koordinat"
-                value={
-                  detail.latitude !== null && detail.longitude !== null ? (
-                    `${detail.latitude}, ${detail.longitude}`
-                  ) : (
-                    belumDiisi
-                  )
-                }
-                mono={detail.latitude !== null}
-              />
+              {billing.paket && <Row label="Paket" value={billing.paket} />}
+              {billing.jenis && <Row label="Jenis layanan" value={billing.jenis} />}
+              {detail.routerName && (
+                <Row label="Router" value={detail.routerName} />
+              )}
+              {onu && (
+                <Row
+                  label="Jalur fiber"
+                  value={
+                    <span className="inline-flex items-center gap-1.5">
+                      <Route className="size-3.5 text-primary" aria-hidden="true" />
+                      {onu.oltName ?? "OLT"} · PON {onu.ponIndex ?? "?"} · ONU{" "}
+                      {onu.onuIndex ?? "?"}
+                    </span>
+                  }
+                />
+              )}
+              {detail.odpName && <Row label="ODP" value={detail.odpName} />}
+              {detail.address && <Row label="Alamat" value={detail.address} />}
+              {detail.latitude !== null && detail.longitude !== null && (
+                <Row
+                  label="Koordinat"
+                  value={`${detail.latitude}, ${detail.longitude}`}
+                  mono
+                />
+              )}
+              {billing.aktifSejak && (
+                <Row label="Aktif sejak" value={billing.aktifSejak} />
+              )}
+              {billing.berlakuSampai && (
+                <Row label="Berlaku sampai" value={billing.berlakuSampai} />
+              )}
               <Row
                 label="Status diperbarui"
                 value={when.format(new Date(detail.lastUpdatedAt))}
               />
             </dl>
+            {!detail.odpName && !detail.address && detail.latitude === null && (
+              <p className="mt-1.5 flex flex-wrap items-center gap-x-1.5 text-[11px] leading-snug text-muted-foreground">
+                <MapPin className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
+                ODP, alamat, dan koordinat pelanggan ini belum terdata.
+                <Link
+                  href="/app/peta"
+                  className="font-medium text-primary underline decoration-dotted underline-offset-2 hover:opacity-80"
+                >
+                  Isi di Peta Jaringan
+                </Link>
+                agar teknisi mudah menemukan lokasinya.
+              </p>
+            )}
           </CardContent>
         </Card>
-        {bot}
-      </div>
 
       <Card data-testid="onu-card" className="gap-1.5 py-2.5 shadow-2xs">
         <CardHeader className="px-3 pb-0">
@@ -247,20 +283,38 @@ export function CustomerDetailCards({
                   <OpticalRx dbm={onu.opticalLevel} />
                 </dd>
               </div>
-              <Row
-                label="Tx (sinyal keluar)"
-                value={onu.txPower != null ? `${onu.txPower} dBm` : belumDiisi}
-              />
-              <Row
-                label="Redaman"
-                value={
-                  onu.attenuation != null ? `${onu.attenuation} dB` : belumDiisi
-                }
-              />
+              {onu.opticalLevel != null && (
+                <div className="mb-1 px-0.5 pt-0.5" aria-hidden="true">
+                  <div className="relative h-1.5 overflow-visible rounded-full">
+                    <div className="absolute inset-0 flex overflow-hidden rounded-full">
+                      <span className="h-full bg-destructive/70" style={{ width: "8.3%" }} />
+                      <span className="h-full bg-warning/70" style={{ width: "16.7%" }} />
+                      <span className="h-full bg-success/70" style={{ width: "75%" }} />
+                    </div>
+                    <span
+                      className="absolute top-1/2 size-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-background bg-foreground"
+                      style={{
+                        left: `${Math.min(100, Math.max(0, ((onu.opticalLevel + 32) / 24) * 100))}%`,
+                      }}
+                    />
+                  </div>
+                  <div className="mt-1 flex justify-between text-[10px] text-muted-foreground">
+                    <span>−32 kritis</span>
+                    <span>−26 lemah</span>
+                    <span>−8 dBm sehat</span>
+                  </div>
+                </div>
+              )}
+              {onu.txPower != null && (
+                <Row label="Tx (sinyal keluar)" value={`${onu.txPower} dBm`} />
+              )}
+              {onu.attenuation != null && (
+                <Row label="Redaman" value={`${onu.attenuation} dB`} />
+              )}
+              {onu.status && (
               <Row
                 label="Status ONU"
                 value={
-                  onu.status ? (
                     <span className="inline-flex items-center gap-1.5">
                       <span
                         className={cn(
@@ -275,21 +329,17 @@ export function CustomerDetailCards({
                         ? "Online"
                         : onu.status}
                     </span>
-                  ) : (
-                    belumDiisi
-                  )
                 }
               />
+              )}
               <Row
                 label="OLT · PON/ONU"
-                value={`${onu.oltName ?? "belum diisi"} · ${onu.ponIndex ?? "?"}/${onu.onuIndex ?? "?"}`}
+                value={`${onu.oltName ?? "OLT"} · ${onu.ponIndex ?? "?"}/${onu.onuIndex ?? "?"}`}
               />
-              <Row label="Model" value={onu.model || belumDiisi} />
-              <Row
-                label="Serial Number"
-                value={onu.serialNumber || belumDiisi}
-                mono={Boolean(onu.serialNumber)}
-              />
+              {onu.model && <Row label="Model" value={onu.model} />}
+              {onu.serialNumber && (
+                <Row label="Serial Number" value={onu.serialNumber} mono />
+              )}
             </dl>
           ) : (
             <p className="text-xs text-muted-foreground">
@@ -300,7 +350,8 @@ export function CustomerDetailCards({
         </CardContent>
       </Card>
 
-      <div className="min-w-0">{modem}</div>
+      <div className="min-w-0 lg:row-span-2">{modem}</div>
+      <div className="min-w-0 lg:col-span-2">{bot}</div>
     </div>
   );
 }

@@ -17,7 +17,8 @@ export type GoGroup =
   | "customers-read"
   | "customers-write"
   | "map-read"
-  | "peta-read";
+  | "peta-read"
+  | "billing-wa";
 
 // Nama flag env per grup (di Next saja; Go tidak membaca flag).
 export const GO_GROUPS: Record<GoGroup, string> = {
@@ -32,6 +33,7 @@ export const GO_GROUPS: Record<GoGroup, string> = {
   "customers-write": "GO_CUSTOMERS_WRITE",
   "map-read": "GO_MAP_READ",
   "peta-read": "GO_PETA_READ",
+  "billing-wa": "GO_BILLING_WA",
 };
 
 // Cap body per grup, ditegakkan di proxy sebelum buffering (proxy jalan
@@ -51,6 +53,8 @@ export const GO_BODY_CAPS: Record<GoGroup, number> = {
   // Batch 8 GET tanpa body (body dibuang proxy): cap nominal.
   "map-read": 16 * 1024,
   "peta-read": 16 * 1024,
+  // GET tanpa body (body dibuang proxy): cap nominal.
+  "billing-wa": 16 * 1024,
 };
 
 // Fail-closed: hanya "1" menyalakan; nilai lain/typo = jalur legacy.
@@ -85,6 +89,7 @@ export const GO_PROXY_TIMEOUTS_MS: Record<GoGroup, number> = {
   // proxy 30 detik, handler Go ctx 25 detik (Q tercatat).
   "map-read": 30_000,
   "peta-read": 30_000,
+  "billing-wa": 12_000,
 };
 
 // Grup yang DELETE-nya membaca body (Batch 5 infrastructure:

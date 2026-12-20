@@ -3,12 +3,14 @@ import { and, asc, desc, eq, gte, inArray, ne, or, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
   botInvoiceNotices,
+  botPaymentClaims,
   botPhones,
   botSessions,
   customers,
   runsnetCustomers,
   runsnetInvoices,
   runsnetPayments,
+  waOutbox,
   waReceipts,
 } from "@/db/schema";
 import {
@@ -195,21 +197,293 @@ export async function invoiceForImageAny(invoiceCode: string) {
   return inv ? { ...inv, phones: [] } : null;
 }
 
-/** Invoice WhatsApp yang sudah terkirim (terbaru dulu), untuk halaman Billing > Invoice WhatsApp. */
-export const invoiceNoticeLogAny = (limit = 200) =>
-  db
+export type BillingActivityKind = "reminder" | "paid" | "proof" | "receipt" | "message";
+export interface BillingActivity {
+  id: string;
+  invoiceCode: string;
+  kind: BillingActivityKind;
+  phone: string;
+  sentAt?: Date | null;
+  createdAt?: Date | null;
+  custId?: string | null;
+  custName?: string | null;
+  amount?: number | null;
+  status?: string;
+  detail?: string | null;
+  invoiceStatus?: string | null;
+  // Khusus bukti pembayaran masuk (claims).
+  claimStatus?: string | null;
+  reasons?: string[];
+  invoiceCodes?: string[];
+  paidAt?: Date | null;
+  bankRef?: string | null;
+}
+
+// Nama/ID/nominal/status invoice untuk baris yang sumbernya hanya kode
+// (wa_outbox): RunsNet dulu, struk Kasir bila kode tidak ada di RunsNet.
+async function invoiceInfoAny(codes: string[]) {
+  const uniq = [...new Set(codes.filter(Boolean))];
+  const out = new Map<string, { custId: string | null; custName: string | null; amount: number | null; invoiceStatus: string | null }>();
+  if (!uniq.length) return out;
+  const inv = await db
+    .select({ code: runsnetInvoices.invoiceCode, custId: runsnetInvoices.custId, custName: runsnetInvoices.custName, amount: runsnetInvoices.amount, invoiceStatus: runsnetInvoices.status })
+    .from(runsnetInvoices)
+    .where(inArray(runsnetInvoices.invoiceCode, uniq));
+  for (const r of inv) out.set(r.code, r);
+  const missing = uniq.filter((c) => !out.has(c));
+  if (missing.length) {
+    const rec = await db
+      .select({ code: waReceipts.code, custId: waReceipts.custId, custName: waReceipts.custName, amount: waReceipts.amount })
+      .from(waReceipts)
+      .where(inArray(waReceipts.code, missing));
+    for (const r of rec) out.set(r.code, { ...r, invoiceStatus: "paid" });
+  }
+  return out;
+}
+
+const enrichActivity = (row: BillingActivity, info: Map<string, { custId: string | null; custName: string | null; amount: number | null; invoiceStatus: string | null }>) => {
+  const hit = info.get(row.invoiceCode);
+  if (!hit) return row;
+  return {
+    ...row,
+    custId: row.custId ?? hit.custId,
+    custName: row.custName ?? hit.custName,
+    amount: row.amount ?? hit.amount,
+    invoiceStatus: row.invoiceStatus ?? hit.invoiceStatus,
+  };
+};
+
+const activityKind = (text: string | null, ref: string | null): BillingActivityKind => {
+  const body = (text ?? "").toLowerCase();
+  if ((ref ?? "").startsWith("proof:") || body.includes("pembayaran otomatis diverifikasi")) return "proof";
+  if (body.includes("bukti pembayaran resmi")) return "receipt";
+  if (body.includes("pengingat tagihan") || body.includes("pengingat tagihan isolir")) return "reminder";
+  if (body.includes("pembayaran diterima") || body.includes("bukti lunas")) return "paid";
+  return "message";
+};
+
+const activityCode = (text: string | null, ref: string | null, fallback: string) => {
+  const fromRef = (ref ?? "").replace(/^(proof|isolir):/, "");
+  if (/^INV[A-Z0-9/-]{5,}$/i.test(fromRef)) return fromRef;
+  return text?.match(/INV[A-Z0-9/-]{5,}/i)?.[0] ?? fallback;
+};
+
+/**
+ * Antrean kirim Billing: pesan WhatsApp billing pending/failed + invoice siap
+ * kirim (pengingat H-3 / bukti lunas jam kirim). Bukti pembayaran masuk ada di
+ * paymentClaimsAny (tab Terima Bukti Pembayaran). Satu invoice|jenis|nomor
+ * hanya tampil sekali: baris wa_outbox nyata menang atas rencana kirim.
+ */
+export async function billingQueueAny(): Promise<BillingActivity[]> {
+  const [notices, outbox] = await Promise.all([
+    pendingInvoiceNoticesAny(),
+    db
+      .select({
+        id: waOutbox.id,
+        phone: waOutbox.phone,
+        text: waOutbox.text,
+        ref: waOutbox.ref,
+        status: waOutbox.status,
+        attempts: waOutbox.attempts,
+        error: waOutbox.error,
+        createdAt: waOutbox.createdAt,
+      })
+      .from(waOutbox)
+      .where(inArray(waOutbox.status, ["pending", "failed"]))
+      .orderBy(desc(waOutbox.createdAt))
+      .limit(200),
+  ]);
+
+  const rows: BillingActivity[] = [
+    ...outbox
+      .map((o) => ({ ...o, kind: activityKind(o.text, o.ref) }))
+      .filter((o) => o.kind !== "message")
+      .map((o) => ({
+        id: `outbox:${o.id}`,
+        invoiceCode: activityCode(o.text, o.ref, "WhatsApp billing"),
+        kind: o.kind,
+        phone: o.phone,
+        createdAt: o.createdAt,
+        status: o.status === "failed" ? "Gagal kirim" : "Menunggu kirim",
+        detail: o.error ?? (o.attempts ? `Percobaan ${o.attempts}` : null),
+      })),
+    ...notices.map((n) => ({
+      id: `notice:${n.invoiceCode}|${n.kind}|${n.phone}`,
+      invoiceCode: n.invoiceCode,
+      kind: n.kind,
+      phone: n.phone,
+      status: "Siap kirim",
+      detail: "Jam kirim 08.00–20.00 WIB",
+    })),
+  ];
+  const seen = new Set<string>();
+  const deduped = rows.filter((r) => {
+    const key = `${r.invoiceCode}|${r.kind === "proof" || r.kind === "receipt" ? "paid" : r.kind}|${r.phone}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  const info = await invoiceInfoAny(deduped.map((r) => r.invoiceCode));
+  return deduped
+    .map((r) => enrichActivity(r, info))
+    .sort((a, b) => (b.createdAt?.getTime() ?? 0) - (a.createdAt?.getTime() ?? 0));
+}
+
+/**
+ * Bukti pembayaran pelanggan yang masuk (tab Terima Bukti Pembayaran): semua
+ * status verified/review/waiting_name, nama + ID pelanggan dari customers
+ * (PPPoE username sebelum @), dilengkapi data invoice RunsNet bila ada.
+ */
+export async function paymentClaimsAny(limit = 200): Promise<BillingActivity[]> {
+  const claims = await db
     .select({
-      invoiceCode: botInvoiceNotices.invoiceCode,
-      kind: botInvoiceNotices.kind,
-      phone: botInvoiceNotices.phone,
-      sentAt: botInvoiceNotices.sentAt,
-      custName: runsnetInvoices.custName,
-      amount: runsnetInvoices.amount,
+      id: botPaymentClaims.id,
+      phone: botPaymentClaims.phone,
+      status: botPaymentClaims.status,
+      amount: botPaymentClaims.amount,
+      reasons: botPaymentClaims.reasons,
+      invoiceCodes: botPaymentClaims.invoiceCodes,
+      paidAt: botPaymentClaims.paidAt,
+      bankRef: botPaymentClaims.bankRef,
+      createdAt: botPaymentClaims.createdAt,
+      custName: customers.name,
+      custId: sql<string | null>`nullif(split_part(${customers.pppoeUsername}, '@', 1), '')`,
     })
-    .from(botInvoiceNotices)
-    .leftJoin(runsnetInvoices, eq(runsnetInvoices.invoiceCode, botInvoiceNotices.invoiceCode))
-    .orderBy(desc(botInvoiceNotices.sentAt))
+    .from(botPaymentClaims)
+    .leftJoin(customers, eq(customers.id, botPaymentClaims.customerId))
+    .orderBy(desc(botPaymentClaims.createdAt))
     .limit(limit);
+  const info = await invoiceInfoAny(claims.map((c) => c.invoiceCodes[0] ?? ""));
+  return claims.map((c) =>
+    enrichActivity(
+      {
+        id: `claim:${c.id}`,
+        invoiceCode: c.invoiceCodes[0] ?? "Bukti transfer",
+        kind: "proof" as const,
+        phone: c.phone,
+        createdAt: c.createdAt,
+        custId: c.custId,
+        custName: c.custName,
+        amount: c.amount,
+        status: c.status === "verified" ? "Terverifikasi" : c.status === "waiting_name" ? "Menunggu nama" : "Perlu dicek",
+        detail: c.reasons.join("; ") || "Bukti pembayaran pelanggan masuk",
+        claimStatus: c.status,
+        reasons: c.reasons,
+        invoiceCodes: c.invoiceCodes,
+        paidAt: c.paidAt,
+        bankRef: c.bankRef,
+      },
+      info,
+    ),
+  );
+}
+
+/**
+ * Log pengiriman Billing terpadu. Pengiriman nyata tersebar di bot_invoice_notices,
+ * wa_outbox (bukti transfer/Kasir/pengingat), dan wa_receipts; halaman lama hanya membaca
+ * bot_invoice_notices sehingga log tampak kosong. Baris dobel invoice+jenis+nomor disatukan.
+ */
+export async function invoiceNoticeLogAny(limit = 200): Promise<BillingActivity[]> {
+  const [notices, outbox, receipts] = await Promise.all([
+    db
+      .select({
+        invoiceCode: botInvoiceNotices.invoiceCode,
+        kind: botInvoiceNotices.kind,
+        phone: botInvoiceNotices.phone,
+        sentAt: botInvoiceNotices.sentAt,
+        custId: runsnetInvoices.custId,
+        custName: runsnetInvoices.custName,
+        amount: runsnetInvoices.amount,
+        invoiceStatus: runsnetInvoices.status,
+      })
+      .from(botInvoiceNotices)
+      .leftJoin(runsnetInvoices, eq(runsnetInvoices.invoiceCode, botInvoiceNotices.invoiceCode))
+      .orderBy(desc(botInvoiceNotices.sentAt))
+      .limit(limit),
+    db
+      .select({
+        id: waOutbox.id,
+        phone: waOutbox.phone,
+        text: waOutbox.text,
+        ref: waOutbox.ref,
+        createdAt: waOutbox.createdAt,
+        sentAt: waOutbox.sentAt,
+      })
+      .from(waOutbox)
+      .where(eq(waOutbox.status, "sent"))
+      .orderBy(desc(waOutbox.sentAt))
+      .limit(limit),
+    db
+      .select({
+        id: waReceipts.id,
+        code: waReceipts.code,
+        kind: waReceipts.kind,
+        phone: waReceipts.phone,
+        custId: waReceipts.custId,
+        custName: waReceipts.custName,
+        amount: waReceipts.amount,
+        createdAt: waReceipts.createdAt,
+      })
+      .from(waReceipts)
+      .orderBy(desc(waReceipts.createdAt))
+      .limit(limit),
+  ]);
+
+  const byKey = new Map<string, BillingActivity>();
+  const put = (row: BillingActivity) => {
+    const key = `${row.invoiceCode}|${row.kind === "proof" || row.kind === "receipt" ? "paid" : row.kind}|${row.phone}`;
+    const old = byKey.get(key);
+    if (!old) return void byKey.set(key, row);
+    // Anti-dobel: yang terkirim paling baru menang, field kosong dilengkapi.
+    const [win, lose] = (row.sentAt?.getTime() ?? 0) > (old.sentAt?.getTime() ?? 0) ? [row, old] : [old, row];
+    byKey.set(key, {
+      ...win,
+      custId: win.custId ?? lose.custId,
+      custName: win.custName ?? lose.custName,
+      amount: win.amount ?? lose.amount,
+      detail: win.detail ?? lose.detail,
+      invoiceStatus: win.invoiceStatus ?? lose.invoiceStatus,
+      createdAt: win.createdAt ?? lose.createdAt,
+    });
+  };
+
+  for (const n of notices)
+    put({ id: `notice:${n.invoiceCode}|${n.kind}|${n.phone}`, ...n, status: "Terkirim" });
+  for (const r of receipts)
+    put({
+      id: `receipt:${r.id}`,
+      invoiceCode: r.code,
+      kind: r.kind === "transfer" ? "proof" : "receipt",
+      phone: r.phone,
+      sentAt: r.createdAt,
+      createdAt: r.createdAt,
+      custId: r.custId,
+      custName: r.custName,
+      amount: r.amount,
+      invoiceStatus: "paid",
+      status: "Terkirim",
+      detail: r.kind === "transfer" ? "Bukti transfer terverifikasi" : "Bukti pembayaran Kasir",
+    });
+  for (const o of outbox) {
+    const kind = activityKind(o.text, o.ref);
+    if (kind === "message") continue;
+    put({
+      id: `outbox:${o.id}`,
+      invoiceCode: activityCode(o.text, o.ref, "WhatsApp billing"),
+      kind,
+      phone: o.phone,
+      sentAt: o.sentAt ?? o.createdAt,
+      createdAt: o.createdAt,
+      status: "Terkirim",
+    });
+  }
+
+  const info = await invoiceInfoAny([...byKey.values()].map((r) => r.invoiceCode));
+  return [...byKey.values()]
+    .map((r) => enrichActivity(r, info))
+    .sort((a, b) => (b.sentAt?.getTime() ?? 0) - (a.sentAt?.getTime() ?? 0))
+    .slice(0, limit);
+}
 
 export interface WaInvoiceRef {
   code?: string; // kode invoice RunsNet (runsnet_ref di Kasir)

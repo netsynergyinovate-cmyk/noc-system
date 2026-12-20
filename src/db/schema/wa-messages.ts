@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { bigserial, check, index, integer, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
+import { bigserial, check, index, integer, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { user } from "./user";
 
 // Pesan WhatsApp dari aplikasi luar (Aplikasi Kasir, pengganti Watbiz) yang menunggu dikirim Hermes.
@@ -25,6 +25,8 @@ export const waOutbox = pgTable(
   },
   (table) => [
     index("wa_outbox_pending_idx").on(table.status, table.createdAt),
+    // Anti-dobel log/antrean kirim: satu referensi hanya boleh tercatat sekali.
+    uniqueIndex("wa_outbox_ref_unique").on(table.ref).where(sql`${table.ref} is not null`),
     check("wa_outbox_status_check", sql`${table.status} in ('pending', 'sent', 'failed')`),
   ],
 );

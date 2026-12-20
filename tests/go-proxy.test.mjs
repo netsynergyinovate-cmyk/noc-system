@@ -24,6 +24,7 @@ test("peta grup -> nama flag env + cap body", () => {
     "customers-write": "GO_CUSTOMERS_WRITE",
     "map-read": "GO_MAP_READ",
     "peta-read": "GO_PETA_READ",
+    "billing-wa": "GO_BILLING_WA",
   });
   assert.equal(core.GO_BODY_CAPS.notes, 128 * 1024);
   assert.equal(core.GO_BODY_CAPS.tutorial, 256 * 1024);
@@ -36,6 +37,7 @@ test("peta grup -> nama flag env + cap body", () => {
   assert.equal(core.GO_BODY_CAPS["customers-write"], 16 * 1024);
   assert.equal(core.GO_BODY_CAPS["map-read"], 16 * 1024);
   assert.equal(core.GO_BODY_CAPS["peta-read"], 16 * 1024);
+  assert.equal(core.GO_BODY_CAPS["billing-wa"], 16 * 1024);
   // Timeout per grup Q7: alignment 30 detik, sisanya 12.
   // Batch 7 customers-write 180 detik (capture + pullFresh).
   assert.equal(core.GO_PROXY_TIMEOUTS_MS.alignment, 30_000);
@@ -51,6 +53,7 @@ test("peta grup -> nama flag env + cap body", () => {
     "devices",
     "infrastructure",
     "customers-read",
+    "billing-wa",
   ])
     assert.equal(core.GO_PROXY_TIMEOUTS_MS[group], 12_000, group);
 });
@@ -669,4 +672,17 @@ test("route Batch 8 map/peta: 27 sisipan GET saja, mutasi utuh", () => {
   assert.match(proxy, /process\.env\.GO_PETA_READ/);
   assert.match(proxy, /\/api\/map\/customers\/\{id\}/);
   assert.match(proxy, /\/api\/peta\/\$1\/\{id\}/);
+});
+
+test("billing-wa: flag literal, route proxy sebelum guard, compose passthrough", () => {
+  const proxy = read("../src/lib/go-proxy.ts");
+  assert.match(proxy, /process\.env\.GO_BILLING_WA/);
+  const route = read("../src/app/api/billing/invoice-wa/route.ts");
+  assert.ok(
+    route.indexOf('goFlag("billing-wa")') < route.indexOf("return withApiPermission"),
+    "flag billing-wa sebelum guard legacy",
+  );
+  assert.match(route, /proxyGo\(request, "billing-wa", "\/api\/billing\/invoice-wa"\)/);
+  for (const compose of ["../compose.yaml", "../compose.coolify.yaml"])
+    assert.match(read(compose), /GO_BILLING_WA: \$\{GO_BILLING_WA:-\}/);
 });

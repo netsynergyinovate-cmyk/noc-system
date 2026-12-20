@@ -50,6 +50,8 @@ export function goFlag(group: GoGroup): boolean {
       return goFlagEnabled(process.env.GO_MAP_READ);
     case "peta-read":
       return goFlagEnabled(process.env.GO_PETA_READ);
+    case "billing-wa":
+      return goFlagEnabled(process.env.GO_BILLING_WA);
   }
 }
 

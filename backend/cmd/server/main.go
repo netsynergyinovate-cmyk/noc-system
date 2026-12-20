@@ -235,6 +235,9 @@ func run() error {
 		// selisih Q tercatat vs legacy router-ada).
 		apiOptions.MapRead = store.NewMapReadStore(pool)
 		apiOptions.PetaRead = store.NewPetaReadStore(pool, apiOptions.Routers)
+		// Antrean Kirim Billing baca-saja; flag Next GO_BILLING_WA
+		// (bawaan mati) yang menentukan trafik publik.
+		apiOptions.BillingWA = store.NewBillingWAStore(pool)
 		if guard, err := httpapi.NewGuard(httpapi.GuardConfig{
 			Store:     store.NewGuardStore(pool),
 			Audit:     audit.NewPGRecorder(pool),
@@ -246,7 +249,7 @@ func run() error {
 				"errorClass", fmt.Sprintf("%T", err))
 		} else {
 			apiOptions.Guard = guard
-			logger.Info("guard mutasi Go siap; rute Batch 2 notes/tutorial + Batch 3 thresholds/feature-markers + Batch 4 devices/alignment + Batch 5 infrastructure + Batch 6 customers-read + Batch 7 customers-write + Batch 8 map-read/peta-read terdaftar, flag Next GO_NOTES/GO_TUTORIAL/GO_THRESHOLDS/GO_FEATURE_MARKERS/GO_DEVICES/GO_ALIGNMENT/GO_INFRASTRUCTURE/GO_CUSTOMERS_READ/GO_CUSTOMERS_WRITE/GO_MAP_READ/GO_PETA_READ yang menentukan")
+			logger.Info("guard mutasi Go siap; rute Batch 2 notes/tutorial + Batch 3 thresholds/feature-markers + Batch 4 devices/alignment + Batch 5 infrastructure + Batch 6 customers-read + Batch 7 customers-write + Batch 8 map-read/peta-read terdaftar, flag Next GO_NOTES/GO_TUTORIAL/GO_THRESHOLDS/GO_FEATURE_MARKERS/GO_DEVICES/GO_ALIGNMENT/GO_INFRASTRUCTURE/GO_CUSTOMERS_READ/GO_CUSTOMERS_WRITE/GO_MAP_READ/GO_PETA_READ/GO_BILLING_WA yang menentukan")
 		}
 		// Diagnosa pelanggan 100% Go: worker, trigger otomatis, dan API. Next.js
 		// hanya menampilkan hasil dari tabel diagnostic_runs/diagnostic_findings.

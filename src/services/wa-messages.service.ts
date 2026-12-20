@@ -19,6 +19,11 @@ const statusColumns = {
 };
 
 export async function queueWaMessage(userId: string, input: WaSendInput) {
+  // Anti-dobel: referensi sama mengembalikan baris lama, tidak antre/kirim dua kali.
+  if (input.ref) {
+    const [existing] = await db.select(statusColumns).from(waOutbox).where(eq(waOutbox.ref, input.ref)).limit(1);
+    if (existing) return existing;
+  }
   const [row] = await db
     .insert(waOutbox)
     .values({

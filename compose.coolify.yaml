@@ -68,6 +68,7 @@ services:
       GO_CUSTOMERS_WRITE: ${GO_CUSTOMERS_WRITE:-}
       GO_MAP_READ: ${GO_MAP_READ:-}
       GO_PETA_READ: ${GO_PETA_READ:-}
+      GO_BILLING_WA: ${GO_BILLING_WA:-}
       # Batch 8 map/peta: env yang sama ke app+backend agar
       # config/tile/GenieACS Go identik legacy; kosong = bawaan
       # legacy. URL tile dapat memuat kunci: jangan dicatat log.

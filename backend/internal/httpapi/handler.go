@@ -187,6 +187,9 @@ type Options struct {
 	// GO_PETA_READ yang menentukan trafik publik.
 	MapRead  MapReadStore
 	PetaRead PetaReadStore
+	// BillingWA melayani GET /api/billing/invoice-wa (Antrean Kirim,
+	// flag Next GO_BILLING_WA). Kosong berarti rute tidak terdaftar.
+	BillingWA BillingWAStore
 	// Now adalah jam untuk jawaban yang memuat waktu (nextRunAt pada endpoint
 	// billing). Bawaannya time.Now; tes mengisinya agar jawabannya tetap. Pemeriksaan
 	// tiket tetap memakai jam sistem.
@@ -338,6 +341,13 @@ func NewHandler(opts Options) http.Handler {
 			registerPetaRead(mux, opts)
 		} else if opts.Logger != nil {
 			opts.Logger.Warn("rute peta-read Batch 8 tidak didaftarkan: guard kosong")
+		}
+	}
+	if opts.BillingWA != nil {
+		if opts.Guard != nil {
+			registerBillingWA(mux, opts)
+		} else if opts.Logger != nil {
+			opts.Logger.Warn("rute billing-wa tidak didaftarkan: guard kosong")
 		}
 	}
 

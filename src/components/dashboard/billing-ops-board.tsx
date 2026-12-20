@@ -3,10 +3,11 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { Eye, Plug, Plus, QrCode, RefreshCw, Save, Trash2 } from "lucide-react";
+import { ArrowRight, Eye, Plug, Plus, QrCode, RefreshCw, Save, Trash2 } from "lucide-react";
 import { useCanDo } from "@/components/access";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { PAYMENT_KIND_LABEL, type PaymentMethod } from "@/lib/bot/invoice";
@@ -18,19 +19,129 @@ import { cn } from "cn";
 // (lihat billing-sections.ts). Server tetap memeriksa izin.
 
 type Method = PaymentMethod & { id: string };
-type Notice = { invoiceCode: string; kind: "reminder" | "paid"; phone: string; sentAt?: string; custName?: string | null; amount?: number | null };
+type Notice = {
+  id?: string;
+  invoiceCode: string;
+  kind: "reminder" | "paid" | "proof" | "receipt" | "message";
+  phone: string;
+  sentAt?: string | null;
+  createdAt?: string | null;
+  custId?: string | null;
+  custName?: string | null;
+  amount?: number | null;
+  status?: string;
+  detail?: string | null;
+  invoiceStatus?: string | null;
+  claimStatus?: string | null;
+  reasons?: string[];
+  invoiceCodes?: string[];
+  paidAt?: string | null;
+  bankRef?: string | null;
+};
+type InvoiceWaData = { sent: Notice[]; pending: Notice[]; claims: Notice[] };
 type SyncLog = { id: string; status: string; customersCount: number; invoicesCount: number; paymentsCount: number; errorMessage: string | null; startedAt: string; completedAt: string | null };
 type RunsnetInvoice = { invoiceCode: string; custName: string | null; periode: string | null; status: string; amount: number | null };
 type Settings = { source: "env" | "database"; url: string; username: string; target: string; updatedAt: string | null };
 
 const cell = "px-3 py-2";
 const head = "px-3 py-2 text-left text-[11px] font-medium uppercase tracking-wide text-muted-foreground";
-const time = (v: string | null | undefined) => (v ? new Date(v).toLocaleString("id-ID") : "—");
+// Semua jam halaman ini Asia/Jakarta (WIB), apa pun zona perangkat.
+const wib = (opts: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat("id-ID", { timeZone: "Asia/Jakarta", ...opts });
+const time = (v: string | null | undefined) =>
+  v ? `${wib({ day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(v)).replace(/\./g, ":")} WIB` : "—";
+const timeShort = (v: string | null | undefined) => {
+  if (!v) return "—";
+  const parts = Object.fromEntries(wib({ day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(new Date(v)).map((x) => [x.type, x.value]));
+  return `${parts.day}/${parts.month} ${parts.hour}.${parts.minute}`;
+};
 const rupiah = (n: number | null | undefined) => (n == null ? "—" : `Rp${Math.round(n).toLocaleString("id-ID")}`);
 // Nomor HP disamarkan di layar; nomor lengkap tetap ada di database.
 const maskPhone = (p: string) => (p.length > 7 ? `${p.slice(0, 5)}•••${p.slice(-3)}` : p);
-const kindBadge = (k: Notice["kind"]) =>
-  k === "paid" ? <Badge className="bg-emerald-600 text-white">Bukti lunas</Badge> : <Badge className="bg-red-600 text-white">Pengingat</Badge>;
+
+// Badge status Antrean Kirim: warna badge existing aplikasi, teks sesuai alur.
+function statusBadge(n: Notice) {
+  if (n.claimStatus === "verified") return <Badge className="bg-emerald-100 text-emerald-800 dark:bg-emerald-900 dark:text-emerald-100">Verified → lunas</Badge>;
+  if (n.claimStatus === "waiting_name") return <Badge className="bg-amber-100 text-amber-800 dark:bg-amber-900 dark:text-amber-100">Menunggu nama</Badge>;
+  if (n.claimStatus === "review") return <Badge className="bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-100">Perlu dicek</Badge>;
+  if (n.status === "Gagal kirim") return <Badge className="bg-red-600 text-white">Gagal kirim</Badge>;
+  if (n.status === "Menunggu kirim") return <Badge className="bg-amber-100 text-amber-800 dark:bg-amber-900 dark:text-amber-100">Menunggu kirim</Badge>;
+  if (n.status === "Siap kirim") return <Badge className="bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-100">Siap kirim</Badge>;
+  if (n.kind === "paid" || n.kind === "proof" || n.kind === "receipt" || n.invoiceStatus === "paid")
+    return <Badge className="bg-emerald-100 text-emerald-800 dark:bg-emerald-900 dark:text-emerald-100">Sudah lunas</Badge>;
+  return <Badge className="bg-amber-100 text-amber-800 dark:bg-amber-900 dark:text-amber-100">Pengingat</Badge>;
+}
+
+const noticeTime = (n: Notice) => n.sentAt ?? n.createdAt ?? null;
+const sameInvoice = (data: InvoiceWaData, code: string) =>
+  [...data.sent, ...data.pending, ...data.claims].filter((n) => n.invoiceCode === code || n.invoiceCodes?.includes(code));
+
+type FlowStep = { title: string; lines: string[]; done: boolean };
+// Alur satu invoice: tagihan → dibayar → lunas → bukti terkirim, dari baris
+// nyata invoice yang sama (bukan contoh karangan).
+function flowSteps(data: InvoiceWaData, row: Notice): FlowStep[] {
+  const rows = sameInvoice(data, row.invoiceCode);
+  const sentReminder = rows.find((n) => n.kind === "reminder" && n.sentAt);
+  const pendingReminder = rows.find((n) => n.kind === "reminder" && !n.sentAt && !n.claimStatus);
+  const claim = rows.find((n) => n.claimStatus);
+  const sentProof = rows.find((n) => (n.kind === "paid" || n.kind === "proof" || n.kind === "receipt") && n.sentAt && !n.claimStatus);
+  const pendingProof = rows.find((n) => (n.kind === "paid" || n.kind === "proof" || n.kind === "receipt") && !n.sentAt && !n.claimStatus);
+  const paidKnown = Boolean(sentProof || claim?.claimStatus === "verified" || rows.some((n) => n.invoiceStatus === "paid"));
+  return [
+    {
+      title: "Tagihan terkirim",
+      done: Boolean(sentReminder),
+      lines: sentReminder
+        ? [rupiah(sentReminder.amount ?? row.amount), time(sentReminder.sentAt)]
+        : pendingReminder
+          ? [pendingReminder.status ?? "Siap kirim", pendingReminder.detail ?? "Jam kirim 08.00–20.00 WIB"]
+          : ["Belum tercatat"],
+    },
+    {
+      title: "Pelanggan bayar",
+      done: Boolean(claim || paidKnown),
+      lines: claim
+        ? [`Bukti transfer masuk ${timeShort(claim.createdAt)} WIB`, claim.claimStatus === "verified" ? "dicek otomatis: verified" : (claim.detail ?? "perlu dicek")]
+        : paidKnown
+          ? ["Pembayaran tercatat lunas"]
+          : ["Belum ada bukti masuk"],
+    },
+    {
+      title: "Lunas",
+      done: paidKnown,
+      lines: paidKnown ? ["Sisa Rp0", "sinkron RunsNet + Kasir"] : ["Belum lunas"],
+    },
+    {
+      title: "Bukti lunas terkirim",
+      done: Boolean(sentProof),
+      lines: sentProof
+        ? [time(sentProof.sentAt), `ke WhatsApp ${maskPhone(sentProof.phone)}`]
+        : pendingProof
+          ? [pendingProof.status ?? "Menunggu kirim", `ke WhatsApp ${maskPhone(pendingProof.phone)}`]
+          : ["Belum terkirim"],
+    },
+  ];
+}
+
+function FlowArrow({ data, row, compact = false }: { data: InvoiceWaData; row: Notice; compact?: boolean }) {
+  const steps = flowSteps(data, row);
+  const circle = ["bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-100", "bg-amber-100 text-amber-800 dark:bg-amber-900 dark:text-amber-100", "bg-emerald-100 text-emerald-800 dark:bg-emerald-900 dark:text-emerald-100", "bg-emerald-100 text-emerald-800 dark:bg-emerald-900 dark:text-emerald-100"];
+  return (
+    <ol className={cn("grid grid-cols-2 gap-4", compact ? "sm:grid-cols-4" : "lg:grid-cols-4")} aria-label={`Alur invoice ${row.invoiceCode}`}>
+      {steps.map((step, i) => (
+        <li key={step.title} className="relative min-w-0">
+          <span className={cn("flex size-7 items-center justify-center rounded-full text-sm font-semibold", circle[i], !step.done && "opacity-50")}>{i + 1}</span>
+          {i < steps.length - 1 && <ArrowRight className="absolute top-1 right-0 hidden size-5 text-muted-foreground lg:block" aria-hidden />}
+          <p className="mt-2 text-sm font-semibold">{step.title}</p>
+          {step.lines.map((line) => (
+            <p key={line} className="text-xs break-words text-muted-foreground">
+              {line}
+            </p>
+          ))}
+        </li>
+      ))}
+    </ol>
+  );
+}
 
 async function api<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, { cache: "no-store", ...init, headers: { "Content-Type": "application/json", ...init?.headers } });
@@ -173,13 +284,13 @@ function MethodsPanel({ canManage }: { canManage: boolean }) {
 }
 
 function useInvoiceWa() {
-  const [data, setData] = useState<{ sent: Notice[]; pending: Notice[] } | null>(null);
+  const [data, setData] = useState<InvoiceWaData | null>(null);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const load = useCallback(
     () =>
-      api<{ sent: Notice[]; pending: Notice[] }>("/api/billing/invoice-wa")
+      api<InvoiceWaData>("/api/billing/invoice-wa")
         .then((d) => {
-          setData(d);
+          setData({ sent: d.sent ?? [], pending: d.pending ?? [], claims: d.claims ?? [] });
           setMsg(null);
         })
         .catch((e) => setMsg({ ok: false, text: errText(e) })),
@@ -198,72 +309,251 @@ function Reload({ onClick }: { onClick: () => void }) {
   );
 }
 
-function NoticeTable({ rows, sent, onView }: { rows: Notice[]; sent: boolean; onView: (code: string) => void }) {
+// Tabel Antrean Kirim: HP ringkas (waktu, pelanggan, nominal, status),
+// web lengkap (+ invoice, nomor WA tersamar). Klik baris = pop-up detail.
+function NoticeTable({
+  rows,
+  timeLabel,
+  emptyText,
+  onSelect,
+}: {
+  rows: Notice[];
+  timeLabel: string;
+  emptyText: string;
+  onSelect: (n: Notice) => void;
+}) {
   return (
-    <div className="overflow-x-auto rounded-lg border">
+    <div className="overflow-x-auto rounded-xl border bg-card">
       <table className="w-full text-sm">
         <thead className="border-b">
           <tr>
-            {sent && <th className={head}>Terkirim</th>}
-            <th className={head}>Invoice</th>
-            {sent && <th className={head}>Pelanggan</th>}
-            <th className={head}>Jenis</th>
-            <th className={head}>Nomor WA</th>
-            {sent && <th className={cn(head, "text-right")}>Nominal</th>}
-            <th className={head} />
+            <th className={head}>{timeLabel}</th>
+            <th className={head}>Pelanggan</th>
+            <th className={cn(head, "hidden md:table-cell")}>Invoice</th>
+            <th className={cn(head, "text-right")}>Nominal</th>
+            <th className={cn(head, "hidden lg:table-cell")}>Ke nomor WA</th>
+            <th className={head}>Status</th>
+            <th className={cn(head, "hidden sm:table-cell")} />
           </tr>
         </thead>
         <tbody className="divide-y">
           {rows.map((n) => (
-            <tr key={`${n.invoiceCode}|${n.kind}|${n.phone}`}>
-              {sent && <td className={cn(cell, "whitespace-nowrap text-muted-foreground")}>{time(n.sentAt)}</td>}
-              <td className={cn(cell, "font-mono text-xs")}>{n.invoiceCode}</td>
-              {sent && <td className={cell}>{n.custName ?? "—"}</td>}
-              <td className={cell}>{kindBadge(n.kind)}</td>
-              <td className={cn(cell, "font-mono text-xs")}>{maskPhone(n.phone)}</td>
-              {sent && <td className={cn(cell, "text-right tabular-nums")}>{rupiah(n.amount)}</td>}
-              <td className={cn(cell, "text-right")}>
-                <Button type="button" variant="ghost" size="sm" onClick={() => onView(n.invoiceCode)}>
+            <tr
+              key={n.id ?? `${n.invoiceCode}|${n.kind}|${n.phone}`}
+              onClick={() => onSelect(n)}
+              className="cursor-pointer hover:bg-muted/60"
+              title="Klik untuk detail alur invoice"
+            >
+              <td className={cn(cell, "font-mono text-xs whitespace-nowrap text-muted-foreground")}>{timeShort(noticeTime(n))}</td>
+              <td className={cell}>
+                <span className="block max-w-44 truncate font-semibold sm:max-w-none">{n.custName ?? "—"}</span>
+                {n.custId && <span className="block font-mono text-xs text-muted-foreground">ID {n.custId}</span>}
+              </td>
+              <td className={cn(cell, "hidden font-mono text-xs md:table-cell")}>{n.invoiceCode}</td>
+              <td className={cn(cell, "text-right tabular-nums whitespace-nowrap")}>{n.amount == null ? "—" : Math.round(n.amount).toLocaleString("id-ID")}</td>
+              <td className={cn(cell, "hidden font-mono text-xs lg:table-cell")}>{maskPhone(n.phone)}</td>
+              <td className={cell}>{statusBadge(n)}</td>
+              <td className={cn(cell, "hidden text-right sm:table-cell")}>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  aria-label={`Detail ${n.invoiceCode}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onSelect(n);
+                  }}
+                >
                   <Eye className="size-4" aria-hidden />
-                  Lihat
                 </Button>
               </td>
             </tr>
           ))}
         </tbody>
       </table>
-      <Empty show={rows.length === 0} text={sent ? "Belum ada invoice WhatsApp yang terkirim." : "Tidak ada antrian saat ini (jam kirim 08.00–20.00 WIB)."} />
+      <Empty show={rows.length === 0} text={emptyText} />
     </div>
   );
 }
 
+function NoticeDetail({ data, row, onClose, onView }: { data: InvoiceWaData; row: Notice | null; onClose: () => void; onView: (code: string) => void }) {
+  const fields: [string, string][] = row
+    ? [
+        ["Nama pelanggan", row.custName ?? "—"],
+        ["ID pelanggan", row.custId ?? "—"],
+        ["Nomor WhatsApp", maskPhone(row.phone)],
+        ["Invoice", row.invoiceCodes?.length ? row.invoiceCodes.join(", ") : row.invoiceCode],
+        ["Nominal", rupiah(row.amount)],
+        ["Jenis", row.kind === "reminder" ? "Pengingat tagihan" : row.kind === "paid" ? "Bukti lunas" : row.kind === "proof" ? "Bukti pembayaran" : row.kind === "receipt" ? "Bukti Kasir" : "WhatsApp"],
+        ["Status", row.status ?? "—"],
+        ["Waktu", time(noticeTime(row))],
+        ...(row.paidAt ? [["Dibayar", time(row.paidAt)] as [string, string]] : []),
+        ...(row.bankRef ? [["Referensi bank", row.bankRef] as [string, string]] : []),
+        ...(row.reasons?.length ? [["Alasan cek", row.reasons.join("; ")] as [string, string]] : []),
+        ...(row.detail ? [["Keterangan", row.detail] as [string, string]] : []),
+      ]
+    : [];
+  return (
+    <Dialog open={row !== null} onOpenChange={(open) => !open && onClose()}>
+      <DialogContent className="max-h-[90vh] overflow-y-auto rounded-2xl sm:max-w-2xl">
+        {row && (
+          <>
+            <DialogHeader>
+              <DialogTitle>
+                {row.custName ?? "Pelanggan"} · <span className="font-mono text-base">{row.invoiceCode}</span>
+              </DialogTitle>
+              <DialogDescription>
+                Alur tagihan → dibayar/lunas → bukti → terkirim. Satu baris satu invoice, tidak dobel.
+              </DialogDescription>
+            </DialogHeader>
+            <div className="rounded-xl border bg-card p-4">
+              <FlowArrow data={data} row={row} compact />
+            </div>
+            <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm">
+              {fields.map(([k, v]) => (
+                <div key={k} className="contents">
+                  <dt className="text-muted-foreground">{k}</dt>
+                  <dd className="min-w-0 font-medium break-words">{v}</dd>
+                </div>
+              ))}
+            </dl>
+            <div className="flex flex-wrap items-center gap-2">
+              {statusBadge(row)}
+              {/^INV/i.test(row.invoiceCode) && (
+                <Button type="button" variant="outline" size="sm" onClick={() => onView(row.invoiceCode)}>
+                  <Eye className="size-4" aria-hidden />
+                  Lihat gambar invoice
+                </Button>
+              )}
+            </div>
+          </>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+// Tab berwarna rounded Antrean Kirim (bentuk ACC 20 Des 2026): biru =
+// Kirim Tagihan Invoice, kuning = Terima Bukti Pembayaran.
 function QueuePanel({ onView }: { onView: (code: string) => void }) {
   const { data, msg, load } = useInvoiceWa();
+  const [tab, setTab] = useState<"kirim" | "terima">("kirim");
+  const [selected, setSelected] = useState<Notice | null>(null);
+  const needCheck = data?.claims.filter((c) => c.claimStatus === "review" || c.claimStatus === "waiting_name").length ?? 0;
+  const example = data?.sent.find((n) => n.kind === "paid" || n.kind === "proof" || n.kind === "receipt") ?? data?.sent[0] ?? data?.pending[0] ?? data?.claims[0];
+  const tabBtn = (active: boolean, color: "blue" | "amber") =>
+    cn(
+      "inline-flex min-h-10 items-center gap-2 rounded-full border px-4 py-2 text-sm font-semibold whitespace-nowrap transition-colors",
+      color === "blue"
+        ? active
+          ? "border-blue-600 bg-blue-600 text-white"
+          : "border-blue-200 bg-blue-50 text-blue-800 hover:bg-blue-100 dark:border-blue-800 dark:bg-blue-950 dark:text-blue-100"
+        : active
+          ? "border-amber-500 bg-amber-400 text-amber-950"
+          : "border-amber-200 bg-amber-50 text-amber-900 hover:bg-amber-100 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100",
+    );
   return (
-    <div className="flex flex-col gap-3 p-4">
-      <div className="flex items-center justify-between gap-2">
+    <div className="flex flex-col gap-4 p-4">
+      <div className="flex items-start justify-between gap-2">
         <p className="text-sm text-muted-foreground">
-          Invoice yang akan dikirim plugin Hermes pada putaran berikutnya (tiap 10 menit, bila <code>NOC_BOT_INVOICE=on</code>): pengingat H-3
-          sebelum jatuh tempo dan bukti lunas setelah pembayaran tercatat.
+          Kirim tagihan ke pelanggan dan bukti pembayaran yang masuk. Satu baris satu invoice, tidak dobel. Klik baris untuk detail alurnya.
         </p>
         <Reload onClick={() => void load()} />
       </div>
       <Msg msg={msg} />
-      {data ? <NoticeTable rows={data.pending} sent={false} onView={onView} /> : !msg && <Empty show text="Memuat…" />}
+      {data ? (
+        <>
+          <div role="tablist" aria-label="Antrean Kirim" className="flex flex-wrap gap-2">
+            <button type="button" role="tab" aria-selected={tab === "kirim"} className={tabBtn(tab === "kirim", "blue")} onClick={() => setTab("kirim")}>
+              Kirim Tagihan Invoice
+              <span className={cn("rounded-full px-2 py-0.5 text-xs font-bold", tab === "kirim" ? "bg-white/25 text-white" : "bg-blue-600 text-white")}>
+                {data.sent.length + data.pending.length}
+              </span>
+            </button>
+            <button type="button" role="tab" aria-selected={tab === "terima"} className={tabBtn(tab === "terima", "amber")} onClick={() => setTab("terima")}>
+              Terima Bukti Pembayaran
+              {needCheck > 0 && <span className="text-xs font-semibold">{needCheck} perlu dicek</span>}
+              <span className={cn("rounded-full px-2 py-0.5 text-xs font-bold", tab === "terima" ? "bg-amber-950/15 text-amber-950" : "bg-amber-500 text-white")}>
+                {data.claims.length}
+              </span>
+            </button>
+          </div>
+
+          {example && (
+            <section className="rounded-xl border bg-card p-4" aria-label="Alur satu invoice">
+              <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+                <h3 className="font-semibold">Alur satu invoice</h3>
+                <p className="text-xs text-muted-foreground">
+                  contoh: {example.custName ?? "—"} · <span className="font-mono">{example.invoiceCode}</span>
+                </p>
+              </div>
+              <FlowArrow data={data} row={example} />
+            </section>
+          )}
+
+          {tab === "kirim" ? (
+            <div className="flex flex-col gap-4">
+              {data.pending.length > 0 && (
+                <section aria-label="Menunggu dan siap kirim">
+                  <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
+                    <h3 className="font-semibold">Menunggu / siap kirim</h3>
+                    <p className="text-xs text-muted-foreground">jam kirim 08.00–20.00 WIB</p>
+                  </div>
+                  <NoticeTable rows={data.pending} timeLabel="Masuk / dibuat" emptyText="Tidak ada antrean kirim saat ini." onSelect={setSelected} />
+                </section>
+              )}
+              <section aria-label="Sudah terkirim">
+                <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
+                  <h3 className="font-semibold">Kirim Tagihan Invoice</h3>
+                  <p className="text-xs text-muted-foreground">jam kirim 08.00–20.00 WIB · 200 terakhir</p>
+                </div>
+                <NoticeTable rows={data.sent} timeLabel="Terkirim" emptyText="Belum ada pengiriman Billing yang tercatat." onSelect={setSelected} />
+              </section>
+            </div>
+          ) : (
+            <section aria-label="Terima bukti pembayaran">
+              <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
+                <h3 className="font-semibold">Terima Bukti Pembayaran</h3>
+                <p className="text-xs text-muted-foreground">bukti masuk tampil kapan pun · 200 terakhir</p>
+              </div>
+              <NoticeTable
+                rows={data.claims}
+                timeLabel="Masuk"
+                emptyText="Belum ada bukti pembayaran pelanggan yang masuk."
+                onSelect={setSelected}
+              />
+            </section>
+          )}
+          <NoticeDetail data={data} row={selected} onClose={() => setSelected(null)} onView={onView} />
+        </>
+      ) : (
+        !msg && <Empty show text="Memuat…" />
+      )}
     </div>
   );
 }
 
 function LogPanel({ onView }: { onView: (code: string) => void }) {
   const { data, msg, load } = useInvoiceWa();
+  const [selected, setSelected] = useState<Notice | null>(null);
   return (
     <div className="flex flex-col gap-3 p-4">
       <div className="flex items-center justify-between gap-2">
-        <p className="text-sm text-muted-foreground">Log pengiriman invoice WhatsApp ke pelanggan, terbaru di atas (200 terakhir).</p>
+        <p className="text-sm text-muted-foreground">
+          Log pengiriman Billing terpadu: pengingat, bukti transfer, bukti Kasir, dan bukti lunas yang benar-benar terkirim, terbaru di atas
+          (200 terakhir). Baris dobel invoice + jenis + nomor disatukan.
+        </p>
         <Reload onClick={() => void load()} />
       </div>
       <Msg msg={msg} />
-      {data ? <NoticeTable rows={data.sent} sent onView={onView} /> : !msg && <Empty show text="Memuat…" />}
+      {data ? (
+        <>
+          <NoticeTable rows={data.sent} timeLabel="Terkirim" emptyText="Belum ada pengiriman Billing yang tercatat." onSelect={setSelected} />
+          <NoticeDetail data={data} row={selected} onClose={() => setSelected(null)} onView={onView} />
+        </>
+      ) : (
+        !msg && <Empty show text="Memuat…" />
+      )}
     </div>
   );
 }

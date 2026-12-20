@@ -56,7 +56,7 @@ function securityLabel(raw: string): string {
     case "None":
       return "tanpa sandi";
     default:
-      return raw.trim() || "belum terbaca";
+      return raw.trim();
   }
 }
 
@@ -142,8 +142,8 @@ export function CustomerCpeSummary({
               Data ini laporan terakhir modem ke GenieACS, bukan bacaan
               langsung detik ini: modem melapor berkala lewat TR-069, jamnya
               di baris &ldquo;Inform terakhir&rdquo;. Makin baru jam itu,
-              makin segar datanya. Kanal &ldquo;belum terbaca&rdquo; berarti
-              modem tidak melaporkan nomor kanal Wi-Fi-nya. WPA/WPA2 adalah
+              makin segar datanya. Nomor kanal Wi-Fi hanya tampil bila modem
+              melaporkannya. WPA/WPA2 adalah
               jenis pengaman sandi Wi-Fi. Uptime adalah lama modem menyala
               tanpa restart. IP WAN adalah alamat modem di jaringan kami.
             </InfoDisclosure>
@@ -176,15 +176,20 @@ export function CustomerCpeSummary({
               </span>
               <div className="min-w-0">
                 <div className="truncate text-[13px] font-semibold">
-                  {cpe.wifi.ssid || "SSID belum terbaca"}
+                  {cpe.wifi.ssid || "Nama Wi-Fi tidak dilaporkan modem"}
                 </div>
                 <div className="text-[11px] leading-snug text-muted-foreground">
                   {cpe.wifi.enabled ? "Aktif" : "Mati"} ·{" "}
                   {cpe.wifi.radioFrequency}
-                  {cpe.wifi.channel ? ` · kanal ${cpe.wifi.channel}` : ""} ·{" "}
-                  <span title={`Nilai asli dari modem: ${cpe.wifi.security || "—"}`}>
-                    {securityLabel(cpe.wifi.security)}
-                  </span>{" "}
+                  {cpe.wifi.channel ? ` · kanal ${cpe.wifi.channel}` : ""}
+                  {securityLabel(cpe.wifi.security) && (
+                    <>
+                      {" · "}
+                      <span title={`Nilai asli dari modem: ${cpe.wifi.security}`}>
+                        {securityLabel(cpe.wifi.security)}
+                      </span>
+                    </>
+                  )}{" "}
                   · {cpe.wifi.clientCount} klien Wi-Fi
                 </div>
               </div>

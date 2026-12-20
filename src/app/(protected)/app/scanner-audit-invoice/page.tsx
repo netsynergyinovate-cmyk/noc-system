@@ -15,7 +15,10 @@ import {
   Receipt,
   RefreshCw,
   Scale,
+  Target,
+  TrendingDown,
   TrendingUp,
+  Trophy,
   TriangleAlert,
   Upload,
   Users,
@@ -92,9 +95,22 @@ const STAGES: { key: ImportStage; label: string }[] = [
 ];
 const fmtSize = (n: number) =>
   n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1).replace(".", ",")} MB` : `${Math.max(1, Math.round(n / 1024))} KB`;
-type Acc = { month: string; gross: number; net: number };
+type Acc = { month: string; gross: number; net: number; collected?: number; ppn?: number; bhpUso?: number; kasirGross?: number; rowCount?: number };
 
 const rp = (n: number) => "Rp" + Math.round(n || 0).toLocaleString("id-ID");
+const rpShort = (n: number) => {
+  const v = Math.abs(n || 0);
+  const sign = n < 0 ? "−" : "";
+  if (v >= 1_000_000) return `${sign}Rp${(v / 1_000_000).toFixed(1).replace(".", ",")} jt`;
+  if (v >= 1_000) return `${sign}Rp${Math.round(v / 1_000)} rb`;
+  return sign + rp(v);
+};
+const pct1 = (n: number) => `${n.toFixed(1).replace(".", ",")}%`;
+const monthShort = (m: string) => {
+  const names = ["Jan","Feb","Mar","Apr","Mei","Jun","Jul","Agu","Sep","Okt","Nov","Des"];
+  const mm = Number(m.slice(5, 7));
+  return `${names[mm - 1] || m} ${m.slice(2, 4)}`;
+};
 
 // Audit kosong: kartu + grafik tetap tampil (Rp0) sebelum ada hasil impor.
 const emptyAudit = (month: string): Audit => ({
@@ -124,7 +140,7 @@ const emptyAudit = (month: string): Audit => ({
 // terang, jadi kontrasnya sinkron dua mode tanpa warna hard-coded.
 const TABS: { label: string; short: string; icon: LucideIcon; active: string; idleIcon: string }[] = [
   { label: "Hasil Scanner", short: "Hasil", icon: FileText, active: "data-[state=active]:bg-primary data-[state=active]:text-primary-foreground", idleIcon: "text-primary" },
-  { label: "Impor PDF", short: "Impor", icon: Upload, active: "data-[state=active]:bg-chart-1 data-[state=active]:text-background", idleIcon: "text-chart-1" },
+  { label: "Impor PDF", short: "Impor", icon: Upload, active: "data-[state=active]:bg-chart-2 data-[state=active]:text-background", idleIcon: "text-chart-2" },
   { label: "Perbandingan", short: "Banding", icon: ArrowLeftRight, active: "data-[state=active]:bg-chart-2 data-[state=active]:text-background", idleIcon: "text-chart-2" },
   { label: "Selisih & Potongan", short: "Selisih", icon: Scale, active: "data-[state=active]:bg-warning data-[state=active]:text-background", idleIcon: "text-warning" },
   { label: "Pendapatan", short: "Pendapatan", icon: TrendingUp, active: "data-[state=active]:bg-success data-[state=active]:text-background", idleIcon: "text-success" },
@@ -334,6 +350,24 @@ export default function ScannerAuditInvoicePage() {
   const a = audit ?? emptyAudit(month);
   const pct = a.gross ? Math.round((a.collected / a.gross) * 100) : 0;
   const maxAcc = Math.max(1, ...acc.map((x) => x.gross));
+  // Laba bersih & untung/rugi: semua turunan angka real audit + akumulasi
+  // scanner_audits (versi terakhir tiap bulan), tanpa angka karangan.
+  const margin = a.gross ? (a.netMitra / a.gross) * 100 : 0;
+  const sortedAcc = [...acc].sort((x, y) => x.month.localeCompare(y.month));
+  const prevAcc = [...sortedAcc].reverse().find((x) => x.month < a.month) || null;
+  const deltaNet = prevAcc ? a.netMitra - prevAcc.net : 0;
+  const deltaNetPct = prevAcc?.net ? (deltaNet / prevAcc.net) * 100 : 0;
+  const pusatLain = Math.max(0, a.gross - a.ppn - a.bhpUso - a.otherTax - a.netMitra);
+  const topRows = [...a.rows].sort((x, y) => y.tagihan - x.tagihan).slice(0, 5);
+  const maxTop = Math.max(1, ...topRows.map((r) => r.tagihan));
+  let cumGross = 0;
+  let cumNet = 0;
+  const cumAcc = sortedAcc.map((x) => ({ month: x.month, gross: (cumGross += x.gross), net: (cumNet += x.net) }));
+  const maxCum = Math.max(1, ...cumAcc.map((x) => x.gross));
+  const trendPts = (key: "gross" | "net") =>
+    sortedAcc
+      .map((x, i) => `${sortedAcc.length === 1 ? 50 : 6 + (i * 88) / (sortedAcc.length - 1)},${52 - (x[key] / maxAcc) * 44}`)
+      .join(" ");
   const showPopup = (title: string, body: string) => setPopup({ title, body });
   const emptyNote = has ? null : (
     <div className="flex flex-wrap items-center gap-3 rounded-lg border border-primary/30 bg-primary/5 p-3 text-sm">
@@ -583,13 +617,13 @@ export default function ScannerAuditInvoicePage() {
                       {fmtSize(job.fileSize)} · {job.rowsRead} baris terbaca
                     </span>
                   </div>
-                  <b className={`shrink-0 text-2xl tabular-nums ${job.stage === "gagal" ? "text-destructive" : job.stage === "selesai" ? "text-success" : "text-chart-1"}`}>
+                  <b className={`shrink-0 text-2xl tabular-nums ${job.stage === "gagal" ? "text-destructive" : job.stage === "selesai" ? "text-success" : "text-chart-2"}`}>
                     {job.percent}%
                   </b>
                 </div>
                 <div className="mt-2 h-3 overflow-hidden rounded-full bg-muted" role="progressbar" aria-valuenow={job.percent} aria-valuemin={0} aria-valuemax={100} aria-label="Progres membaca file">
                   <div
-                    className={`h-full rounded-full transition-all duration-500 motion-reduce:transition-none ${job.stage === "gagal" ? "bg-destructive" : job.stage === "selesai" ? "bg-success" : "bg-chart-1"}`}
+                    className={`h-full rounded-full transition-all duration-500 motion-reduce:transition-none ${job.stage === "gagal" ? "bg-destructive" : job.stage === "selesai" ? "bg-success" : "bg-chart-2"}`}
                     style={{ width: `${job.percent}%` }}
                   />
                 </div>
@@ -599,7 +633,7 @@ export default function ScannerAuditInvoicePage() {
                     const done = job.stage === "selesai" || (cur >= 0 && i < cur);
                     const active = job.stage === st.key && job.stage !== "selesai";
                     return (
-                      <li key={st.key} className={`inline-flex items-center gap-1 ${done ? "font-semibold text-success" : active ? "font-semibold text-chart-1" : "text-muted-foreground"}`}>
+                      <li key={st.key} className={`inline-flex items-center gap-1 ${done ? "font-semibold text-success" : active ? "font-semibold text-chart-2" : "text-muted-foreground"}`}>
                         {done ? (
                           <Check className="size-3.5" aria-hidden />
                         ) : active ? (
@@ -709,7 +743,7 @@ export default function ScannerAuditInvoicePage() {
         </div>
       )}
 
-      {(tab === 3 || tab === 4) && (
+      {tab === 3 && (
         <div key={`tab-${tab}`} className="flex min-h-0 flex-1 flex-col gap-3 animate-in fade-in-50 duration-200 motion-reduce:animate-none">
           {emptyNote}
           <div className="grid shrink-0 grid-cols-2 gap-2 sm:gap-3 lg:grid-cols-4">
@@ -748,6 +782,149 @@ export default function ScannerAuditInvoicePage() {
         </div>
       )}
 
+      {tab === 4 && (
+        <div key="tab-pendapatan" className="flex min-h-0 flex-1 flex-col gap-3 animate-in fade-in-50 duration-200 motion-reduce:animate-none">
+          {emptyNote}
+          <div className="grid shrink-0 grid-cols-2 gap-2 sm:gap-3 lg:grid-cols-4">
+            <StatCard label="Laba bersih Mitra" value={rp(a.netMitra)} sub={`dari kotor ${rpShort(a.gross)}`} icon={TrendingUp} tone="success" onClick={() => showPopup("Laba bersih Mitra", `Kotor ${rp(a.gross)}\n− PPN ${rp(a.ppn)}\n− BHP/USO ${rp(a.bhpUso)}\n− Bagian pusat & potongan lain ${rp(pusatLain)}\n= Bersih ${rp(a.netMitra)}`)} />
+            <StatCard label="Margin laba bersih" value={pct1(margin)} sub="bersih ÷ kotor" icon={Target} tone="neutral" onClick={() => showPopup("Margin laba bersih", `${rp(a.netMitra)} ÷ ${rp(a.gross)} = ${pct1(margin)}`)} />
+            <StatCard label={prevAcc ? `Untung/rugi vs ${monthShort(prevAcc.month)}` : "Untung/rugi vs bulan lalu"} value={prevAcc ? `${deltaNet >= 0 ? "+" : "−"}${rpShort(Math.abs(deltaNet))}` : "Belum ada"} sub={prevAcc ? `${deltaNet >= 0 ? "naik" : "turun"} ${pct1(Math.abs(deltaNetPct))} dari bersih ${rpShort(prevAcc.net)}` : "bulan lama belum ada di database"} icon={deltaNet >= 0 ? TrendingUp : TrendingDown} tone={!prevAcc ? "neutral" : deltaNet >= 0 ? "success" : "danger"} onClick={() => showPopup("Untung/rugi vs bulan lalu", prevAcc ? `Bersih ${a.month}: ${rp(a.netMitra)}\nBersih ${prevAcc.month}: ${rp(prevAcc.net)}\nSelisih: ${deltaNet >= 0 ? "+" : "−"}${rp(Math.abs(deltaNet))} (${pct1(deltaNetPct)})` : "Belum ada hasil scanner bulan sebelumnya di database, jadi perbandingan belum bisa dihitung. Impor PDF bulan lalu untuk mengisinya — angka tidak dikarang.")} />
+            <StatCard label="Target terkumpul" value={`${pct}%`} sub={`sisa ${rpShort(a.uncollected)} dari ${rpShort(a.gross)}`} icon={Wallet} tone={pct >= 100 ? "success" : "warning"} onClick={() => showPopup("Target terkumpul", `Target 100% invoice: ${rp(a.gross)}\nTerkumpul real Kasir: ${rp(a.collected)} (${pct}%)\nBelum terkumpul: ${rp(a.uncollected)}`)} />
+          </div>
+          <div className="grid min-h-0 flex-1 grid-cols-2 gap-2 overflow-y-auto pr-0.5 sm:gap-3 lg:grid-cols-4 lg:grid-rows-2 lg:overflow-visible lg:pr-0">
+            <ChartCard className="h-48 lg:h-auto" title="Tren kotor vs bersih" info="Garis kotor dan bersih Mitra per bulan dari versi terakhir scanner tiap bulan di database. Satu bulan = satu titik; bulan lama yang belum diimpor tidak dikarang." onInfo={showPopup}>
+              {sortedAcc.length ? (
+                <>
+                  <svg viewBox="0 0 100 58" className="mt-1 min-h-0 flex-1" role="img" aria-label="Tren kotor dan bersih per bulan">
+                    <polyline points={trendPts("gross")} fill="none" stroke="var(--chart-2)" strokeWidth="2.5" strokeLinejoin="round" strokeLinecap="round" />
+                    <polyline points={trendPts("net")} fill="none" stroke="var(--success)" strokeWidth="2.5" strokeLinejoin="round" strokeLinecap="round" />
+                    {sortedAcc.map((x, i) => (
+                      <g key={x.month}>
+                        <circle cx={sortedAcc.length === 1 ? 50 : 6 + (i * 88) / (sortedAcc.length - 1)} cy={52 - (x.gross / maxAcc) * 44} r="2.4" fill="var(--chart-2)" />
+                        <circle cx={sortedAcc.length === 1 ? 50 : 6 + (i * 88) / (sortedAcc.length - 1)} cy={52 - (x.net / maxAcc) * 44} r="2.4" fill="var(--success)" />
+                      </g>
+                    ))}
+                  </svg>
+                  <div className="flex flex-wrap gap-x-3 text-xs text-muted-foreground">
+                    <span className="inline-flex items-center gap-1"><span className="size-2.5 rounded-full bg-chart-2" aria-hidden />Kotor {rpShort(a.gross)}</span>
+                    <span className="inline-flex items-center gap-1"><span className="size-2.5 rounded-full bg-success" aria-hidden />Bersih {rpShort(a.netMitra)}</span>
+                    <span>{sortedAcc.map((x) => monthShort(x.month)).join(" · ")}</span>
+                  </div>
+                </>
+              ) : <p className="mt-2 text-sm text-muted-foreground">Belum ada data bulan. Impor PDF dulu.</p>}
+            </ChartCard>
+            <ChartCard className="h-48 lg:h-auto" title="Terkumpul vs belum" info="Donat porsi invoice yang sudah terkumpul real dari Kasir/RunsNet dibanding belum terkumpul bulan ini." onInfo={showPopup}>
+              <div className="mt-1 flex min-h-0 flex-1 items-center gap-3">
+                <svg viewBox="0 0 42 42" role="img" aria-label={`Terkumpul ${pct}%`} className="size-20 shrink-0 lg:size-24">
+                  <circle cx="21" cy="21" r="15.9" fill="none" stroke="var(--destructive)" strokeOpacity="0.35" strokeWidth="7" />
+                  <circle cx="21" cy="21" r="15.9" fill="none" stroke="var(--success)" strokeWidth="7" strokeLinecap="round" strokeDasharray={`${pct} ${100 - pct}`} strokeDashoffset="25" className="transition-all duration-700 motion-reduce:transition-none" />
+                  <text x="21" y="23.5" textAnchor="middle" fontSize="8" fontWeight="800" fill="var(--success)">{pct}%</text>
+                </svg>
+                <div className="min-w-0 space-y-1.5 text-xs sm:text-sm">
+                  <div><span className="mr-1.5 inline-block size-2.5 rounded-full bg-success" aria-hidden />Terkumpul<br /><b className="tabular-nums">{rpShort(a.collected)}</b></div>
+                  <div><span className="mr-1.5 inline-block size-2.5 rounded-full bg-destructive" aria-hidden />Belum<br /><b className="tabular-nums">{rpShort(a.uncollected)}</b></div>
+                </div>
+              </div>
+            </ChartCard>
+            <ChartCard className="h-48 lg:h-auto" title="PPN vs BHP/USO" info="Batang potongan pajak/pungutan bulan ini: PPN 11% dari DPP dan BHP/USO 1,75%, plus pajak lain bila ada di invoice." onInfo={showPopup}>
+              <div className="mt-2 flex min-h-0 flex-1 items-end gap-4">
+                {([["PPN", a.ppn, "bg-warning"], ["BHP/USO", a.bhpUso, "bg-primary"], ["Pajak lain", a.otherTax, "bg-chart-2"]] as [string, number, string][]).map(([n, v, c]) => (
+                  <div key={n} className="flex h-full min-w-0 flex-1 flex-col justify-end text-center">
+                    <div className="truncate text-xs tabular-nums text-muted-foreground">{rpShort(v)}</div>
+                    <div className="flex min-h-0 flex-1 items-end justify-center"><div style={{ height: `${Math.max(3, (v / Math.max(1, a.ppn, a.bhpUso, a.otherTax)) * 100)}%` }} className={`w-full max-w-14 rounded-t-lg transition-all duration-500 motion-reduce:transition-none ${c}`} /></div>
+                    <div className="mt-1 truncate text-xs font-bold">{n}</div>
+                  </div>
+                ))}
+              </div>
+            </ChartCard>
+            <ChartCard className="h-48 lg:h-auto" title="Waterfall kotor → bersih" info="Waterfall: mulai kotor, turun oleh PPN, BHP/USO, bagian pusat & potongan lain (selisih hitungan), berakhir di bersih Mitra." onInfo={showPopup}>
+              <div className="mt-2 flex min-h-0 flex-1 items-end gap-1.5 sm:gap-2.5">
+                {(() => {
+                  let run = a.gross;
+                  const steps: [string, number, number, string][] = [["Kotor", 0, a.gross, "bg-foreground"]];
+                  for (const [n, v, c] of [["−PPN", a.ppn, "bg-warning"], ["−BHP", a.bhpUso, "bg-primary"], ["−Pusat", pusatLain, "bg-chart-2"]] as [string, number, string][]) {
+                    steps.push([n, run - v, v, c]);
+                    run -= v;
+                  }
+                  steps.push(["Bersih", 0, a.netMitra, "bg-success"]);
+                  return steps.map(([n, bottom, v, c]) => (
+                    <div key={n} className="flex h-full min-w-0 flex-1 flex-col justify-end text-center" title={`${n} ${rp(v)}`}>
+                      <div className="truncate text-[10px] tabular-nums text-muted-foreground">{rpShort(v)}</div>
+                      <div className="relative min-h-0 flex-1">
+                        <div style={{ bottom: `${(bottom / Math.max(1, a.gross)) * 100}%`, height: `${Math.max(2, (v / Math.max(1, a.gross)) * 100)}%` }} className={`absolute left-1/2 w-full max-w-12 -translate-x-1/2 rounded-md transition-all duration-500 motion-reduce:transition-none ${c}`} />
+                      </div>
+                      <div className="mt-1 truncate text-[11px] font-bold">{n}</div>
+                    </div>
+                  ));
+                })()}
+              </div>
+            </ChartCard>
+            <ChartCard className="h-48 lg:h-auto" title="Akumulasi semua bulan" info="Akumulasi kumulatif kotor dan bersih dari semua bulan yang ada di database scanner, versi terakhir tiap bulan." onInfo={showPopup}>
+              {cumAcc.length ? (
+                <>
+                  <div className="mt-2 flex min-h-0 flex-1 items-end gap-3">
+                    {cumAcc.map((x) => (
+                      <div key={x.month} className="flex h-full shrink-0 flex-col justify-end text-center">
+                        <div className="flex min-h-0 flex-1 items-end justify-center gap-1">
+                          <div style={{ height: `${Math.max(3, (x.gross / maxCum) * 100)}%` }} className="w-6 rounded-t-lg bg-chart-2 sm:w-8" />
+                          <div style={{ height: `${Math.max(3, (x.net / maxCum) * 100)}%` }} className="w-6 rounded-t-lg bg-success sm:w-8" />
+                        </div>
+                        <div className="mt-1 text-[11px] text-muted-foreground">{monthShort(x.month)}</div>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="mt-1 text-xs tabular-nums text-muted-foreground">Total kotor {rpShort(cumGross)} · bersih {rpShort(cumNet)}</div>
+                </>
+              ) : <p className="mt-2 text-sm text-muted-foreground">Belum ada akumulasi.</p>}
+            </ChartCard>
+            <ChartCard className="h-48 lg:h-auto" title="CS/Admin vs Kasir" info="Perbandingan total invoice PDF CS/Admin dengan total invoice Kasir/RunsNet berkode sama; selisihnya ditampilkan apa adanya." onInfo={showPopup}>
+              <div className="mt-2 flex min-h-0 flex-1 items-end gap-5">
+                {([["CS/Admin", a.gross, "bg-primary"], ["Kasir", a.kasirGross, "bg-success"]] as [string, number, string][]).map(([n, v, c]) => (
+                  <div key={n} className="flex h-full min-w-0 flex-1 flex-col justify-end text-center">
+                    <div className="truncate text-xs tabular-nums text-muted-foreground">{rpShort(v)}</div>
+                    <div className="flex min-h-0 flex-1 items-end justify-center"><div style={{ height: `${Math.max(3, (v / Math.max(1, a.gross, a.kasirGross)) * 100)}%` }} className={`w-full max-w-16 rounded-t-lg transition-all duration-500 motion-reduce:transition-none ${c}`} /></div>
+                    <div className="mt-1 text-xs font-bold">{n}</div>
+                  </div>
+                ))}
+              </div>
+              <div className={`mt-1 text-xs font-bold ${a.kasirDiff === 0 ? "text-success" : "text-warning"}`}>Selisih {rp(a.kasirDiff)}{a.kasirDiff === 0 ? " · cocok" : " · perlu dicek"}</div>
+            </ChartCard>
+            <ChartCard className="h-48 lg:h-auto" title="Pelanggan teratas" info="Lima tagihan terbesar dari baris invoice bulan ini; warna batang mengikuti status terkumpul dari Kasir." onInfo={showPopup}>
+              <div className="mt-1 min-h-0 flex-1 space-y-1.5 overflow-hidden">
+                {topRows.map((r, i) => (
+                  <button key={r.kodeInvoice} type="button" onClick={() => showPopup(r.nama, `${r.kodeInvoice} · ID ${r.idPelanggan}\nTagihan ${rp(r.tagihan)} · status ${r.status || "belum"}\nTerkumpul ${rp(r.terkumpul || 0)} · sisa ${rp(r.sisa ?? r.tagihan)}`)} className="block w-full text-left">
+                    <div className="flex items-center gap-1.5 text-xs">
+                      {i === 0 ? <Trophy className="size-3.5 shrink-0 text-warning" aria-hidden /> : <span className="w-3.5 shrink-0 text-center text-muted-foreground">{i + 1}</span>}
+                      <b className="min-w-0 flex-1 truncate">{r.nama}</b>
+                      <span className="shrink-0 tabular-nums">{rpShort(r.tagihan)}</span>
+                    </div>
+                    <div className="ml-5 mt-0.5 h-2 rounded-full bg-muted"><div style={{ width: `${(r.tagihan / maxTop) * 100}%` }} className={`h-2 rounded-full ${r.status === "terkumpul" ? "bg-success" : r.status === "sebagian" ? "bg-warning" : "bg-destructive"}`} /></div>
+                  </button>
+                ))}
+                {!topRows.length && <p className="text-sm text-muted-foreground">Belum ada baris invoice.</p>}
+              </div>
+            </ChartCard>
+            <ChartCard className="h-48 lg:h-auto" title="Untung/rugi & target" info="Ringkasan: perubahan laba bersih vs bulan lalu (bila ada), capaian target terkumpul, dan margin laba bersih bulan ini." onInfo={showPopup}>
+              <div className="mt-2 min-h-0 flex-1 space-y-3 text-xs sm:text-sm">
+                <div>
+                  <div className="flex justify-between gap-2"><span>Vs bulan lalu</span><b className={!prevAcc ? "text-muted-foreground" : deltaNet >= 0 ? "text-success" : "text-destructive"}>{prevAcc ? `${deltaNet >= 0 ? "+" : "−"}${rpShort(Math.abs(deltaNet))} (${pct1(deltaNetPct)})` : "belum ada data"}</b></div>
+                  <div className="mt-1 h-2.5 rounded-full bg-muted"><div style={{ width: `${prevAcc ? Math.min(100, Math.abs(deltaNetPct)) : 0}%` }} className={`h-2.5 rounded-full ${deltaNet >= 0 ? "bg-success" : "bg-destructive"}`} /></div>
+                </div>
+                <div>
+                  <div className="flex justify-between gap-2"><span>Target terkumpul</span><b className="text-success">{pct}%</b></div>
+                  <div className="mt-1 h-2.5 rounded-full bg-muted"><div style={{ width: `${Math.min(100, pct)}%` }} className="h-2.5 rounded-full bg-success transition-all duration-500 motion-reduce:transition-none" /></div>
+                  <div className="mt-0.5 text-muted-foreground">Sisa {rp(a.uncollected)}</div>
+                </div>
+                <div>
+                  <div className="flex justify-between gap-2"><span>Margin bersih</span><b>{pct1(margin)}</b></div>
+                  <div className="mt-1 h-2.5 rounded-full bg-muted"><div style={{ width: `${Math.min(100, margin)}%` }} className="h-2.5 rounded-full bg-primary transition-all duration-500 motion-reduce:transition-none" /></div>
+                </div>
+              </div>
+            </ChartCard>
+          </div>
+        </div>
+      )}
+
       {tab === 5 && (
         <div className="min-h-0 flex-1 overflow-auto rounded-lg border bg-card p-4 text-card-foreground shadow-xs">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -769,7 +946,7 @@ export default function ScannerAuditInvoicePage() {
               onClick={() => showPopup(`${h.month} · v${h.version}`, `${h.note}\n${h.rowCount} baris · kotor ${rp(h.gross)} · bersih ${rp(h.netMitra)}${h.fileName ? `\nFile: ${h.fileName}${h.fileSize ? ` (${fmtSize(h.fileSize)})` : ""}` : ""}\nOleh ${h.by || "CS"} · tersimpan di database`)}
               className="block w-full border-b py-3 text-left last:border-0"
             >
-              <b className="text-chart-1">{h.month} · v{h.version}</b>{" "}
+              <b className="text-chart-2">{h.month} · v{h.version}</b>{" "}
               <span className="text-sm text-muted-foreground">
                 {new Date(h.at).toLocaleString("id-ID")} · {h.by || "CS"} · {h.note}
               </span>

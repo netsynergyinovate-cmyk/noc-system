@@ -82,9 +82,14 @@ func reportProgress(fn ProgressFunc, pr Progress) {
 }
 
 type MonthTotal struct {
-	Month string `json:"month"`
-	Gross int64  `json:"gross"`
-	Net   int64  `json:"net"`
+	Month      string `json:"month"`
+	Gross      int64  `json:"gross"`
+	Net        int64  `json:"net"`
+	Collected  int64  `json:"collected"`
+	PPN        int64  `json:"ppn"`
+	BHPUSO     int64  `json:"bhpUso"`
+	KasirGross int64  `json:"kasirGross"`
+	RowCount   int    `json:"rowCount"`
 }
 
 // ExtractText mengambil teks dari stream PDF (FlateDecode + Tj/TJ/'/").
@@ -708,7 +713,7 @@ func (s *Store) Accumulation(ctx context.Context) ([]MonthTotal, error) {
 		if rows.Scan(&m, &b) == nil {
 			var a Audit
 			if json.Unmarshal(b, &a) == nil {
-				out = append(out, MonthTotal{m, a.Gross, a.NetMitra})
+				out = append(out, MonthTotal{Month: m, Gross: a.Gross, Net: a.NetMitra, Collected: a.Collected, PPN: a.PPN, BHPUSO: a.BHPUSO, KasirGross: a.KasirGross, RowCount: a.RowCount})
 			}
 		}
 	}

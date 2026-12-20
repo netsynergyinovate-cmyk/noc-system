@@ -45,6 +45,7 @@ import {
   type PeakWindowId,
 } from "@/lib/customer-evidence-types";
 import { IncidentDetailChart } from "./incident-detail-chart";
+import { InfoDisclosure } from "./info-disclosure";
 import {
   formatDurationCompact,
   formatWibDateTime,
@@ -152,26 +153,51 @@ export function CustomerEvidencePanel({
     Record<string, IncidentSeriesPoint[]>
   >({});
   const [copied, setCopied] = useState(false);
+  const [lastUpdatedAt, setLastUpdatedAt] = useState<Date | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
 
+  // Bukti real-time: muat ulang sendiri tiap 15 detik (tab terlihat saja),
+  // data lama tetap tampil selama memuat ulang, tanpa refresh manual.
   useEffect(() => {
     let alive = true;
-    getCustomerEvidence(customerId, range)
-      .then((data) => {
-        if (!alive) return;
-        setEvidenceState({ range, data });
-        setError(null);
-      })
-      .catch((err: unknown) => {
-        if (!alive) return;
-        setError(
-          err instanceof Error
-            ? err.message
-            : "Gagal memuat bukti keluhan pelanggan.",
-        );
-      });
-
+    let inFlight = false;
+    const load = () => {
+      if (inFlight) return;
+      inFlight = true;
+      setRefreshing(true);
+      getCustomerEvidence(customerId, range)
+        .then((data) => {
+          if (!alive) return;
+          setEvidenceState({ range, data });
+          setError(null);
+          setLastUpdatedAt(new Date());
+        })
+        .catch((err: unknown) => {
+          if (!alive) return;
+          // Gagal sesaat saat polling tidak menghapus bukti yang sudah tampil.
+          setEvidenceState((prev) => {
+            if (!prev || prev.range !== range) {
+              setError(
+                err instanceof Error
+                  ? err.message
+                  : "Gagal memuat bukti keluhan pelanggan.",
+              );
+            }
+            return prev;
+          });
+        })
+        .finally(() => {
+          inFlight = false;
+          if (alive) setRefreshing(false);
+        });
+    };
+    load();
+    const timer = setInterval(() => {
+      if (document.visibilityState === "visible") load();
+    }, 15_000);
     return () => {
       alive = false;
+      clearInterval(timer);
     };
   }, [customerId, range, reloadCount]);
 
@@ -185,11 +211,23 @@ export function CustomerEvidencePanel({
         name: customerName,
         pppoeUsername,
       });
-      await navigator.clipboard.writeText(text);
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        ta.setAttribute("readonly", "");
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        document.body.removeChild(ta);
+      }
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     } catch {
-      // Fallback
+      setCopied(false);
     }
   };
 
@@ -256,33 +294,73 @@ export function CustomerEvidencePanel({
     return filteredIncidents.slice(0, 10);
   }, [filteredIncidents, showAllIncidents]);
   return (
-    <Card id="bukti" className="scroll-mt-6">
-      <CardHeader className="flex flex-col gap-3 pb-3 sm:flex-row sm:items-center sm:justify-between">
+    <Card id="bukti" className="scroll-mt-6 gap-2 py-3 shadow-2xs">
+      <CardHeader className="flex flex-col gap-2 px-3 pb-1 sm:flex-row sm:items-start sm:justify-between sm:px-4">
         <div className="space-y-1">
-          <CardTitle className="text-base font-semibold">
+          <CardTitle className="flex flex-wrap items-center gap-2 text-sm font-semibold">
             Bukti keluhan pelanggan
+            <span
+              data-testid="evidence-live"
+              className="inline-flex items-center gap-1 rounded-full border border-success/40 bg-success/10 px-1.5 py-0.5 text-[10px] font-medium text-success"
+            >
+              <span
+                className={cn(
+                  "size-1.5 rounded-full bg-success",
+                  refreshing && "animate-pulse",
+                )}
+                aria-hidden="true"
+              />
+              Live
+              {lastUpdatedAt
+                ? ` · terakhir diperbarui ${lastUpdatedAt.toLocaleTimeString("id-ID", { hour12: false, timeZone: "Asia/Jakarta" })} WIB`
+                : " · memuat…"}
+            </span>
           </CardTitle>
-          <CardDescription>
-            Riwayat putus-nyambung dan analisis trafik jam sibuk (WIB) untuk
-            verifikasi keluhan &ldquo;ngelag&rdquo; atau
-            &ldquo;putus-putus&rdquo;.
+          <CardDescription className="text-[11px] leading-snug">
+            Riwayat putus-nyambung dan trafik jam sibuk (WIB) untuk memeriksa
+            keluhan &ldquo;ngelag&rdquo; / &ldquo;putus-putus&rdquo;. Data
+            diperbarui sendiri tiap 15 detik, tanpa refresh.{" "}
+            <InfoDisclosure>
+              Angka di sini dihitung dari catatan online/offline PPPoE
+              pelanggan di router dan arsip trafik per 5 menit di backend Go.
+              &ldquo;Gangguan nyata&rdquo; artinya putus yang terbukti trafiknya
+              berhenti, bukan sekadar kedipan sesaat. Pilih rentang 1 hari–3
+              bulan untuk melihat periode keluhan.
+            </InfoDisclosure>
           </CardDescription>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => setReloadCount((c) => c + 1)}
+            className="h-7 gap-1 px-2 text-[11px] font-medium"
+            aria-label="Muat ulang bukti sekarang"
+          >
+            <RefreshCw
+              className={cn(
+                "size-3",
+                refreshing && "animate-spin motion-reduce:animate-none",
+              )}
+              aria-hidden="true"
+            />
+            <span>Segarkan</span>
+          </Button>
           <Button
             type="button"
             variant="outline"
             size="sm"
             disabled={!evidence || loading}
             onClick={() => void handleCopy()}
-            className="h-8 gap-1.5 text-xs font-medium"
+            className="h-7 gap-1 px-2 text-[11px] font-medium"
             aria-label="Salin ringkasan bukti ke clipboard"
           >
             {copied ? (
               <>
                 <Check
-                  className="size-3.5 text-green-600 dark:text-green-400"
+                  className="size-3.5 text-success"
                   aria-hidden="true"
                 />
                 <span>Tersalin!</span>
@@ -303,12 +381,12 @@ export function CustomerEvidencePanel({
               setExpandedIncidentId(null);
             }}
           >
-            <TabsList className="grid grid-cols-5 h-8 p-0.5">
+            <TabsList className="grid grid-cols-5 h-7 p-0.5">
               {evidenceRanges.map((r) => (
                 <TabsTrigger
                   key={r.id}
                   value={r.id}
-                  className="px-2 py-1 text-xs"
+                  className="px-1.5 py-0.5 text-[11px] sm:px-2"
                 >
                   {r.label}
                 </TabsTrigger>
@@ -318,12 +396,12 @@ export function CustomerEvidencePanel({
         </div>
       </CardHeader>
 
-      <CardContent className="flex flex-col gap-5">
+      <CardContent className="flex flex-col gap-3 px-3 sm:px-4">
         {loading ? (
           <div
             role="status"
             aria-label="Memuat bukti keluhan pelanggan"
-            className="flex h-64 flex-col items-center justify-center gap-2 rounded-lg border border-border bg-muted/20 text-muted-foreground"
+            className="flex h-24 flex-col items-center justify-center gap-1.5 rounded-lg border border-border bg-muted/20 text-muted-foreground"
           >
             <RefreshCw className="size-5 animate-spin motion-reduce:animate-none" />
             <span className="text-xs">Memuat bukti keluhan pelanggan…</span>
@@ -331,7 +409,7 @@ export function CustomerEvidencePanel({
         ) : error ? (
           <div
             role="alert"
-            className="flex flex-col items-center justify-center gap-2 rounded-lg border border-destructive/30 bg-destructive/10 p-6 text-center text-xs text-destructive"
+            className="flex flex-col items-center justify-center gap-1.5 rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-center text-xs text-destructive"
           >
             <AlertCircle className="size-5" />
             <p className="font-medium">{error}</p>
@@ -354,15 +432,15 @@ export function CustomerEvidencePanel({
             {/* (a) Status Strip */}
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
               {/* Status saat ini */}
-              <div className="flex flex-col justify-between rounded-lg border border-border bg-muted/30 p-2.5">
+              <div className="flex flex-col justify-between rounded-lg border border-border bg-muted/30 p-2">
                 <span className="text-[11px] text-muted-foreground">
                   Status saat ini
                 </span>
                 <div className="mt-1 flex items-center gap-1.5 font-medium">
                   {evidence.connection.state === "up" ? (
                     <>
-                      <Wifi className="size-3.5 text-green-600 dark:text-green-400" />
-                      <span className="text-sm font-semibold text-green-700 dark:text-green-300">
+                      <Wifi className="size-3.5 text-success" />
+                      <span className="text-sm font-semibold text-success">
                         Online
                       </span>
                     </>
@@ -388,7 +466,7 @@ export function CustomerEvidencePanel({
 
               {/* Gangguan nyata (Headline) */}
               <div
-                className="flex flex-col justify-between rounded-lg border border-border bg-muted/30 p-2.5"
+                className="flex flex-col justify-between rounded-lg border border-border bg-muted/30 p-2"
                 title="Gangguan = putus-nyambung digabung jika jaraknya &le; 15 menit; terbukti = trafik berhenti selama down."
               >
                 <div className="flex items-center justify-between">
@@ -400,7 +478,7 @@ export function CustomerEvidencePanel({
                     aria-hidden="true"
                   />
                 </div>
-                <div className="mt-1 font-mono text-xl font-bold tabular-nums text-destructive">
+                <div className="mt-0.5 font-mono text-base font-bold tabular-nums text-destructive">
                   {evidence.incidentSummary.real}{" "}
                   <span className="text-xs font-normal text-muted-foreground">
                     kali
@@ -433,11 +511,11 @@ export function CustomerEvidencePanel({
               </div>
 
               {/* Total Durasi Down Nyata */}
-              <div className="flex flex-col justify-between rounded-lg border border-border bg-muted/30 p-2.5">
+              <div className="flex flex-col justify-between rounded-lg border border-border bg-muted/30 p-2">
                 <span className="text-[11px] text-muted-foreground">
                   Total durasi down
                 </span>
-                <div className="mt-1 font-mono text-base font-semibold tabular-nums text-foreground">
+                <div className="mt-0.5 font-mono text-sm font-semibold tabular-nums text-foreground">
                   {formatDurationCompact(
                     evidence.incidentSummary.realDownSeconds,
                   )}
@@ -448,11 +526,11 @@ export function CustomerEvidencePanel({
               </div>
 
               {/* Uptime */}
-              <div className="flex flex-col justify-between rounded-lg border border-border bg-muted/30 p-2.5">
+              <div className="flex flex-col justify-between rounded-lg border border-border bg-muted/30 p-2">
                 <span className="text-[11px] text-muted-foreground">
                   Uptime
                 </span>
-                <div className="mt-1 font-mono text-base font-semibold tabular-nums text-foreground">
+                <div className="mt-0.5 font-mono text-sm font-semibold tabular-nums text-foreground">
                   {evidence.connection.summary.uptimePct !== null
                     ? `${evidence.connection.summary.uptimePct.toFixed(1)}%`
                     : "–"}
@@ -463,11 +541,11 @@ export function CustomerEvidencePanel({
               </div>
 
               {/* Gangguan Massal */}
-              <div className="flex flex-col justify-between rounded-lg border border-border bg-muted/30 p-2.5">
+              <div className="flex flex-col justify-between rounded-lg border border-border bg-muted/30 p-2">
                 <span className="text-[11px] text-muted-foreground">
                   Gangguan massal
                 </span>
-                <div className="mt-1 font-mono text-base font-semibold tabular-nums text-foreground">
+                <div className="mt-0.5 font-mono text-sm font-semibold tabular-nums text-foreground">
                   {evidence.incidentSummary.realMassal}{" "}
                   <span className="text-xs font-normal text-muted-foreground">
                     kali
@@ -480,7 +558,7 @@ export function CustomerEvidencePanel({
             </div>
 
             {/* (b) Coverage notes & batasan */}
-            <div className="flex flex-col gap-1.5 rounded-lg border border-border bg-muted/20 p-3 text-xs leading-relaxed">
+            <div className="flex flex-col gap-1 rounded-lg border border-border bg-muted/20 p-2 text-[11px] leading-relaxed">
               <div className="flex items-center gap-1.5 font-medium text-foreground">
                 <Clock
                   className="size-3.5 text-muted-foreground"
@@ -503,28 +581,33 @@ export function CustomerEvidencePanel({
             {/* (c) Findings List */}
             {evidence.findings.length > 0 && (
               <div className="flex flex-col gap-2">
-                <span className="text-xs font-semibold text-foreground">
+                <span className="flex flex-wrap items-center gap-2 text-xs font-semibold text-foreground">
                   Temuan otomatis
+                  <InfoDisclosure>
+                    Kesimpulan singkat yang dihitung sistem dari data di bawah,
+                    misalnya gangguan terkumpul di jam sibuk atau ikut gangguan
+                    massal. Rinciannya ada di tabel Gangguan.
+                  </InfoDisclosure>
                 </span>
                 <div className="grid gap-2 sm:grid-cols-2">
                   {evidence.findings.map((f, idx) => (
                     <div
                       key={idx}
                       className={cn(
-                        "flex items-start gap-2 rounded-lg border p-2.5 text-xs",
+                        "flex items-start gap-1.5 rounded-lg border p-2 text-[11px]",
                         f.severity === "warn"
-                          ? "border-amber-500/30 bg-amber-500/10 text-amber-900 dark:text-amber-200"
-                          : "border-blue-500/30 bg-blue-500/10 text-blue-900 dark:text-blue-200",
+                          ? "border-warning/30 bg-warning/10 text-foreground"
+                          : "border-primary/30 bg-primary/10 text-foreground",
                       )}
                     >
                       {f.severity === "warn" ? (
                         <AlertTriangle
-                          className="size-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400"
+                          className="size-3.5 shrink-0 mt-0.5 text-warning"
                           aria-hidden="true"
                         />
                       ) : (
                         <Info
-                          className="size-4 shrink-0 mt-0.5 text-blue-600 dark:text-blue-400"
+                          className="size-3.5 shrink-0 mt-0.5 text-primary"
                           aria-hidden="true"
                         />
                       )}
@@ -538,12 +621,18 @@ export function CustomerEvidencePanel({
             {/* (g) 24-hour bar strip from hourly */}
             <div className="flex flex-col gap-2">
               <div className="flex flex-wrap items-center justify-between gap-1">
-                <span className="text-xs font-semibold text-foreground">
+                <span className="flex flex-wrap items-center gap-2 text-xs font-semibold text-foreground">
                   Pola 24 jam rata-rata (WIB)
+                  <InfoDisclosure>
+                    Tinggi batang = rata-rata kecepatan unduh pelanggan pada jam
+                    itu selama rentang terpilih. Latar bertanda = jam sibuk.
+                    Titik merah = pada jam itu pernah tercatat putus. Arahkan
+                    kursor / ketuk batang untuk angka pastinya.
+                  </InfoDisclosure>
                 </span>
                 <div className="flex items-center gap-3 text-[11px] text-muted-foreground">
                   <span className="inline-flex items-center gap-1">
-                    <span className="size-2 rounded-xs bg-[var(--chart-1)]" />
+                    <span className="size-2 rounded-xs bg-success" />
                     Unduh rata-rata
                   </span>
                   <span className="inline-flex items-center gap-1">
@@ -560,9 +649,9 @@ export function CustomerEvidencePanel({
               <div
                 role="img"
                 aria-label="Grafik batang profil trafik unduh 24 jam dan tanda down dalam WIB"
-                className="rounded-lg border border-border bg-card p-3"
+                className="rounded-lg border border-border bg-card p-2"
               >
-                <div className="grid grid-cols-24 gap-0.5 sm:gap-1 h-32 items-end">
+                <div className="grid grid-cols-24 gap-0.5 h-20 items-end sm:h-24">
                   {evidence.hourly.map((h) => {
                     const info = getHourWindowInfo(h.hour);
                     const pct =
@@ -600,8 +689,8 @@ export function CustomerEvidencePanel({
                             "w-full rounded-t-xs transition-all motion-reduce:transition-none",
                             pct > 0
                               ? info.isPeak
-                                ? "bg-[var(--chart-1)] hover:bg-[var(--chart-1)]/90"
-                                : "bg-[var(--chart-1)]/70 hover:bg-[var(--chart-1)]"
+                                ? "bg-success hover:bg-success/90"
+                                : "bg-success/70 hover:bg-success"
                               : "bg-transparent",
                           )}
                         />
@@ -627,11 +716,18 @@ export function CustomerEvidencePanel({
 
             {/* (e) 'Analisis jam sibuk' table */}
             <div className="flex flex-col gap-2">
-              <span className="text-xs font-semibold text-foreground">
+              <span className="flex flex-wrap items-center gap-2 text-xs font-semibold text-foreground">
                 Analisis jam sibuk
+                <InfoDisclosure>
+                  Perbandingan kecepatan pelanggan di tiap jam ramai. P95
+                  artinya 95% pengukuran berada di bawah angka itu, jadi lebih
+                  jujur daripada puncak sesaat. Kolom down/gangguan menunjukkan
+                  apakah keluhan memang terjadi di jam sibuk atau di luar jam
+                  sibuk.
+                </InfoDisclosure>
               </span>
-              <div className="overflow-x-auto rounded-lg border border-border">
-                <Table className="min-w-[640px] text-xs">
+              <div className="overflow-auto rounded-lg border border-border">
+                <Table className="min-w-[600px] text-[11px]">
                   <TableHeader>
                     <TableRow className="bg-muted/40 hover:bg-muted/40">
                       <TableHead className="font-medium">Jam sibuk</TableHead>
@@ -728,6 +824,15 @@ export function CustomerEvidencePanel({
                   <span className="text-xs font-semibold text-foreground">
                     Gangguan
                   </span>
+                  <InfoDisclosure>
+                    Satu baris = satu gangguan (putus berdekatan digabung).
+                    Terbukti = trafik benar-benar berhenti saat putus. Belum
+                    terverifikasi = data trafik sekitarnya belum cukup. Tidak
+                    terbukti = trafik tetap jalan, kemungkinan hanya sesi
+                    berganti. Kedipan = putus di bawah 5 menit. Massal =
+                    pelanggan lain di router sama ikut putus. Klik baris untuk
+                    grafik buktinya.
+                  </InfoDisclosure>
                   <span className="ml-2 text-[11px] text-muted-foreground">
                     {evidence.incidents.length} insiden dikelompokkan
                   </span>
@@ -802,8 +907,8 @@ export function CustomerEvidencePanel({
                 </div>
               ) : (
                 <>
-                  <div className="overflow-x-auto rounded-lg border border-border">
-                    <Table className="min-w-[800px] text-xs">
+                  <div className="max-h-80 overflow-auto rounded-lg border border-border">
+                    <Table className="min-w-[760px] text-[11px]">
                       <TableHeader>
                         <TableRow className="bg-muted/40 hover:bg-muted/40">
                           <TableHead className="w-8" />
@@ -984,7 +1089,7 @@ export function CustomerEvidencePanel({
                                   {hasAlertOnly ? (
                                     <Badge
                                       variant="outline"
-                                      className="border-amber-500/40 text-[10px] text-amber-600 dark:text-amber-400 py-0 px-1"
+                                      className="border-warning/40 text-[10px] text-warning py-0 px-1"
                                     >
                                       dari alert
                                     </Badge>
@@ -1049,11 +1154,16 @@ export function CustomerEvidencePanel({
             {/* (f) Per-day table from daily */}
             {sortedDaily.length > 0 && (
               <div className="flex flex-col gap-2">
-                <span className="text-xs font-semibold text-foreground">
+                <span className="flex flex-wrap items-center gap-2 text-xs font-semibold text-foreground">
                   Rincian harian (WIB)
+                  <InfoDisclosure>
+                    Ringkasan per tanggal: total lama putus, jumlah gangguan,
+                    dan rata-rata unduh di tiap jam sibuk. Daftar panjang
+                    digulir di dalam tabel ini, halaman tidak ikut memanjang.
+                  </InfoDisclosure>
                 </span>
-                <div className="overflow-x-auto rounded-lg border border-border">
-                  <Table className="min-w-[700px] text-xs">
+                <div className="max-h-56 overflow-auto rounded-lg border border-border">
+                  <Table className="min-w-[640px] text-[11px]">
                     <TableHeader>
                       <TableRow className="bg-muted/40 hover:bg-muted/40">
                         <TableHead className="font-medium">Tanggal</TableHead>

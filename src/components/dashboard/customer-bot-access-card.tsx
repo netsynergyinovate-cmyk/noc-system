@@ -65,15 +65,15 @@ export function CustomerBotAccessCard({
   }
 
   return (
-    <Card>
-      <CardHeader className="pb-3">
-        <CardTitle className="text-base">Bot WhatsApp</CardTitle>
+    <Card className="gap-2 py-3 shadow-2xs">
+      <CardHeader className="px-3 pb-1 sm:px-4">
+        <CardTitle className="text-sm font-semibold">Bot WhatsApp</CardTitle>
         <CardDescription>
           Pelanggan ketik DAFTAR NOMOR lalu ID <span className="font-mono">{billingId}</span>. Nomor
           pertama jadi nomor utama; nomor ke-2 &amp; ke-3 perlu IZINKAN dari nomor utama. Maks 3.
         </CardDescription>
       </CardHeader>
-      <CardContent className="flex flex-col gap-3 text-sm">
+      <CardContent className="flex flex-col gap-2 px-3 text-xs sm:px-4">
         {phones === null && !message && <p className="text-muted-foreground">Memuat…</p>}
         {phones && (
           <ul className="divide-y rounded-md border">

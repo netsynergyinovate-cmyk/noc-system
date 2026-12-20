@@ -115,7 +115,7 @@ export default async function CustomerDetailPage({
   const lastPayment = billing.payments[0];
 
   return (
-    <div className="flex w-full flex-col gap-6">
+    <div className="flex w-full flex-col gap-3">
       <div className="flex flex-col gap-2">
         <Link
           href="/app/pelanggan"
@@ -126,7 +126,7 @@ export default async function CustomerDetailPage({
         </Link>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-col gap-1">
-            <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">
+            <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">
               {detail.name}
             </h1>
             <div className="flex flex-wrap items-center gap-2">
@@ -160,13 +160,13 @@ export default async function CustomerDetailPage({
         </div>
       </div>
 
-      <div className="grid gap-4 lg:grid-cols-3">
-        <Card>
-          <CardHeader className="pb-3">
-            <CardTitle className="text-base">Layanan &amp; lokasi</CardTitle>
+      <div className="grid gap-3 lg:grid-cols-3">
+        <Card className="gap-2 py-3 shadow-2xs">
+          <CardHeader className="px-3 pb-1 sm:px-4">
+            <CardTitle className="text-sm font-semibold">Layanan &amp; lokasi</CardTitle>
           </CardHeader>
-          <CardContent>
-            <dl className="space-y-1.5 text-sm">
+          <CardContent className="px-3 sm:px-4">
+            <dl className="space-y-1 text-xs">
               <Row label="Router" value={detail.routerName ?? "—"} />
               <Row label="ODP" value={detail.odpName ?? "—"} />
               <Row label="Alamat" value={detail.address ?? "—"} />
@@ -187,14 +187,14 @@ export default async function CustomerDetailPage({
           </CardContent>
         </Card>
 
-        <Card>
-          <CardHeader className="pb-3">
-            <CardTitle className="text-base">ONU &amp; sinyal optik</CardTitle>
-            <CardDescription>Dari OLT.</CardDescription>
+        <Card className="gap-2 py-3 shadow-2xs">
+          <CardHeader className="px-3 pb-1 sm:px-4">
+            <CardTitle className="text-sm font-semibold">ONU &amp; sinyal optik</CardTitle>
+            <CardDescription className="text-[11px]">Dari OLT. Rx makin dekat 0 makin bagus; di bawah −26 dBm lemah, −30 dBm kritis.</CardDescription>
           </CardHeader>
-          <CardContent>
+          <CardContent className="px-3 sm:px-4">
             {onu ? (
-              <dl className="space-y-1.5 text-sm">
+              <dl className="space-y-1 text-xs">
                 <Row label="Rx" value={<OpticalRx dbm={onu.opticalLevel} />} />
                 <Row
                   label="Tx"
@@ -219,7 +219,7 @@ export default async function CustomerDetailPage({
                 />
               </dl>
             ) : (
-              <p className="text-sm text-muted-foreground">
+              <p className="text-xs text-muted-foreground">
                 Belum ada ONU yang dipetakan ke pelanggan ini. Petakan di
                 halaman OLT &amp; Optik.
               </p>
@@ -246,13 +246,16 @@ export default async function CustomerDetailPage({
       />
 
       <DiagnosticHistory customerId={detail.id} alerts={alerts} />
-      <div className="grid gap-4 lg:grid-cols-2">
-        <Card>
-          <CardHeader className="pb-3">
-            <CardTitle className="text-base">Billing</CardTitle>
-            <CardDescription>RunsNet, ID {billingId}.</CardDescription>
+      <div className="grid gap-3 lg:grid-cols-2">
+        <Card className="gap-2 py-3 shadow-2xs">
+          <CardHeader className="px-3 pb-1 sm:px-4">
+            <CardTitle className="text-sm font-semibold">Billing</CardTitle>
+            <CardDescription className="text-[11px]">
+              Dari RunsNet, ID {billingId}. Sisa tagihan di atas 0 berarti
+              belum lunas dan bisa kena isolir.
+            </CardDescription>
           </CardHeader>
-          <CardContent className="flex flex-col gap-3 text-sm">
+          <CardContent className="flex flex-col gap-2 px-3 text-xs sm:px-4">
             {billing.customer ? (
               <dl className="space-y-1.5">
                 <Row label="Nama di billing" value={billing.customer.name} />
@@ -290,30 +293,30 @@ export default async function CustomerDetailPage({
               </p>
             )}
             {billing.invoices.length > 0 && (
-              <div className="overflow-auto rounded-md border">
-                <table className="w-full text-left text-xs">
+              <div className="max-h-52 overflow-auto rounded-md border">
+                <table className="w-full min-w-[480px] text-left text-[11px]">
                   <caption className="sr-only">Tagihan terbaru</caption>
                   <thead className="text-muted-foreground">
                     <tr>
-                      <th scope="col" className="px-3 py-2 font-medium">
+                      <th scope="col" className="px-2 py-1.5 font-medium">
                         Periode
                       </th>
-                      <th scope="col" className="px-3 py-2 font-medium">
+                      <th scope="col" className="px-2 py-1.5 font-medium">
                         Jatuh tempo
                       </th>
                       <th
                         scope="col"
-                        className="px-3 py-2 text-right font-medium"
+                        className="px-2 py-1.5 text-right font-medium"
                       >
                         Tagihan
                       </th>
                       <th
                         scope="col"
-                        className="px-3 py-2 text-right font-medium"
+                        className="px-2 py-1.5 text-right font-medium"
                       >
                         Sisa
                       </th>
-                      <th scope="col" className="px-3 py-2 font-medium">
+                      <th scope="col" className="px-2 py-1.5 font-medium">
                         Status
                       </th>
                     </tr>
@@ -321,15 +324,15 @@ export default async function CustomerDetailPage({
                   <tbody>
                     {billing.invoices.slice(0, 6).map((inv) => (
                       <tr key={inv.invoiceCode} className="border-t">
-                        <td className="px-3 py-2">{inv.periode ?? "—"}</td>
-                        <td className="px-3 py-2">{inv.dueDate ?? "—"}</td>
-                        <td className="px-3 py-2 text-right tabular-nums">
+                        <td className="px-2 py-1.5">{inv.periode ?? "—"}</td>
+                        <td className="px-2 py-1.5">{inv.dueDate ?? "—"}</td>
+                        <td className="px-2 py-1.5 text-right tabular-nums">
                           {rupiah.format(inv.amount)}
                         </td>
-                        <td className="px-3 py-2 text-right tabular-nums">
+                        <td className="px-2 py-1.5 text-right tabular-nums">
                           {rupiah.format(inv.remainingAmount)}
                         </td>
-                        <td className="px-3 py-2">
+                        <td className="px-2 py-1.5">
                           {invoiceStatus[inv.status] ?? inv.status}
                         </td>
                       </tr>
@@ -341,22 +344,24 @@ export default async function CustomerDetailPage({
           </CardContent>
         </Card>
 
-        <Card>
-          <CardHeader className="pb-3">
-            <CardTitle className="text-base">Riwayat alert</CardTitle>
-            <CardDescription>10 alert terbaru pelanggan ini.</CardDescription>
+        <Card className="gap-2 py-3 shadow-2xs">
+          <CardHeader className="px-3 pb-1 sm:px-4">
+            <CardTitle className="text-sm font-semibold">Riwayat alert</CardTitle>
+            <CardDescription className="text-[11px]">
+              10 alert terbaru pelanggan ini, digulir di dalam kartu.
+            </CardDescription>
           </CardHeader>
-          <CardContent>
+          <CardContent className="px-3 sm:px-4">
             {alerts.length === 0 ? (
-              <p className="text-sm text-muted-foreground">
+              <p className="text-xs text-muted-foreground">
                 Belum ada alert untuk pelanggan ini.
               </p>
             ) : (
-              <ul className="divide-y text-sm">
+              <ul className="max-h-64 divide-y overflow-auto text-xs">
                 {alerts.map((a) => (
                   <li
                     key={a.id}
-                    className="flex flex-wrap items-baseline justify-between gap-2 py-2"
+                    className="flex flex-wrap items-baseline justify-between gap-2 py-1.5"
                   >
                     <span>
                       {alertKindLabel({

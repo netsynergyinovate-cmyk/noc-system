@@ -399,6 +399,7 @@ export interface GoSummaryData {
   peakAt?: number;
   avgBps?: number;
   mappedCustomers?: number;
+  series?: { at: number; rxBps: number; txBps: number }[];
 }
 
 export interface GoTopTalkerRecord {
@@ -468,10 +469,11 @@ export async function loadNetflow(
       const rawSessions = await backendGet<RawBackendNetflowSession[]>(
         "/api/v1/netflow/sessions",
         {
-          // Rentang mengikuti pilihan UI; baris adalah bucket agregat
-          // 5 menit per pelanggan/arah/lawan, bukan flow mentah.
+          // Rentang mengikuti pilihan UI; backend mengagregat per
+          // pelanggan/arah/lawan di SQL (bukan 5.000 baris bucket mentah
+          // 2,3 MB yang membuat muat awal 20 detik dan polling beku).
           range,
-          limit: 5000,
+          limit: 2000,
           ...(customerId ? { customer_id: customerId } : {}),
         },
       );

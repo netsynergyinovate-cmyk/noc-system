@@ -51,6 +51,16 @@ type SummaryData struct {
 	PeakAt             int64   `json:"peakAt"`
 	AvgBps             float64 `json:"avgBps"`
 	MappedCustomers    int64   `json:"mappedCustomers"`
+	// Series: laju per bucket 5 menit pada rentang (grafik garis); bucket
+	// berjalan memakai waktu berlalu, bukan 300 detik penuh.
+	Series []SummaryPoint `json:"series"`
+}
+
+// SummaryPoint satu titik seri bucket.
+type SummaryPoint struct {
+	At    int64   `json:"at"`
+	RxBps float64 `json:"rxBps"`
+	TxBps float64 `json:"txBps"`
 }
 
 // TopTalkerRecord mewakili pelanggan/IP pemakai terbesar.
@@ -189,10 +199,17 @@ func (r *Reader) Summary(ctx context.Context, rangeStr string, routerID string) 
 			if err := rows.Scan(&at, &rx, &tx); err != nil {
 				break
 			}
-			// Bucket agregat 5 menit (BucketSize aggregator).
-			res.CurrentRxBps = float64(rx*8) / BucketSize.Seconds()
-			res.CurrentTxBps = float64(tx*8) / BucketSize.Seconds()
+			// Bucket berjalan disimpan berkala (snapshot 15 detik):
+			// lajunya dibagi waktu berlalu bucket ini supaya angka
+			// sekarang bergerak tiap polling, bukan beku 5 menit.
+			div := BucketSize.Seconds()
+			if elapsed := float64(time.Now().Unix() - at); elapsed >= 0 && elapsed < div {
+				div = max(elapsed, 15)
+			}
+			res.CurrentRxBps = float64(rx*8) / div
+			res.CurrentTxBps = float64(tx*8) / div
 			res.CurrentAt = at
+			res.Series = append(res.Series, SummaryPoint{At: at, RxBps: res.CurrentRxBps, TxBps: res.CurrentTxBps})
 			if bps := float64((rx+tx)*8) / BucketSize.Seconds(); bps > res.PeakBps {
 				res.PeakBps = bps
 				res.PeakAt = at
@@ -451,9 +468,15 @@ func (r *Reader) Sessions(ctx context.Context, filter SessionFilter) ([]SessionR
 	d := parseRangeDuration(filter.RangeStr)
 	from := time.Now().Add(-d)
 
+	// Agregat per pelanggan/arah/lawan di SQL: baris bucket 5 menit mentah
+	// 5.000 terpotong hanya menutup ~15 menit terakhir dan payload 2,3 MB
+	// membuat muat awal/polling beku. Hasil agregat menutup seluruh
+	// rentang dengan baris jauh lebih sedikit, terbesar dulu.
 	query := `
 		SELECT
-			ns.id::text,
+			md5(COALESCE(ns.router_id::text,'') || COALESCE(ns.customer_id::text,'') ||
+				COALESCE(ns.direction,'') || ns.src_ip || ns.dst_ip ||
+				ns.src_port::text || ns.dst_port::text || ns.protocol),
 			COALESCE(ns.router_id::text, ''),
 			COALESCE(r.name, 'Router tidak dikenal'),
 			ns.customer_id::text,
@@ -465,10 +488,10 @@ func (r *Reader) Sessions(ctx context.Context, filter SessionFilter) ([]SessionR
 			ns.dst_ip,
 			ns.dst_port,
 			ns.protocol,
-			ns.bytes,
-			ns.packets,
-			ns.flows,
-			EXTRACT(EPOCH FROM ns.captured_at)::bigint,
+			SUM(ns.bytes)::bigint,
+			SUM(ns.packets)::bigint,
+			SUM(ns.flows)::bigint,
+			EXTRACT(EPOCH FROM MAX(ns.captured_at))::bigint,
 			CASE WHEN onu.pon_index IS NOT NULL THEN 'PON-' || onu.pon_index::text ELSE NULL END AS pon_port
 		FROM netflow_samples ns
 		LEFT JOIN routers r ON r.id = ns.router_id
@@ -507,7 +530,10 @@ func (r *Reader) Sessions(ctx context.Context, filter SessionFilter) ([]SessionR
 		paramIdx++
 	}
 
-	query += fmt.Sprintf(" ORDER BY ns.captured_at DESC, ns.bytes DESC LIMIT %d OFFSET %d", limit, filter.Offset)
+	query += fmt.Sprintf(` GROUP BY ns.router_id, r.name, ns.customer_id, c.name,
+		c.pppoe_username, ns.direction, ns.src_ip, ns.src_port, ns.dst_ip,
+		ns.dst_port, ns.protocol, onu.pon_index
+		ORDER BY SUM(ns.bytes) DESC LIMIT %d OFFSET %d`, limit, filter.Offset)
 
 	rows, err := r.db.Query(ctx, query, args...)
 	if err != nil {

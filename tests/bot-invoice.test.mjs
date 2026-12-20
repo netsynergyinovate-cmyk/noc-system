@@ -41,6 +41,9 @@ test("pengingat: H-3 s.d. hari jatuh tempo, sekali per nomor", () => {
   assert.equal(noticeKind(inv({ customerStatus: "Cuti" }), NOW), null, "pelanggan cuti tidak ditagih");
   assert.equal(noticeKind(inv({ customerStatus: "Terminate" }), NOW), null);
   assert.equal(noticeKind(inv({ customerStatus: "Isolir" }), NOW), "reminder");
+  assert.equal(noticeKind(inv({ customerStatus: "Isolir", dueDate: "2026-12-07" }), NOW), "reminder", "isolir lewat jatuh tempo tetap diingatkan");
+  assert.equal(noticeKind(inv({ customerStatus: "Isolir", dueDate: "2026-10-01" }), NOW), null, "isolir tempo >45 hari lalu: di luar jendela");
+  assert.match(noticeCaption(inv({ customerStatus: "Isolir", dueDate: "2026-12-07" }), "reminder", true), /Pengingat Tagihan Isolir[\s\S]*terisolir/);
   assert.equal(noticeKind(inv({ dueDate: "20/12/2026" }), NOW), null, "format tanggal asing: tidak ditebak");
 });
 

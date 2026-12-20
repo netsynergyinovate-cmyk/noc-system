@@ -400,7 +400,9 @@ export function NetflowBoard() {
     },
     [isDemoMode, filter.range, selectedCustomer?.id],
   );
-  const { state, failed, retry } = usePolled(loadFn, REFRESH_MS);
+  // Sesi agregat berat: 30 detik. KPI/grafik sekarang tetap 4 detik
+  // lewat data Go di bawah, jadi angka tidak beku.
+  const { state, failed, retry } = usePolled(loadFn, 30_000);
   const [sortValue, setSortValue] = useState(sortOptions[0].value);
   const [selected, setSelected] = useState<NetflowRecord | null>(null);
   const [infoTab, setInfoTab] = useState<(typeof NETFLOW_TABS)[number] | null>(null);
@@ -481,9 +483,10 @@ export function NetflowBoard() {
           keepList(resExp, setGoExporters);
           if (resHealth.status === "fulfilled" && resHealth.value)
             setGoHealth(resHealth.value);
-          else stale = true;
-          setGoStale(stale);
-          if (!stale) setLastUpdated(new Date());
+          // Banner basi hanya bila ringkasan gagal/kosong; daftar kosong
+          // sesaat (top/usage/exporter) bukan alasan membekukan cap waktu.
+          setGoStale(stale && !(resSum.status === "fulfilled" && resSum.value && resSum.value.totalBytes > 0));
+          if (resSum.status === "fulfilled" && resSum.value) setLastUpdated(new Date());
           const anyOk = [resSum, resTalkers, resUsage, resExp, resHealth].some(
             (r) => r.status === "fulfilled",
           );
@@ -531,8 +534,11 @@ export function NetflowBoard() {
     Boolean(filter.ponPort);
 
   const view = useMemo(() => {
-    if (!state) return null;
-    const flows = filterFlows(state.data, filter, state.now).filter(
+    // Muat awal: KPI/grafik dari ringkasan Go tampil dulu, sesi agregat
+    // menyusul; layar tidak kosong menunggu sesi selesai.
+    if (!state && !goSummary) return null;
+    const nowSec = state?.now ?? Math.floor(Date.now() / 1000);
+    const flows = filterFlows(state?.data ?? [], filter, nowSec).filter(
       (f) => !selectedCustomer || resolvedCustomerName(f) === selectedCustomer.name,
     );
     const sorted = sortFlows(flows, sort.field, sort.direction);
@@ -576,7 +582,7 @@ export function NetflowBoard() {
       top: sorted.slice(0, 30),
       allFlows: sorted,
       count: flows.length,
-      trend: buildNetflowTimeSeries(flows, filter.range, state.now),
+      trend: buildNetflowTimeSeries(flows, filter.range, nowSec),
       topTalkers:
         goTopTalkers && goTopTalkers.length > 0
           ? goTopTalkers
@@ -635,7 +641,7 @@ export function NetflowBoard() {
       exporters:
         goExporters && goExporters.length > 0
           ? goExporters.map((e) =>
-              mapGoExporterToView(e, routersList, state.now * 1000),
+              mapGoExporterToView(e, routersList, nowSec * 1000),
             )
           : isDemoMode
             ? getMockExporters(flows)
@@ -734,7 +740,20 @@ export function NetflowBoard() {
   }, [view]);
 
   const trafficWindow = useMemo(() => {
-    const now = state?.now ?? Math.floor(Date.now() / 1000);
+    const now = Math.floor(Date.now() / 1000);
+    // Seri bucket backend (termasuk bucket berjalan) = grafik garis
+    // rentang penuh; titik live 4 detik ditambah di ujung.
+    if (goSummary?.series?.length && !selectedCustomer) {
+      const rangeSec0 = { "1h": 3600, "6h": 21600, "24h": 86400, "7d": 604800 }[filter.range];
+      const pts = goSummary.series.filter((pt) => pt.at >= now - rangeSec0);
+      const times = pts.map((pt) => pt.at);
+      const rx = pts.map((pt) => pt.rxBps / 1e6);
+      const tx = pts.map((pt) => pt.txBps / 1e6);
+      times.push(now);
+      rx.push((goSummary.currentRxBps ?? goSummary.rxBps) / 1e6);
+      tx.push((goSummary.currentTxBps ?? goSummary.txBps) / 1e6);
+      return { series: { times, rx, tx }, from: now - rangeSec0, to: now };
+    }
     const rangeSec = { "1h": 3600, "6h": 21600, "24h": 86400, "7d": 604800 }[filter.range];
     const step = Math.max(60, Math.floor(rangeSec / 72));
     const from = now - rangeSec;
@@ -876,7 +895,7 @@ export function NetflowBoard() {
             </Badge>
           )}
           <span className="text-[11px]" title="Download = trafik ke pelanggan, Upload = dari pelanggan. Tab selain KPI Ringkasan dihitung dari baris bucket agregat 5 menit yang dimuat; KPI Ringkasan dari agregasi penuh backend. Volume NetFlow hanya flow pelanggan terpetakan, jadi tidak sama persis dengan counter interface uplink.">
-            Download = ke pelanggan · Upload = dari pelanggan · {state ? `${formatInteger(state.data.length)} baris bucket 5 menit rentang ${ranges.find((r) => r.value === filter.range)?.label}${state.data.length >= 5000 ? " (batas 5.000, terpotong)" : ""}` : "memuat baris…"}
+            Download = ke pelanggan · Upload = dari pelanggan · {state ? `${formatInteger(state.data.length)} baris agregat rentang ${ranges.find((r) => r.value === filter.range)?.label}${state.data.length >= 2000 ? " (2.000 terbesar)" : ""}` : "memuat baris…"}
           </span>
         </div>
       </div>
@@ -987,7 +1006,7 @@ export function NetflowBoard() {
             <div
               role="group"
               aria-label="Rentang Waktu"
-              className="col-span-2 grid h-8 min-w-0 grid-cols-4 overflow-hidden rounded-md border bg-muted/40 p-0.5 sm:col-auto sm:inline-flex sm:h-9 sm:flex-none"
+              className="col-span-2 grid h-8 w-full min-w-0 grid-cols-4 overflow-hidden rounded-md border bg-muted/40 p-0.5 sm:col-auto sm:inline-flex sm:h-9 sm:w-auto sm:flex-none"
             >
               {ranges.map((r) => (
                 <button
@@ -1166,7 +1185,7 @@ export function NetflowBoard() {
         onValueChange={(v) => setActiveTab(v as NetflowTab)}
         className="flex min-h-0 w-full flex-1 flex-col gap-2"
       >
-        <TabsList className="grid w-full max-w-full shrink-0 grid-cols-7 gap-0.5 overflow-hidden rounded-xl bg-muted/60 p-1 group-data-[orientation=horizontal]/tabs:h-auto lg:grid-cols-[repeat(13,minmax(0,1fr))]">
+        <TabsList className="grid h-auto! w-full max-w-full shrink-0 grid-cols-7 gap-0.5 overflow-visible rounded-xl bg-muted/60 p-1 lg:grid-cols-[repeat(13,minmax(0,1fr))]">
           {NETFLOW_TABS.map((t) => (
             <div key={t.value} className="relative min-w-0">
               <TabsTrigger
@@ -1197,7 +1216,7 @@ export function NetflowBoard() {
           >
             Memuat aliran NetFlow…
           </p>
-        ) : state && state.data.length === 0 ? (
+        ) : state && state.data.length === 0 && !(goSummary && goSummary.totalBytes > 0) ? (
           <Card data-testid="netflow-empty-state">
             <CardContent className="py-2">
               <TrafficEmptyState

@@ -101,10 +101,43 @@ func TestAggregatorStoreSendsOneBatch(t *testing.T) {
 	db := &recExec{}
 	a := NewAggregator(fakeIndex{netip.MustParseAddr("172.16.0.9"): "c"}, db, time.Hour, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	a.store(context.Background(), []Row{{RouterID: "r1", CustomerID: "c", Direction: "up", SrcIP: "172.16.0.9", DstIP: "1.1.1.1", Port: 53, Proto: "UDP", Bytes: 9, Packets: 1, Flows: 1, Bucket: time.Now()}})
-	if len(db.calls) != 1 || len(db.calls[0]) != 11 {
+	// DELETE bucket lama + INSERT snapshot: 2 panggilan.
+	if len(db.calls) != 2 || len(db.calls[1]) != 11 {
 		t.Fatalf("Exec = %d panggilan", len(db.calls))
 	}
-	if got := db.calls[0][6].([]string)[0]; got != "UDP" {
+	if got := db.calls[1][6].([]string)[0]; got != "UDP" {
 		t.Errorf("protokol = %q", got)
+	}
+}
+
+func TestAggregatorDownloadNatReverseAndSnapshot(t *testing.T) {
+	idx := fakeIndex{netip.MustParseAddr("172.16.15.247"): "cust-a"}
+	a := NewAggregator(idx, &recExec{}, 7*24*time.Hour, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	at := time.Date(2026, 10, 22, 15, 2, 0, 0, time.UTC)
+	a.now = func() time.Time { return at }
+	// Upload ingress PON, lalu download ingress uplink dst IP publik NAT.
+	recs := []Record{
+		rec("172.16.15.247", "142.250.0.1", 50000, 443, 100),
+		rec("142.250.0.1", "103.167.70.136", 443, 50000, 9000),
+	}
+	if err := a.HandleFlows(context.Background(), recs); err != nil {
+		t.Fatal(err)
+	}
+	if a.DownMapped() != 1 || a.Unmatched() != 0 {
+		t.Fatalf("downMapped=%d unmatched=%d", a.DownMapped(), a.Unmatched())
+	}
+	rows := a.snapshotBucket(at.Truncate(BucketSize).Unix())
+	var down *Row
+	for i := range rows {
+		if rows[i].Direction == "down" {
+			down = &rows[i]
+		}
+	}
+	if down == nil || down.Bytes != 9000 || down.DstIP != "172.16.15.247" || down.CustomerID != "cust-a" {
+		t.Fatalf("snapshot down salah: %+v", rows)
+	}
+	// Snapshot tidak mengosongkan akumulator.
+	if again := a.snapshotBucket(at.Truncate(BucketSize).Unix()); len(again) != len(rows) {
+		t.Fatalf("snapshot kedua %d baris, mau %d", len(again), len(rows))
 	}
 }

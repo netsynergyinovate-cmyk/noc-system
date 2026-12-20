@@ -70,6 +70,27 @@ type dedupKey struct {
 	last     uint32
 }
 
+// reverseKey memetakan flow download ingress uplink (dst = IP publik NAT
+// router, dstPort = port NAT) kembali ke pelanggan dari flow upload yang
+// sama: MikroTik traffic-flow hanya mengekspor paket ingress dan NAT
+// masquerade menyembunyikan IP pelanggan pada arah download, jadi tanpa
+// peta terbalik ini download tidak pernah terpetakan (timpang vs counter
+// interface). Kunci: lawan + port lawan + protokol + port asal pelanggan
+// (masquerade mempertahankan port bila bebas).
+type reverseKey struct {
+	routerID string
+	peer     netip.Addr
+	peerPort uint16
+	proto    uint8
+	custPort uint16
+}
+
+type reverseEntry struct {
+	customerID string
+	customerIP netip.Addr
+	at         int64
+}
+
 type Aggregator struct {
 	index     CustomerIndex
 	db        Execer
@@ -77,6 +98,8 @@ type Aggregator struct {
 	retention time.Duration
 	seen      map[dedupKey]int64 // dedupKey -> unix terima pertama
 	deduped   atomic.Uint64
+	reverse   map[reverseKey]reverseEntry
+	downMapped atomic.Uint64
 	now       func() time.Time
 
 	mu        sync.Mutex
@@ -85,11 +108,14 @@ type Aggregator struct {
 }
 
 func NewAggregator(index CustomerIndex, db Execer, retention time.Duration, logger *slog.Logger) *Aggregator {
-	return &Aggregator{index: index, db: db, logger: logger, retention: retention, now: time.Now, acc: map[flowKey]*flowAcc{}, seen: map[dedupKey]int64{}}
+	return &Aggregator{index: index, db: db, logger: logger, retention: retention, now: time.Now, acc: map[flowKey]*flowAcc{}, seen: map[dedupKey]int64{}, reverse: map[reverseKey]reverseEntry{}}
 }
 
 // Unmatched: flow yang tidak menyentuh IP pelanggan mana pun (dibuang).
 func (a *Aggregator) Unmatched() uint64 { return a.unmatched.Load() }
+
+// DownMapped: flow download yang terpetakan lewat peta terbalik NAT.
+func (a *Aggregator) DownMapped() uint64 { return a.downMapped.Load() }
 
 // HandleFlows memenuhi FlowSink.
 func (a *Aggregator) HandleFlows(_ context.Context, records []Record) error {
@@ -120,8 +146,23 @@ func (a *Aggregator) HandleFlows(_ context.Context, records []Record) error {
 		var customerIP netip.Addr
 		if id, ok := a.index.Lookup(r.RouterID, src); ok {
 			key.customerID, key.direction, key.peer, key.port, customerIP = id, "up", dst, r.DstPort, src
+			if len(a.reverse) > 200_000 {
+				cutoff := a.now().Unix() - 600
+				for k, e := range a.reverse {
+					if e.at < cutoff {
+						delete(a.reverse, k)
+					}
+				}
+			}
+			a.reverse[reverseKey{r.RouterID, dst, r.DstPort, r.Proto, r.SrcPort}] =
+				reverseEntry{customerID: id, customerIP: src, at: a.now().Unix()}
 		} else if id, ok := a.index.Lookup(r.RouterID, dst); ok {
 			key.customerID, key.direction, key.peer, key.port, customerIP = id, "down", src, r.SrcPort, dst
+		} else if e, ok := a.reverse[reverseKey{r.RouterID, src, r.SrcPort, r.Proto, r.DstPort}]; ok &&
+			a.now().Unix()-e.at < 600 && !dst.IsPrivate() {
+			// Download ingress uplink: dst IP publik NAT router.
+			key.customerID, key.direction, key.peer, key.port, customerIP = e.customerID, "down", src, r.SrcPort, e.customerIP
+			a.downMapped.Add(1)
 		} else {
 			a.unmatched.Add(1)
 			continue
@@ -223,6 +264,47 @@ func makeRow(bucket int64, routerID, customerID, dir, peer string, port uint16, 
 	return row
 }
 
+// snapshotBucket: baris bucket berjalan tanpa mengosongkan akumulator,
+// supaya panel rentang 1 Jam terisi sejak bucket mulai (bukan menunggu
+// bucket 5 menit selesai + flush semenit) dan angka sekarang bergerak.
+func (a *Aggregator) snapshotBucket(bucket int64) []Row {
+	a.mu.Lock()
+	type group struct{ routerID, customerID, direction string }
+	type item struct {
+		key flowKey
+		acc flowAcc
+	}
+	groups := map[group][]item{}
+	for k, v := range a.acc {
+		if k.bucket != bucket {
+			continue
+		}
+		g := group{k.routerID, k.customerID, k.direction}
+		groups[g] = append(groups[g], item{k, *v})
+	}
+	a.mu.Unlock()
+	var rows []Row
+	for g, items := range groups {
+		sort.Slice(items, func(i, j int) bool { return items[i].acc.bytes > items[j].acc.bytes })
+		var rest flowAcc
+		for i, it := range items {
+			acc := it.acc
+			if i >= TopPeers {
+				rest.customerIP = acc.customerIP
+				rest.bytes += acc.bytes
+				rest.packets += acc.packets
+				rest.flows += acc.flows
+				continue
+			}
+			rows = append(rows, makeRow(bucket, g.routerID, g.customerID, g.direction, it.key.peer.String(), it.key.port, protoName(it.key.proto), &acc))
+		}
+		if rest.flows > 0 {
+			rows = append(rows, makeRow(bucket, g.routerID, g.customerID, g.direction, "0.0.0.0", 0, "lainnya", &rest))
+		}
+	}
+	return rows
+}
+
 const netflowInsertSQL = `INSERT INTO netflow_samples
   (router_id, customer_id, direction, src_ip, dst_ip, src_port, dst_port, protocol, bytes, packets, flows, captured_at)
 SELECT r::uuid, c::uuid, d, s, t, 0, p, pr, b, LEAST(k, 2147483647)::int, f, at
@@ -234,6 +316,8 @@ FROM unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::int[
 func (a *Aggregator) Run(ctx context.Context) {
 	flush := time.NewTicker(time.Minute)
 	defer flush.Stop()
+	partial := time.NewTicker(15 * time.Second)
+	defer partial.Stop()
 	purge := time.NewTicker(time.Hour)
 	defer purge.Stop()
 	a.purge(ctx)
@@ -247,6 +331,8 @@ func (a *Aggregator) Run(ctx context.Context) {
 			a.store(done, a.takeCompleted(1<<62))
 			cancel()
 			return
+		case <-partial.C:
+			a.store(ctx, a.snapshotBucket(a.now().UTC().Truncate(BucketSize).Unix()))
 		case <-flush.C:
 			a.store(ctx, a.takeCompleted(a.now().UTC().Truncate(BucketSize).Unix()))
 		case <-purge.C:
@@ -255,8 +341,22 @@ func (a *Aggregator) Run(ctx context.Context) {
 	}
 }
 
+// store mengganti baris bucket yang sama (snapshot bucket berjalan yang
+// disimpan berkala tidak menggandakan baris saat bucket selesai).
 func (a *Aggregator) store(ctx context.Context, rows []Row) {
 	if len(rows) == 0 {
+		return
+	}
+	bucketSet := map[time.Time]struct{}{}
+	for _, r := range rows {
+		bucketSet[r.Bucket] = struct{}{}
+	}
+	buckets := make([]time.Time, 0, len(bucketSet))
+	for b := range bucketSet {
+		buckets = append(buckets, b)
+	}
+	if _, err := a.db.Exec(ctx, `DELETE FROM netflow_samples WHERE captured_at = ANY($1)`, buckets); err != nil {
+		a.logger.Warn("ganti bucket NetFlow gagal", "error", err)
 		return
 	}
 	n := len(rows)

@@ -8,6 +8,8 @@ import (
 	"bytes"
 	"compress/zlib"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -55,6 +57,9 @@ type Audit struct {
 	KasirDiff      int64     `json:"kasirDiff"`
 	FileName       string    `json:"fileName,omitempty"`
 	FileSize       int64     `json:"fileSize,omitempty"`
+	FileHash       string    `json:"fileHash,omitempty"`
+	FileStored     bool      `json:"fileStored,omitempty"`
+	Duplicate      bool      `json:"duplicate,omitempty"`
 }
 
 // Progress progres nyata impor: tahap + persen turunan tahap/baris terbaca.
@@ -515,6 +520,18 @@ func (s *Store) ensure(ctx context.Context) error {
 		note text NOT NULL DEFAULT '', by_user text NOT NULL DEFAULT '',
 		data jsonb NOT NULL, created_at timestamptz NOT NULL DEFAULT now(),
 		UNIQUE(month, version))`)
+	if err != nil {
+		return err
+	}
+	// File PDF asli tersimpan permanen di database (bytea) + metadata,
+	// bukan hanya nama/ukuran: restart/failback tidak menghilangkan file,
+	// sinkron database backup-ori membawa file yang sama.
+	_, err = s.Pool.Exec(ctx, `CREATE TABLE IF NOT EXISTS scanner_audit_files(
+		id bigserial PRIMARY KEY, month text NOT NULL, version int NOT NULL,
+		file_name text NOT NULL DEFAULT '', file_size bigint NOT NULL,
+		sha256 text NOT NULL, content bytea NOT NULL,
+		created_at timestamptz NOT NULL DEFAULT now(),
+		UNIQUE(month, sha256), UNIQUE(month, version))`)
 	return err
 }
 
@@ -523,8 +540,35 @@ func (s *Store) Save(ctx context.Context, a *Audit) error {
 }
 
 func (s *Store) SaveProgress(ctx context.Context, a *Audit, fn ProgressFunc) error {
+	return s.SavePDFProgress(ctx, a, nil, fn)
+}
+
+// SavePDFProgress menyimpan data hasil baca + file PDF asli satu transaksi.
+// Impor ulang file yang sama (month+sha256 sama) tidak membuat versi dobel:
+// audit versi yang sudah ada dikembalikan dengan Duplicate=true.
+func (s *Store) SavePDFProgress(ctx context.Context, a *Audit, pdf []byte, fn ProgressFunc) error {
 	if err := s.ensure(ctx); err != nil {
 		return err
+	}
+	if len(pdf) > 0 {
+		sum := sha256.Sum256(pdf)
+		a.FileHash = hex.EncodeToString(sum[:])
+		a.FileSize = int64(len(pdf))
+		var existing []byte
+		err := s.Pool.QueryRow(ctx, `SELECT a.data FROM scanner_audit_files f
+			JOIN scanner_audits a ON a.month=f.month AND a.version=f.version
+			WHERE f.month=$1 AND f.sha256=$2`, a.Month, a.FileHash).Scan(&existing)
+		if err == nil {
+			var old Audit
+			if json.Unmarshal(existing, &old) == nil {
+				old.Duplicate = true
+				old.FileStored = true
+				*a = old
+				reportProgress(fn, Progress{Stage: "menyimpan", Percent: 95, RowsRead: len(a.Rows),
+					Message: "File PDF sama sudah tersimpan di database, tidak didobelkan"})
+				return nil
+			}
+		}
 	}
 	var v int
 	err := s.Pool.QueryRow(ctx, `SELECT COALESCE(MAX(version),0)+1 FROM scanner_audits WHERE month=$1`, a.Month).Scan(&v)
@@ -541,10 +585,26 @@ func (s *Store) SaveProgress(ctx context.Context, a *Audit, fn ProgressFunc) err
 	Summarize(a)
 	reportProgress(fn, Progress{Stage: "menyimpan", Percent: 90, RowsRead: len(a.Rows),
 		Message: "Menyimpan hasil scanner ke database"})
+	if len(pdf) > 0 {
+		a.FileStored = true
+	}
 	b, _ := json.Marshal(a)
-	_, err = s.Pool.Exec(ctx, `INSERT INTO scanner_audits(month,version,note,by_user,data) VALUES($1,$2,$3,$4,$5)`,
-		a.Month, a.Version, a.Note, a.By, b)
-	return err
+	tx, err := s.Pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	if _, err = tx.Exec(ctx, `INSERT INTO scanner_audits(month,version,note,by_user,data) VALUES($1,$2,$3,$4,$5)`,
+		a.Month, a.Version, a.Note, a.By, b); err != nil {
+		return err
+	}
+	if len(pdf) > 0 {
+		if _, err = tx.Exec(ctx, `INSERT INTO scanner_audit_files(month,version,file_name,file_size,sha256,content)
+			VALUES($1,$2,$3,$4,$5,$6)`, a.Month, a.Version, a.FileName, a.FileSize, a.FileHash, pdf); err != nil {
+			return err
+		}
+	}
+	return tx.Commit(ctx)
 }
 
 func (s *Store) matchActive(ctx context.Context, a *Audit) {
@@ -740,7 +800,7 @@ func ImportPDF(ctx context.Context, s *Store, month, note, by string, pdf []byte
 func ImportPDFProgress(ctx context.Context, s *Store, month, note, by, fileName string, fileSize int64, pdf []byte, fn ProgressFunc) (*Audit, error) {
 	return importPDF(ctx, month, note, by, fileName, fileSize, pdf, fn,
 		func(ctx context.Context, a *Audit, fn ProgressFunc) error {
-			return s.SaveProgress(ctx, a, fn)
+			return s.SavePDFProgress(ctx, a, pdf, fn)
 		})
 }
 

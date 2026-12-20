@@ -599,9 +599,9 @@ export const anomalyKindInfo: Record<
     sources: [MIKROTIK_INTERFACE_POLLER],
   },
   optical: {
-    rule: "Rx ONU di bawah -25 dBm (bukan CCQ)",
+    rule: "Rx ONU -26 dBm atau lebih lemah (kritis bila -30 dBm atau lebih lemah, bukan CCQ)",
     explain:
-      "Memantau kekuatan daya terima optik (Rx Power) pada modem ONU/ONT pelanggan dari OLT. Nilai di bawah -25 dBm menandakan redaman kabel fiber optik terlalu tinggi dan berisiko putus permanen.",
+      "Memantau kekuatan daya terima optik (Rx Power) pada modem ONU/ONT pelanggan dari OLT. Nilai -26 dBm atau lebih lemah menandakan redaman kabel fiber optik terlalu tinggi dan berisiko putus permanen.",
     sources: [OLT_ONUS],
   },
   offline: {

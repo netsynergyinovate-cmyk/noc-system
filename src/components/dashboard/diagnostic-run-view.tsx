@@ -505,15 +505,15 @@ export function VerdictConclusion({ run }: { run: DiagnosticRunDto }) {
   const isFail = primaryFinding?.status === "fail" || isShared;
   const isWarn = primaryFinding?.status === "warn";
   const dotColor = isFail
-    ? "bg-rose-500 animate-pulse"
+    ? "bg-destructive animate-pulse"
     : isWarn
-      ? "bg-amber-500"
-      : "bg-emerald-500";
+      ? "bg-warning"
+      : "bg-success";
   const chipColor = isFail
-    ? "text-rose-500 dark:text-rose-400 bg-rose-500/10 border-rose-500/20"
+    ? "text-destructive dark:text-destructive bg-destructive/10 border-destructive/20"
     : isWarn
-      ? "text-amber-500 dark:text-amber-400 bg-amber-500/10 border-amber-500/20"
-      : "text-emerald-500 dark:text-emerald-400 bg-emerald-500/10 border-emerald-500/20";
+      ? "text-warning dark:text-warning bg-warning/10 border-warning/20"
+      : "text-success dark:text-success bg-success/10 border-success/20";
 
   const findingThresh = primaryFinding
     ? [primaryFinding.comparator, primaryFinding.threshold]
@@ -1094,7 +1094,7 @@ export function DiagnosticRunView({ runId }: { runId: string }) {
                           "font-semibold",
                           worstStatus === "fail"
                             ? "text-destructive"
-                            : "text-amber-500 dark:text-amber-400",
+                            : "text-warning dark:text-warning",
                         )}
                       >
                         {worstFinding.label}:
@@ -1119,7 +1119,7 @@ export function DiagnosticRunView({ runId }: { runId: string }) {
                       className="flex items-center gap-1 text-muted-foreground/90 truncate"
                       title={lInfo.explain}
                     >
-                      <span className="text-emerald-500 font-medium">✓</span>
+                      <span className="text-success font-medium">✓</span>
                       <span className="font-medium text-foreground/85">
                         Semua metrik dalam batas normal
                       </span>

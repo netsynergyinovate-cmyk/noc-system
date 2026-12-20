@@ -13,7 +13,6 @@ import {
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import {
   Table,
@@ -274,7 +273,7 @@ export function CustomerIncidentList() {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {filtered.map((row) => {
+                  {visibleRows.map((row) => {
                     const s = row.summary;
                     const notes = [
                       row.billingStatus?.toLowerCase().includes("terminate")
@@ -304,8 +303,8 @@ export function CustomerIncidentList() {
                                 className={cn(
                                   "size-2 rounded-full",
                                   row.isOnline
-                                    ? "bg-emerald-500 ring-2 ring-emerald-500/20"
-                                    : "bg-rose-500 ring-2 ring-rose-500/20",
+                                    ? "bg-success ring-2 ring-success/20"
+                                    : "bg-destructive ring-2 ring-destructive/20",
                                 )}
                                 title={row.isOnline ? "Online" : "Offline"}
                               />
@@ -326,7 +325,7 @@ export function CustomerIncidentList() {
                         </TableCell>
                         <TableCell className="py-2.5 text-right">
                           {s.real > 0 ? (
-                            <span className="inline-flex min-w-[24px] items-center justify-center rounded-md bg-rose-500/15 border border-rose-500/25 px-1.5 py-0.5 text-xs font-bold text-rose-500 dark:text-rose-400 tabular-nums">
+                            <span className="inline-flex min-w-[24px] items-center justify-center rounded-md bg-destructive/15 border border-destructive/25 px-1.5 py-0.5 text-xs font-bold text-destructive dark:text-destructive tabular-nums">
                               {s.real}
                             </span>
                           ) : (
@@ -341,7 +340,7 @@ export function CustomerIncidentList() {
                               className={cn(
                                 "font-semibold",
                                 s.realDownSeconds >= 3600 * 6
-                                  ? "text-amber-500 dark:text-amber-400"
+                                  ? "text-warning dark:text-warning"
                                   : "text-foreground",
                               )}
                             >
@@ -380,7 +379,7 @@ export function CustomerIncidentList() {
                               {s.realMassal > 0 && (
                                 <span
                                   title="Gangguan massal: pelanggan lain di router yang sama ikut down"
-                                  className="inline-flex items-center gap-1 rounded-full border border-rose-500/30 bg-rose-500/15 px-2 py-0.5 text-[10px] font-bold text-rose-500 dark:text-rose-400 whitespace-nowrap"
+                                  className="inline-flex items-center gap-1 rounded-full border border-destructive/30 bg-destructive/15 px-2 py-0.5 text-[10px] font-bold text-destructive dark:text-destructive whitespace-nowrap"
                                 >
                                   <span>Massal</span>
                                   <span className="tabular-nums">
@@ -415,6 +414,31 @@ export function CustomerIncidentList() {
                 </TableBody>
               </Table>
             </div>
+            {filtered.length > 15 && (
+              <div className="flex items-center justify-between pt-2 text-[11px] text-muted-foreground">
+                <span>
+                  Menampilkan {visibleRows.length} dari {filtered.length}{" "}
+                  pelanggan
+                </span>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-7 gap-1 px-2 text-[11px]"
+                  onClick={() => setShowAll((v) => !v)}
+                >
+                  {showAll ? (
+                    <>
+                      <ChevronUp className="size-3" /> Tampilkan lebih sedikit
+                    </>
+                  ) : (
+                    <>
+                      <ChevronDown className="size-3" /> Tampilkan semua
+                    </>
+                  )}
+                </Button>
+              </div>
+            )}
           </>
         )}
       </CardContent>

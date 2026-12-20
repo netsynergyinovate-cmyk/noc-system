@@ -397,12 +397,23 @@ test("menu membuka halaman anomali, yang menampilkan ringkasan, daftar, dan atur
   // Halaman terbuka di "Hari ini"; daftar 7 hari dipilih lewat tab periodenya.
   await page.getByTestId("anomaly-range-7d").click();
 
+  // Tab Daftar anomali: baris daftar dibaca di sana.
+  await page.getByTestId("anomaly-tab-daftar").click();
   const rows = page.getByTestId("anomaly-row");
   await expect(rows.first()).toBeVisible();
   const count = await rows.count();
   expect(count).toBeGreaterThan(10);
 
-  // Angka di kartu sama dengan isi daftar.
+  // Angka per jenis dari daftar, untuk dibandingkan dengan kartu Ringkasan.
+  const rowKindCounts = await rows.evaluateAll((items) =>
+    items.map((item) => ({
+      text: item.textContent ?? "",
+      active: item.getAttribute("data-active") === "true",
+    })),
+  );
+
+  // Angka di kartu sama dengan isi daftar (tab Ringkasan).
+  await page.getByTestId("anomaly-tab-ringkasan").click();
   const summary = page.getByRole("region", { name: "Ringkasan anomali" });
   await expect(summary).toContainText("Anomali aktif");
   // Kartu "Tercatat" (bukan sembarang angka sama di kartu lain, mis. Selesai).
@@ -411,9 +422,6 @@ test("menu membuka halaman anomali, yang menampilkan ringkasan, daftar, dan atur
       .locator("p", { hasText: /^Tercatat/ })
       .locator("xpath=following-sibling::p[1]"),
   ).toHaveText(String(count));
-  await expect(
-    page.getByText(`${count} anomali dalam 7 hari terakhir`),
-  ).toBeVisible();
   const activeRows = await page
     .locator("[data-testid=anomaly-row][data-active=true]")
     .count();
@@ -462,12 +470,11 @@ test("menu membuka halaman anomali, yang menampilkan ringkasan, daftar, dan atur
   for (const card of kinds) {
     const label = incidentLabels[card.kind as keyof typeof incidentLabels];
     expect(card.text).toContain(label);
-    const rowsOfKind = rows.filter({ hasText: label });
-    expect(await rowsOfKind.count(), card.kind!).toBe(card.total);
-    expect(
-      await rowsOfKind.and(page.locator("[data-active=true]")).count(),
-      card.kind!,
-    ).toBe(card.active);
+    const rowsOfKind = rowKindCounts.filter((row) => row.text.includes(label));
+    expect(rowsOfKind.length, card.kind!).toBe(card.total);
+    expect(rowsOfKind.filter((row) => row.active).length, card.kind!).toBe(
+      card.active,
+    );
     totalFromCards += card.total;
     // Yang sedang aktif ditulis dengan tingkatnya; yang normal ditulis normal.
     if (card.active > 0) expect(card.text).toMatch(/Kritis|Peringatan/);
@@ -475,10 +482,16 @@ test("menu membuka halaman anomali, yang menampilkan ringkasan, daftar, dan atur
   }
   expect(totalFromCards).toBe(count);
 
-  // Aturan deteksi ditulis untuk kelima jenis.
+  // Aturan deteksi ditulis untuk kelima jenis (tab Aturan deteksi).
+  await page.getByTestId("anomaly-tab-aturan").click();
   await expect(page.getByTestId("anomaly-rule")).toHaveCount(5);
+  // Daftar anomali di tabnya, dengan deskripsi jumlah periode.
+  await page.getByTestId("anomaly-tab-daftar").click();
   await expect(
     page.getByRole("region", { name: "Daftar anomali" }),
+  ).toBeVisible();
+  await expect(
+    page.getByText(`${count} anomali dalam 7 hari terakhir`),
   ).toBeVisible();
 
   // Kembali ke dashboard lewat menu.
@@ -496,6 +509,7 @@ test("halaman anomali muat di layar sempit dan menu ponsel menjangkaunya", async
   const bar = page.getByRole("navigation", { name: "Menu halaman" });
   await bar.getByRole("link", { name: "Deteksi Anomali" }).click();
   await expect(page).toHaveURL(/\/app\/anomali$/);
+  await page.getByTestId("anomaly-tab-daftar").click();
   await expect(page.getByTestId("anomaly-row").first()).toBeVisible();
   await expect(bar.locator("[aria-current=page]")).toHaveText(
     "Deteksi Anomali",

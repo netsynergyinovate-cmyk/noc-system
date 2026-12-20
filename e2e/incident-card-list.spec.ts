@@ -87,6 +87,7 @@ async function openAt(page: Page, t: number) {
   await signUp(page);
   await page.clock.install({ time: t * 1000 });
   await page.goto("/app/anomali");
+  await page.getByTestId("anomaly-tab-insiden").click();
   await expect(page.getByTestId("incident-summary")).toHaveAttribute(
     "data-cards",
     /\d+/,

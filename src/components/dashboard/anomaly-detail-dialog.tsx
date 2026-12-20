@@ -135,7 +135,8 @@ function DetailBody({
               ))}
             </div>
           </dd>
-          <dd>{rule.limit}</dd>
+          <dt className="text-muted-foreground">Ambang</dt>
+          <dd className="tabular-nums">{rule.limit}</dd>
           <dt className="text-muted-foreground">Mulai</dt>
           <dd className="tabular-nums">{formatAlertTime(a.startedAt, now)}</dd>
           {isActive(a) ? (

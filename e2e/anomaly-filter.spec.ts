@@ -175,6 +175,7 @@ async function openAt(page: Page, t: number) {
   await signUp(page, "Petugas Filter");
   await page.clock.install({ time: t * 1000 });
   await page.goto("/app/anomali");
+  await page.getByTestId("anomaly-tab-daftar").click();
   // Halaman terbuka di "Hari ini"; daftar 7 hari dipilih lewat tab periodenya.
   await page.getByTestId("anomaly-range-7d").click();
   await expect(page.getByTestId("anomaly-range-7d")).toHaveAttribute(

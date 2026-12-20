@@ -97,7 +97,7 @@ const REFRESH_MS = 4_000;
 const ranges: { value: FlowRange; label: string }[] = [
   { value: "1h", label: "1 Jam" },
   { value: "6h", label: "6 Jam" },
-  { value: "24h", label: "24 Jam" },
+  { value: "24h", label: "1 Hari" },
   { value: "7d", label: "7 Hari" },
 ];
 const protocols: FlowProtocol[] = ["TCP", "UDP", "ICMP"];
@@ -216,11 +216,25 @@ function CustomerCell({ name, sub }: { name: string; sub?: string }) {
 export type SiteCategory =
   | "YouTube" | "TikTok" | "Facebook" | "Instagram" | "WhatsApp"
   | "Telegram" | "X" | "Threads" | "Snapchat" | "Discord"
-  | "Gaming" | "Streaming" | "Situs 18+" | "Lainnya";
+  | "Gaming" | "Streaming" | "CDN Cache" | "Google Cloud" | "Situs 18+" | "Lainnya";
 
 const SITE_PREFIXES: { category: SiteCategory; prefixes: string[] }[] = [
-  { category: "YouTube", prefixes: ["142.250.", "172.217.", "216.58.", "74.125.", "108.177.", "209.85.", "64.233.", "66.102.", "72.14.", "173.194.", "216.239.", "64.18.", "35.191.", "130.211.", "172.253.", "216.239."] },
-  { category: "TikTok", prefixes: ["161.117.", "110.242.", "111.225.", "183.232.", "103.136."] },
+  { category: "YouTube", prefixes: ["142.250.", "142.251.", "172.217.", "216.58.", "74.125.", "108.177.", "209.85.", "64.233.", "66.102.", "72.14.", "173.194.", "216.239.", "64.18.", "35.191.", "130.211.", "172.253."] },
+  // ByteDance (71.18. AS396986) + Alibaba CDN yang dipakai TikTok.
+  { category: "TikTok", prefixes: ["71.18.", "161.117.", "110.242.", "111.225.", "183.232.", "103.136."] },
+  // WhatsApp edge Meta (57.144.0.0/14, PTR edgeray-wa-*): dicek sebelum
+  // rentang Meta umum supaya tidak tertelan Facebook.
+  { category: "WhatsApp", prefixes: ["57.144.", "57.145.", "57.146.", "57.147."] },
+  // Cache/CDN lokal & regional yang terbukti dari data live (ASN dicek
+  // Team Cymru 20 Des 2026): Java Digital (120.89.91./203.29.27.),
+  // Jala Lintas Media (203.161.21.), Edgenext (103.137.169./148.222.160./
+  // 156.251.75.), Zenlayer (64.205.204.), Akamai (23.49./23.54./23.55./
+  // 23.58./2.17.). Isi CDN bersama tidak bisa dibuktikan dari flow.
+  { category: "CDN Cache", prefixes: ["120.89.91.", "203.29.27.", "203.161.21.", "103.137.169.", "148.222.160.", "156.251.75.", "64.205.204.", "23.49.", "23.54.", "23.55.", "23.58.", "2.17."] },
+  { category: "Google Cloud", prefixes: ["34.101.", "34.160.", "35.190.", "35.191."] },
+  // ACE/Tencent (43.159./43.146. AS139341) = infrastruktur game Tencent;
+  // Roblox (128.116. AS22697).
+  { category: "Gaming", prefixes: ["43.159.", "43.146.", "128.116."] },
   { category: "Telegram", prefixes: ["149.154.16", "149.154.17", "91.108.4.", "91.108.5.", "91.108.56.", "95.161.64."] },
   { category: "X", prefixes: ["104.244.42.", "192.133.76.", "199.16.156.", "199.59.148."] },
   { category: "Discord", prefixes: ["162.159.128.", "162.159.129.", "162.159.130.", "162.159.131.", "162.159.132.", "162.159.133.", "162.159.134.", "162.159.135.", "162.159.136.", "162.159.137.", "66.22."] },
@@ -259,7 +273,7 @@ function flowSides(f: NetflowRecord): FlowSides {
     customerSub: [f.pppoeUsername, clientIp].filter(Boolean).join(" · "),
     clientIp,
     remoteIp: down ? f.srcIp : f.dstIp,
-    remotePort: down ? f.srcPort : f.dstPort,
+    remotePort: down ? (f.srcPort || f.dstPort) : f.dstPort,
     download: down ? f.bytes : 0,
     upload: down ? 0 : f.bytes,
   };
@@ -308,7 +322,7 @@ function SectionCard({ title, desc, icon: Icon, children }: { title: string; des
         </h3>
         {desc && <p className="break-words text-[11px] leading-snug text-muted-foreground">{desc}</p>}
       </CardHeader>
-      <CardContent className="min-h-0 flex-1 overflow-y-auto px-2.5">{children}</CardContent>
+      <CardContent className="min-h-0 flex-1 overflow-hidden px-2.5">{children}</CardContent>
     </Card>
   );
 }
@@ -323,10 +337,12 @@ const HP_HIDDEN_COLS = new Set([
 // Lebar kolom HP: nama/IP dapat porsi terbesar, angka cukup untuk satu
 // baris (tidak wrap di tengah). Di web kolom nama menyempit, sisanya bebas.
 const HP_COL_W: Record<string, string> = {
-  Pelanggan: "w-[40%] sm:w-[26%]", Kategori: "w-[30%] sm:w-[18%]",
+  Pelanggan: "w-[38%] sm:w-[24%]", Kategori: "w-[30%] sm:w-[16%]",
+  "Dasar Perkiraan Terbesar": "sm:w-[28%]", Sesi: "sm:w-[7%]",
+  Terakhir: "sm:w-[12%]", "Terakhir Terlihat": "sm:w-[12%]",
   Protokol: "w-[30%] sm:w-[16%]", Router: "w-[36%] sm:w-[20%]",
   "IP Tujuan": "w-[38%] sm:w-[22%]", Alasan: "w-[30%] sm:w-[24%]",
-  Temuan: "w-[34%] sm:w-[30%]", "Situs/Aplikasi": "w-[24%] sm:w-[22%]",
+  Temuan: "w-[34%] sm:w-[30%]", "Situs/Aplikasi": "w-[24%] sm:w-[21%]",
   Download: "w-[18%] sm:w-[11%]", Upload: "w-[18%] sm:w-[11%]",
   Total: "w-[19%] sm:w-[11%]", Volume: "w-[19%] sm:w-[12%]",
   Throughput: "w-[22%] sm:w-[14%]",
@@ -344,7 +360,7 @@ function SimpleTable({ head, rows, onRow, empty }: {
   const toneCls = (h: string) =>
     h === "Download" ? "text-success" : h === "Upload" ? "text-primary" : "";
   return (
-    <div className="max-h-full max-w-full overflow-y-auto overflow-x-hidden rounded-xl" tabIndex={0} role="region" aria-label="Tabel data NetFlow">
+    <div className="h-full max-h-full max-w-full overflow-y-auto overflow-x-hidden rounded-xl" tabIndex={0} role="region" aria-label="Tabel data NetFlow">
       <table className="w-full max-w-full table-fixed text-left text-sm">
         <thead className="sticky top-0 z-10 border-b bg-card text-[10px] uppercase tracking-wide text-muted-foreground sm:text-xs">
           <tr>{head.map((h, i) => (
@@ -689,7 +705,7 @@ export function NetflowBoard() {
         cur.bytes += e.f.bytes; cur.packets += e.f.packets; cur.sessions += 1;
         cur.download += e.download; cur.upload += e.upload;
         cur.last = Math.max(cur.last, e.f.endedAt);
-        if (e.f.bytes > cur.sample.bytes) cur.sample = e.f;
+        if (e.f.bytes > cur.sample.bytes) { cur.sample = e.f; cur.sub = sub; }
         map.set(key, cur);
       }
       return [...map.values()].sort((a, b) => b.bytes - a.bytes);
@@ -2121,7 +2137,7 @@ export function NetflowBoard() {
             </TabsContent>
 
             {/* TAB BARU: SITUS/APLIKASI */}
-            <TabsContent value="situs" forceMount className="data-[state=inactive]:hidden flex min-h-0 flex-1 flex-col gap-2 overflow-hidden outline-none">
+            <TabsContent value="situs" forceMount className="data-[state=inactive]:hidden grid min-h-0 flex-1 grid-rows-2 gap-2 overflow-hidden outline-none lg:grid-cols-2 lg:grid-rows-1">
               <div className="min-h-0 flex-1"><SectionCard icon={Globe} title="Situs/Aplikasi (Perkiraan dari IP Tujuan)" desc="Klasifikasi perkiraan dari prefix IP publik yang dikenal + port + nama aplikasi flow; bukan isi trafik/DPI dan bisa meleset di CDN bersama. Klik kategori/pelanggan untuk rincian.">
                 <SimpleTable empty="Belum ada sesi untuk diklasifikasikan."
                   head={["Kategori", "Dasar Perkiraan Terbesar", "Sesi", "Download", "Upload", "Total", "Terakhir"]}

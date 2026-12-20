@@ -206,7 +206,7 @@ const IncidentCardView = memo(function IncidentCardView({
         open && "lg:col-span-2",
       )}
     >
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <VariantIcon
           aria-hidden="true"
           className={cn("size-3.5 shrink-0", style.text)}
@@ -214,7 +214,7 @@ const IncidentCardView = memo(function IncidentCardView({
         <h3
           id={titleId}
           title={card.title}
-          className="min-w-0 flex-1 truncate text-xs font-semibold leading-tight text-foreground"
+          className="min-w-40 flex-1 text-xs font-semibold leading-tight text-foreground"
         >
           {card.title}
         </h3>

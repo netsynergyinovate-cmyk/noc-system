@@ -12,9 +12,8 @@ import {
 import type { IncidentVariantId } from "@/lib/dashboard/incident-variant";
 
 // Warna dan ikon tiap jenis insiden. Kelas ditulis utuh (bukan disusun dari
-// potongan) supaya Tailwind menemukannya. Tema ini hanya punya token primary,
-// destructive, warning, success, dan muted, jadi jenis lain memakai palet bawaan
-// Tailwind: gelap untuk mode terang (kontras teks kecil), terang untuk mode gelap.
+// potongan) supaya Tailwind menemukannya. Semua warna token aplikasi
+// (primary, destructive, warning, success, chart-2, muted) — tanpa biru/ungu.
 export interface IncidentVariantStyle {
   Icon: LucideIcon;
   // Garis tepi kiri kartu.
@@ -51,27 +50,27 @@ export const incidentVariantStyle: Record<
   },
   isolir: {
     Icon: Ban,
-    edge: "border-l-violet-500",
-    text: "text-violet-700 dark:text-violet-400",
+    edge: "border-l-muted-foreground",
+    text: "text-muted-foreground",
   },
   offline: {
     Icon: WifiOff,
-    edge: "border-l-sky-500",
-    text: "text-sky-700 dark:text-sky-400",
+    edge: "border-l-primary",
+    text: "text-primary",
   },
   queue: {
     Icon: Gauge,
-    edge: "border-l-blue-500",
-    text: "text-blue-700 dark:text-blue-400",
+    edge: "border-l-chart-2",
+    text: "text-chart-2",
   },
   cpu: {
     Icon: Cpu,
-    edge: "border-l-fuchsia-500",
-    text: "text-fuchsia-700 dark:text-fuchsia-400",
+    edge: "border-l-destructive",
+    text: "text-destructive",
   },
   port: {
     Icon: EthernetPort,
-    edge: "border-l-teal-500",
-    text: "text-teal-700 dark:text-teal-400",
+    edge: "border-l-warning",
+    text: "text-warning",
   },
 };

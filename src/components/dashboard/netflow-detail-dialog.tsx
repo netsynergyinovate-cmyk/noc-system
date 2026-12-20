@@ -15,6 +15,7 @@ import { formatInteger } from "@/lib/dashboard/format";
 import {
   formatBps,
   formatBytes,
+  resolveCustomerForIp,
   type NetflowRecord,
 } from "@/lib/dashboard/netflow";
 import {
@@ -62,11 +63,8 @@ export function NetflowDetailDialog({
         </DialogHeader>
         {flow && anomaly && (
           <dl className="max-h-[60vh] overflow-y-auto">
-            <Row label="ID Aliran">
-              <span className="font-mono text-xs">{flow.id}</span>
-            </Row>
             <Row label="Pelanggan">
-              <span className="font-semibold">{flow.customerName?.trim() || "Belum terpetakan"}</span>
+              <span className="font-semibold">{resolveCustomerForIp(flow.direction === "down" ? flow.dstIp : flow.srcIp)?.name?.trim() || flow.customerName?.trim() || "Belum terpetakan"}</span>
               {(flow.pppoeUsername || flow.customerId) && (
                 <span className="block break-all text-xs text-muted-foreground">
                   {[flow.pppoeUsername, flow.direction === "down" ? flow.dstIp : flow.srcIp].filter(Boolean).join(" · ")}
@@ -110,6 +108,9 @@ export function NetflowDetailDialog({
                   "Normal"
                 )}
               </span>
+            </Row>
+            <Row label="ID Aliran">
+              <span className="font-mono text-xs text-muted-foreground">{flow.id}</span>
             </Row>
           </dl>
         )}

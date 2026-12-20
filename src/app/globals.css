@@ -51,8 +51,8 @@
      latarnya sendiri (bg-success/10, bg-warning/10), bukan hanya di atas putih. */
   --success: #14773a;
   --warning: #a94d08;
-  --chart-1: #2563eb;
-  --chart-2: #d55e00;
+  --chart-1: #14773a; /* sama --success: unduh hijau */
+  --chart-2: #bb371e; /* sama --primary: unggah */
 }
 
 .dark {
@@ -69,8 +69,8 @@
   --destructive: #ff8a8a;
   --success: #4ade80;
   --warning: #fbbf24;
-  --chart-1: #60a5fa;
-  --chart-2: #fb923c;
+  --chart-1: #4ade80; /* sama --success gelap */
+  --chart-2: #fb846b; /* sama --primary gelap */
 }
 
 @layer base {

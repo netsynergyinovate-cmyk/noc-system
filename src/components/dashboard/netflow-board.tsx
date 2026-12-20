@@ -341,12 +341,12 @@ export function NetflowBoard() {
   } | null>(null);
   const routersList = storeRouters;
 
+  const [filter, setFilter] = useState<FlowFilter>(defaultFlowFilter);
   const loadFn = useCallback(
-    (now: number) => loadNetflow(now, isDemoMode),
-    [isDemoMode],
+    (now: number) => loadNetflow(now, isDemoMode, filter.range),
+    [isDemoMode, filter.range],
   );
   const { state, failed, retry } = usePolled(loadFn, REFRESH_MS);
-  const [filter, setFilter] = useState<FlowFilter>(defaultFlowFilter);
   const [sortValue, setSortValue] = useState(sortOptions[0].value);
   const [selected, setSelected] = useState<NetflowRecord | null>(null);
   const [infoTab, setInfoTab] = useState<(typeof NETFLOW_TABS)[number] | null>(null);
@@ -775,6 +775,9 @@ export function NetflowBoard() {
             {goHealth?.active
               ? `Penerima UDP 2055 Aktif (v5, v9, IPFIX) · ${formatInteger(goHealth.totalPackets)} Paket`
               : "Penerima UDP 2055 Belum Terhubung / Mode Demo"}
+          </span>
+          <span className="text-[11px]" title="Download = trafik ke pelanggan, Upload = dari pelanggan. Tab selain KPI Ringkasan dihitung dari baris bucket agregat 5 menit yang dimuat; KPI Ringkasan dari agregasi penuh backend. Volume NetFlow hanya flow pelanggan terpetakan, jadi tidak sama persis dengan counter interface uplink.">
+            Download = ke pelanggan · Upload = dari pelanggan · {state ? `${formatInteger(state.data.length)} baris bucket 5 menit rentang ${ranges.find((r) => r.value === filter.range)?.label}${state.data.length >= 5000 ? " (batas 5.000, terpotong)" : ""}` : "memuat baris…"}
           </span>
         </div>
       </div>

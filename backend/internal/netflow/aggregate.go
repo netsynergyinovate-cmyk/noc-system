@@ -53,11 +53,30 @@ type flowAcc struct {
 // shortcut: bucket memakai waktu terima, bukan waktu flow; router perlu
 // active-flow-timeout pendek (mis. 1m) supaya flow panjang tidak menumpuk
 // di satu bucket.
+// dedupKey: identitas satu flow persis. MikroTik dengan traffic-flow
+// interfaces=all mengekspor flow yang sama sekali per interface yang
+// dilewati paket (PPPoE, VLAN PON, uplink) dengan counter dan waktu
+// First/Last yang sama; tanpa dedup volume terhitung 2-3x counter
+// interface. Salinan berikutnya dalam jendela singkat dibuang.
+type dedupKey struct {
+	routerID string
+	src, dst netip.Addr
+	sport    uint16
+	dport    uint16
+	proto    uint8
+	bytes    uint64
+	packets  uint64
+	first    uint32
+	last     uint32
+}
+
 type Aggregator struct {
 	index     CustomerIndex
 	db        Execer
 	logger    *slog.Logger
 	retention time.Duration
+	seen      map[dedupKey]int64 // dedupKey -> unix terima pertama
+	deduped   atomic.Uint64
 	now       func() time.Time
 
 	mu        sync.Mutex
@@ -66,7 +85,7 @@ type Aggregator struct {
 }
 
 func NewAggregator(index CustomerIndex, db Execer, retention time.Duration, logger *slog.Logger) *Aggregator {
-	return &Aggregator{index: index, db: db, logger: logger, retention: retention, now: time.Now, acc: map[flowKey]*flowAcc{}}
+	return &Aggregator{index: index, db: db, logger: logger, retention: retention, now: time.Now, acc: map[flowKey]*flowAcc{}, seen: map[dedupKey]int64{}}
 }
 
 // Unmatched: flow yang tidak menyentuh IP pelanggan mana pun (dibuang).
@@ -77,12 +96,26 @@ func (a *Aggregator) HandleFlows(_ context.Context, records []Record) error {
 	bucket := a.now().UTC().Truncate(BucketSize).Unix()
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if len(a.seen) > 100_000 {
+		cutoff := a.now().Unix() - 180
+		for k, at := range a.seen {
+			if at < cutoff {
+				delete(a.seen, k)
+			}
+		}
+	}
 	for _, r := range records {
 		src, okSrc := netip.AddrFromSlice(r.SrcAddr.To4())
 		dst, okDst := netip.AddrFromSlice(r.DstAddr.To4())
 		if !okSrc || !okDst {
 			continue
 		}
+		dk := dedupKey{r.RouterID, src, dst, r.SrcPort, r.DstPort, r.Proto, r.Bytes, r.Pkts, r.First, r.Last}
+		if at, dup := a.seen[dk]; dup && a.now().Unix()-at < 180 {
+			a.deduped.Add(1)
+			continue
+		}
+		a.seen[dk] = a.now().Unix()
 		key := flowKey{bucket: bucket, routerID: r.RouterID, proto: r.Proto}
 		var customerIP netip.Addr
 		if id, ok := a.index.Lookup(r.RouterID, src); ok {

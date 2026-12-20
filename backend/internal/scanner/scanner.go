@@ -21,14 +21,14 @@ import (
 )
 
 type Row struct {
-	No      int    `json:"no"`
-	Kode    string `json:"kodeInvoice"`
-	ID      string `json:"idPelanggan"`
-	Nama    string `json:"nama"`
-	Tagihan int64  `json:"tagihan"`
-	DPP     int64  `json:"dpp"`
-	PPN     int64  `json:"ppn"`
-	BHPUSO  int64  `json:"bhpUso"`
+	No        int    `json:"no"`
+	Kode      string `json:"kodeInvoice"`
+	ID        string `json:"idPelanggan"`
+	Nama      string `json:"nama"`
+	Tagihan   int64  `json:"tagihan"`
+	DPP       int64  `json:"dpp"`
+	PPN       int64  `json:"ppn"`
+	BHPUSO    int64  `json:"bhpUso"`
 	Status    string `json:"status,omitempty"`
 	Terkumpul int64  `json:"terkumpul"`
 	Sisa      int64  `json:"sisa"`
@@ -53,6 +53,32 @@ type Audit struct {
 	ActiveUnbilled []string  `json:"activeUnbilled"`
 	KasirGross     int64     `json:"kasirGross"`
 	KasirDiff      int64     `json:"kasirDiff"`
+	FileName       string    `json:"fileName,omitempty"`
+	FileSize       int64     `json:"fileSize,omitempty"`
+}
+
+// Progress progres nyata impor: tahap + persen turunan tahap/baris terbaca.
+type Progress struct {
+	Stage     string `json:"stage"` // mengunggah|membaca|mencocokkan|menyimpan|selesai|gagal
+	Percent   int    `json:"percent"`
+	RowsRead  int    `json:"rowsRead"`
+	Message   string `json:"message"`
+	Streams   int    `json:"streams,omitempty"`
+	StreamsAt int    `json:"streamsDone,omitempty"`
+}
+
+type ProgressFunc func(Progress)
+
+func reportProgress(fn ProgressFunc, pr Progress) {
+	if fn != nil {
+		if pr.Percent < 0 {
+			pr.Percent = 0
+		}
+		if pr.Percent > 100 {
+			pr.Percent = 100
+		}
+		fn(pr)
+	}
 }
 
 type MonthTotal struct {
@@ -63,6 +89,21 @@ type MonthTotal struct {
 
 // ExtractText mengambil teks dari stream PDF (FlateDecode + Tj/TJ/'/").
 func ExtractText(pdf []byte) string {
+	text, _ := ExtractTextProgress(pdf, nil)
+	return text
+}
+
+// ExtractTextProgress sama seperti ExtractText, melaporkan stream selesai
+// dari total stream + baris invoice yang sudah terbaca dari teks sejauh ini.
+func ExtractTextProgress(pdf []byte, fn ProgressFunc) (string, int) {
+	total := bytes.Count(pdf, []byte("stream"))
+	// "endstream" ikut terhitung; total stream nyata kira-kira separuhnya.
+	total = (total + 1) / 2
+	if total < 1 {
+		total = 1
+	}
+	done := 0
+	rows := 0
 	var out strings.Builder
 	for {
 		i := bytes.Index(pdf, []byte("stream"))
@@ -91,11 +132,20 @@ func ExtractText(pdf []byte) string {
 		}
 		out.WriteString(textOps(data))
 		out.WriteString("\n")
+		done++
+		rows = len(ParseInvoiceText(out.String()))
+		pct := 10 + done*35/total
+		if pct > 45 {
+			pct = 45
+		}
+		reportProgress(fn, Progress{Stage: "membaca", Percent: pct, RowsRead: rows,
+			Streams: total, StreamsAt: done,
+			Message: fmt.Sprintf("Membaca isi PDF: stream %d dari %d, %d baris invoice terbaca", done, total, rows)})
 	}
 	if out.Len() == 0 {
-		return string(pdf)
+		return string(pdf), rows
 	}
-	return out.String()
+	return out.String(), rows
 }
 
 // textOps membaca operator teks PDF secara berurutan (urutan stream =
@@ -347,9 +397,10 @@ func parseMoney(s string) int64 {
 const moneyBig = `(?:Rp\.?\s*)?(\d{1,3}(?:[.,]\d{3})+|\d{5,})(?:[.,]\d{2})?`
 const moneySmall = `(?:Rp\.?\s*)?(\d{1,3}(?:[.,]\d{3})+|\d{3,})(?:[.,]\d{2})?`
 
-// Baris invoice: No KodeInvoice ID(10 digit) Nama... Tagihan DPP PPN BHP.
+// Baris invoice: No KodeInvoice ID(10-12 digit; data asli 11 digit,
+// mis. 17060001092) Nama... Tagihan DPP PPN BHP.
 // Nama multi-kata/berkurung ditampung .+? sampai 4 kolom uang berurutan.
-var reRow = regexp.MustCompile(`(?:^|\s)(\d{1,3})\s+([A-Za-z0-9][A-Za-z0-9\-/]{3,})\s+(\d{10})\s+(.+?)\s+` +
+var reRow = regexp.MustCompile(`(?:^|\s)(\d{1,3})\s+([A-Za-z0-9][A-Za-z0-9\-/]{3,})\s+(\d{10,12})\s+(.+?)\s+` +
 	moneyBig + `\s+` + moneyBig + `\s+` + moneySmall + `\s+` + moneySmall)
 
 var reMoneyInName = regexp.MustCompile(`\d{1,3}[.,]\d{3}`)
@@ -377,6 +428,12 @@ func validRow(r Row) bool {
 }
 
 func ParseInvoiceText(text string) []Row {
+	return ParseInvoiceTextProgress(text, nil)
+}
+
+// ParseInvoiceTextProgress melaporkan baris terbaca berjalan; persen
+// 45..70 diturunkan dari posisi pindai teks (nyata, bukan animasi).
+func ParseInvoiceTextProgress(text string, fn ProgressFunc) []Row {
 	text = strings.ReplaceAll(text, "\u00a0", " ")
 	var rows []Row
 	seen := map[string]bool{}
@@ -405,6 +462,12 @@ func ParseInvoiceText(text string) []Row {
 		if !seen[r.Kode] {
 			seen[r.Kode] = true
 			rows = append(rows, r)
+			pct := 45
+			if len(text) > 0 {
+				pct = 45 + (pos+loc[1])*25/len(text)
+			}
+			reportProgress(fn, Progress{Stage: "membaca", Percent: pct, RowsRead: len(rows),
+				Message: fmt.Sprintf("Membaca baris invoice: %d baris terbaca", len(rows))})
 		}
 		pos += loc[1]
 	}
@@ -451,6 +514,10 @@ func (s *Store) ensure(ctx context.Context) error {
 }
 
 func (s *Store) Save(ctx context.Context, a *Audit) error {
+	return s.SaveProgress(ctx, a, nil)
+}
+
+func (s *Store) SaveProgress(ctx context.Context, a *Audit, fn ProgressFunc) error {
 	if err := s.ensure(ctx); err != nil {
 		return err
 	}
@@ -463,8 +530,12 @@ func (s *Store) Save(ctx context.Context, a *Audit) error {
 	a.At = time.Now()
 	// Cocokkan pelanggan aktif + terkumpul dari billing existing bila ada.
 	Summarize(a)
+	reportProgress(fn, Progress{Stage: "mencocokkan", Percent: 75, RowsRead: len(a.Rows),
+		Message: fmt.Sprintf("Mencocokkan %d baris ke pelanggan aktif dan Kasir", len(a.Rows))})
 	s.matchActive(ctx, a)
 	Summarize(a)
+	reportProgress(fn, Progress{Stage: "menyimpan", Percent: 90, RowsRead: len(a.Rows),
+		Message: "Menyimpan hasil scanner ke database"})
 	b, _ := json.Marshal(a)
 	_, err = s.Pool.Exec(ctx, `INSERT INTO scanner_audits(month,version,note,by_user,data) VALUES($1,$2,$3,$4,$5)`,
 		a.Month, a.Version, a.Note, a.By, b)
@@ -507,7 +578,6 @@ func (s *Store) matchActive(ctx context.Context, a *Audit) {
 	s.enrichRows(ctx, a)
 }
 
-
 // enrichRows mengisi status terkumpul/belum per baris dari invoice Kasir
 // (runsnet_invoices): cocok kode invoice, cadangan cust_id + periode bulan.
 // Terkumpul per baris = amount - remaining_amount; status terkumpul bila
@@ -519,7 +589,10 @@ func (s *Store) enrichRows(ctx context.Context, a *Audit) {
 		codes = append(codes, r.Kode)
 		ids = append(ids, r.ID)
 	}
-	type inv struct{ amount, remaining float64; status string }
+	type inv struct {
+		amount, remaining float64
+		status            string
+	}
 	byCode := map[string]inv{}
 	byCust := map[string]inv{}
 	rows, err := s.Pool.Query(ctx, `SELECT invoice_code, cust_id, amount::float8,
@@ -642,14 +715,61 @@ func (s *Store) Accumulation(ctx context.Context) ([]MonthTotal, error) {
 	return out, nil
 }
 
-func ImportPDF(ctx context.Context, s *Store, month, note, by string, pdf []byte) (*Audit, error) {
-	rows := ParseInvoiceText(ExtractText(pdf))
-	if len(rows) == 0 {
-		return nil, fmt.Errorf("tidak ada baris invoice terbaca dari PDF")
+// ValidatePDF error terang sebelum parse: kosong / bukan PDF.
+func ValidatePDF(pdf []byte) error {
+	if len(pdf) == 0 {
+		return fmt.Errorf("File kosong, tidak ada isi PDF yang bisa dibaca. Pilih file PDF invoice CS/Admin yang benar.")
 	}
-	a := &Audit{Month: month, Note: note, By: by, Rows: rows}
-	if err := s.Save(ctx, a); err != nil {
+	if !bytes.HasPrefix(bytes.TrimSpace(pdf), []byte("%PDF-")) {
+		return fmt.Errorf("File ini bukan PDF (awal file tidak dikenali sebagai PDF). Impor PDF invoice CS/Admin, bukan foto/Excel/Word.")
+	}
+	return nil
+}
+
+func ImportPDF(ctx context.Context, s *Store, month, note, by string, pdf []byte) (*Audit, error) {
+	return ImportPDFProgress(ctx, s, month, note, by, "", int64(len(pdf)), pdf, nil)
+}
+
+// ImportPDFProgress membaca PDF dengan progres nyata per stream + baris,
+// mencocokkan Kasir/pelanggan, lalu menyimpan ke scanner_audits.
+func ImportPDFProgress(ctx context.Context, s *Store, month, note, by, fileName string, fileSize int64, pdf []byte, fn ProgressFunc) (*Audit, error) {
+	return importPDF(ctx, month, note, by, fileName, fileSize, pdf, fn,
+		func(ctx context.Context, a *Audit, fn ProgressFunc) error {
+			return s.SaveProgress(ctx, a, fn)
+		})
+}
+
+func importPDF(ctx context.Context, month, note, by, fileName string, fileSize int64, pdf []byte, fn ProgressFunc,
+	save func(context.Context, *Audit, ProgressFunc) error) (*Audit, error) {
+	if err := ValidatePDF(pdf); err != nil {
 		return nil, err
 	}
+	if fileSize <= 0 {
+		fileSize = int64(len(pdf))
+	}
+	reportProgress(fn, Progress{Stage: "membaca", Percent: 10,
+		Message: "File diterima, mulai membaca isi PDF"})
+	text, _ := ExtractTextProgress(pdf, fn)
+	rows := ParseInvoiceTextProgress(text, fn)
+	if len(rows) == 0 {
+		letters := 0
+		for _, r := range text {
+			if (r >= 'A' && r <= 'Z') || (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+				letters++
+			}
+		}
+		if letters < 40 {
+			return nil, fmt.Errorf("PDF tidak punya teks terbaca (kemungkinan hasil scan gambar/foto), OCR belum tersedia. Minta CS/Admin ekspor PDF langsung dari aplikasi/Excel, bukan scan atau foto.")
+		}
+		return nil, fmt.Errorf("Teks PDF terbaca (%d karakter) tetapi tidak ada baris invoice yang dikenali. Pastikan formatnya invoice Mitra CS/Admin: kolom No, Kode Invoice, ID Pelanggan 10-12 digit, Nama, Tagihan, DPP, PPN, BHP/USO.", letters)
+	}
+	reportProgress(fn, Progress{Stage: "membaca", Percent: 70, RowsRead: len(rows),
+		Message: fmt.Sprintf("Selesai membaca: %d baris invoice terbaca", len(rows))})
+	a := &Audit{Month: month, Note: note, By: by, Rows: rows, FileName: fileName, FileSize: fileSize}
+	if err := save(ctx, a, fn); err != nil {
+		return nil, fmt.Errorf("Hasil terbaca %d baris tetapi gagal disimpan ke database: %w", len(rows), err)
+	}
+	reportProgress(fn, Progress{Stage: "selesai", Percent: 100, RowsRead: len(rows),
+		Message: fmt.Sprintf("Selesai: %d baris tersimpan ke database sebagai versi v%d", len(rows), a.Version)})
 	return a, nil
 }

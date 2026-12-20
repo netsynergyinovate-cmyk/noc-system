@@ -1,24 +1,58 @@
 package httpapi
 
 import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"fmt"
 	"io"
 	"net/http"
+	"path/filepath"
+	"strings"
+	"sync"
 	"time"
 
 	"noc-isp/backend/internal/scanner"
 )
 
 // Scanner Audit Invoice (Go): GET /api/v1/scanner?month=YYYY-MM,
-// POST /api/v1/scanner/import (multipart: file PDF, month, note, by),
-// GET /api/v1/scanner/history?month=, GET /api/v1/scanner/accumulation.
-type ScannerAPI struct{ Store *scanner.Store }
+// POST /api/v1/scanner/import (multipart: file PDF, month, note, by,
+// filename) -> {jobId} async, GET /api/v1/scanner/import/status?id=
+// progres nyata, GET /api/v1/scanner/history?month=,
+// GET /api/v1/scanner/accumulation. Semua di belakang requireTicket
+// (tiket realtime); tanpa tiket dijawab 401 oleh guard induk.
+type ScannerAPI struct {
+	Store *scanner.Store
+	mu    sync.Mutex
+	jobs  map[string]*importJob
+}
 
-func NewScannerAPI(s *scanner.Store) *ScannerAPI { return &ScannerAPI{Store: s} }
+type importJob struct {
+	JobID     string         `json:"jobId"`
+	Stage     string         `json:"stage"`
+	Percent   int            `json:"percent"`
+	RowsRead  int            `json:"rowsRead"`
+	FileName  string         `json:"fileName"`
+	FileSize  int64          `json:"fileSize"`
+	Month     string         `json:"month"`
+	Message   string         `json:"message"`
+	Error     string         `json:"error,omitempty"`
+	Audit     *scanner.Audit `json:"audit,omitempty"`
+	UpdatedAt time.Time      `json:"updatedAt"`
+	createdAt time.Time
+}
+
+const maxScannerPDF = 20 << 20 // 20 MB
+
+func NewScannerAPI(s *scanner.Store) *ScannerAPI {
+	return &ScannerAPI{Store: s, jobs: map[string]*importJob{}}
+}
 
 func (a *ScannerAPI) register(mux *http.ServeMux) {
 	mux.Handle("GET /api/v1/scanner", readOnly(a.latest))
 	mux.Handle("GET /api/v1/scanner/history", readOnly(a.history))
 	mux.Handle("GET /api/v1/scanner/accumulation", readOnly(a.accumulation))
+	mux.Handle("GET /api/v1/scanner/import/status", readOnly(a.importStatus))
 	mux.HandleFunc("POST /api/v1/scanner/import", a.importPDF)
 }
 
@@ -57,30 +91,116 @@ func (a *ScannerAPI) accumulation(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"data": acc})
 }
 
-func (a *ScannerAPI) importPDF(w http.ResponseWriter, r *http.Request) {
-	if err := r.ParseMultipartForm(20 << 20); err != nil {
-		writeJSON(w, http.StatusBadRequest, errorResponse{Error: "multipart_invalid"})
+func (a *ScannerAPI) pruneJobsLocked() {
+	cutoff := time.Now().Add(-30 * time.Minute)
+	for id, j := range a.jobs {
+		if j.createdAt.Before(cutoff) {
+			delete(a.jobs, id)
+		}
+	}
+}
+
+func (a *ScannerAPI) importStatus(w http.ResponseWriter, r *http.Request) {
+	id := r.URL.Query().Get("id")
+	a.mu.Lock()
+	a.pruneJobsLocked()
+	j, ok := a.jobs[id]
+	var snap importJob
+	if ok {
+		snap = *j
+	}
+	a.mu.Unlock()
+	if !ok {
+		writeJSON(w, http.StatusNotFound, errorResponse{Error: "Job impor tidak ditemukan (mungkin backend baru restart). Impor ulang file PDF-nya; hasil yang sudah tersimpan tetap ada di database."})
 		return
 	}
-	f, _, err := r.FormFile("file")
+	writeJSON(w, http.StatusOK, map[string]any{"data": &snap})
+}
+
+func (a *ScannerAPI) importPDF(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, maxScannerPDF+(1<<20))
+	if err := r.ParseMultipartForm(maxScannerPDF); err != nil {
+		writeJSON(w, http.StatusRequestEntityTooLarge, errorResponse{Error: "File terlalu besar atau unggahan tidak lengkap. Maksimal PDF 20 MB; kompres/ekspor ulang PDF invoice lalu coba lagi."})
+		return
+	}
+	f, header, err := r.FormFile("file")
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, errorResponse{Error: "file_missing"})
+		writeJSON(w, http.StatusBadRequest, errorResponse{Error: "File PDF belum dipilih. Pilih file PDF invoice CS/Admin dulu."})
 		return
 	}
 	defer f.Close()
-	pdf, err := io.ReadAll(io.LimitReader(f, 20<<20))
+	pdf, err := io.ReadAll(io.LimitReader(f, maxScannerPDF+1))
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, errorResponse{Error: "file_read_failed"})
+		writeJSON(w, http.StatusBadRequest, errorResponse{Error: "File gagal dibaca saat diunggah. Coba unggah ulang."})
+		return
+	}
+	fileName := strings.TrimSpace(r.FormValue("filename"))
+	if fileName == "" && header != nil {
+		fileName = header.Filename
+	}
+	fileName = filepath.Base(fileName)
+	if len(pdf) > maxScannerPDF {
+		writeJSON(w, http.StatusRequestEntityTooLarge, errorResponse{Error: fmt.Sprintf("File %s terlalu besar (%d MB), maksimal 20 MB. Kompres/ekspor ulang PDF invoice lalu coba lagi.", fileName, len(pdf)>>20)})
+		return
+	}
+	if err := scanner.ValidatePDF(pdf); err != nil {
+		writeJSON(w, http.StatusUnprocessableEntity, errorResponse{Error: err.Error()})
 		return
 	}
 	month := r.FormValue("month")
 	if len(month) != 7 {
 		month = time.Now().Format("2006-01")
 	}
-	audit, err := scanner.ImportPDF(r.Context(), a.Store, month, r.FormValue("note"), r.FormValue("by"), pdf)
-	if err != nil {
-		writeJSON(w, http.StatusUnprocessableEntity, errorResponse{Error: err.Error()})
+	note, by := r.FormValue("note"), r.FormValue("by")
+	if by == "" {
+		by = "CS"
+	}
+
+	raw := make([]byte, 16)
+	if _, err := rand.Read(raw); err != nil {
+		writeJSON(w, http.StatusInternalServerError, errorResponse{Error: errInternal})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"data": audit})
+	job := &importJob{
+		JobID: hex.EncodeToString(raw), Stage: "mengunggah", Percent: 10,
+		FileName: fileName, FileSize: int64(len(pdf)), Month: month,
+		Message:   "File diterima server, antre dibaca",
+		UpdatedAt: time.Now(), createdAt: time.Now(),
+	}
+	a.mu.Lock()
+	if a.jobs == nil {
+		a.jobs = map[string]*importJob{}
+	}
+	a.pruneJobsLocked()
+	a.jobs[job.JobID] = job
+	a.mu.Unlock()
+
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+		defer cancel()
+		audit, err := scanner.ImportPDFProgress(ctx, a.Store, month, note, by, fileName, int64(len(pdf)), pdf,
+			func(pr scanner.Progress) {
+				a.mu.Lock()
+				job.Stage, job.Percent, job.RowsRead = pr.Stage, pr.Percent, pr.RowsRead
+				job.Message, job.UpdatedAt = pr.Message, time.Now()
+				a.mu.Unlock()
+			})
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		job.UpdatedAt = time.Now()
+		if err != nil {
+			job.Stage = "gagal"
+			job.Error = err.Error()
+			job.Message = err.Error()
+			return
+		}
+		job.Stage, job.Percent, job.RowsRead = "selesai", 100, audit.RowCount
+		job.Audit = audit
+		job.Message = fmt.Sprintf("Selesai: %d baris tersimpan ke database sebagai versi v%d", audit.RowCount, audit.Version)
+	}()
+
+	writeJSON(w, http.StatusAccepted, map[string]any{"data": map[string]any{
+		"jobId": job.JobID, "stage": job.Stage, "percent": job.Percent,
+		"fileName": job.FileName, "fileSize": job.FileSize, "month": month,
+	}})
 }

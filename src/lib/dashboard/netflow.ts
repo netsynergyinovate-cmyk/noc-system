@@ -500,10 +500,12 @@ export async function loadNetflow(
           endedAt: s.capturedAt || now,
         }));
       }
-    } catch {
-      // Jaringan backend terputus: kembalikan daftar kosong
+    } catch (err) {
+      // Gagal polling dilempar supaya usePolled mempertahankan data
+      // terakhir + indikator gagal, bukan mengosongkan layar.
+      throw err instanceof Error ? err : new Error("Gagal memuat NetFlow");
     }
-    return [];
+    throw new Error("Respons sesi NetFlow tidak valid");
   }
   return Promise.resolve(mockNetflow(now, flowRangeSeconds["7d"]));
 }

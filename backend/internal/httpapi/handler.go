@@ -115,6 +115,7 @@ type Options struct {
 	OntWeb *OntWebAPI
 	// Cpe melayani operasi CPE TR-069 via GenieACS. Kosong berarti rute tidak terdaftar.
 	Cpe *CpeAPI
+	Scanner *ScannerAPI
 	// Customers melayani data status langsung pelanggan dari GenieACS, MikroTik, dan OLT.
 	Customers *CustomersAPI
 
@@ -370,6 +371,9 @@ func NewHandler(opts Options) http.Handler {
 		}
 		if opts.Cpe != nil {
 			opts.Cpe.register(api)
+		}
+		if opts.Scanner != nil {
+			opts.Scanner.register(api)
 		}
 		if opts.Customers != nil {
 			opts.Customers.register(api)

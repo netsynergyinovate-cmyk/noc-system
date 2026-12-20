@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { Wifi } from "lucide-react";
+import { useEffect, useState, type ReactNode } from "react";
+import { Router, Wifi } from "lucide-react";
 import {
   Card,
   CardContent,
@@ -13,6 +13,8 @@ import { fetchCpeByPppoe } from "@/lib/dashboard/cpe-live";
 import type { CpeDevice } from "@/lib/dashboard/cpe";
 import type { DashboardCustomer } from "@/lib/dashboard/types";
 import { formatLastSeen } from "@/lib/dashboard/onu-status";
+import { InfoDisclosure } from "@/components/dashboard/info-disclosure";
+import { cn } from "@/lib/utils";
 import { CustomerCpeDialog } from "./customer-cpe-dialog";
 
 function Row({
@@ -21,21 +23,46 @@ function Row({
   mono,
 }: {
   label: string;
-  value: string;
+  value: ReactNode;
   mono?: boolean;
 }) {
   return (
-    <div className="flex justify-between gap-4">
-      <dt className="text-muted-foreground">{label}</dt>
-      <dd className={`text-right break-all ${mono ? "font-mono text-xs" : ""}`}>
+    <div className="flex items-baseline justify-between gap-3 border-b border-border/50 py-1 last:border-0">
+      <dt className="shrink-0 text-muted-foreground">{label}</dt>
+      <dd
+        className={cn(
+          "min-w-0 text-right font-medium break-words",
+          mono && "font-mono text-[11px] font-normal",
+        )}
+      >
         {value}
       </dd>
     </div>
   );
 }
 
+// Nilai BeaconType TR-069 dari modem diterjemahkan seperlunya:
+// "WPAand11i" artinya modem menerima WPA dan WPA2 (802.11i) sekaligus.
+function securityLabel(raw: string): string {
+  switch (raw.trim()) {
+    case "WPAand11i":
+      return "WPA/WPA2";
+    case "11i":
+      return "WPA2";
+    case "WPA":
+      return "WPA";
+    case "Basic":
+      return "WEP (lama)";
+    case "None":
+      return "tanpa sandi";
+    default:
+      return raw.trim() || "belum terbaca";
+  }
+}
+
 // Modem pelanggan dari GenieACS (dicocokkan lewat username PPPoE): Wi-Fi,
-// perangkat terhubung, dan info modem. Ganti Wi-Fi/reboot lewat dialog CPE.
+// perangkat terhubung, dan info modem. Diperbarui sendiri tiap 15 detik.
+// Ganti Wi-Fi/reboot lewat dialog CPE (ikon pengaturan di kanan atas).
 export function CustomerCpeSummary({
   customer,
 }: {
@@ -44,15 +71,38 @@ export function CustomerCpeSummary({
   const [state, setState] = useState<
     { device: CpeDevice | null } | "loading" | "failed"
   >("loading");
+  const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
 
   useEffect(() => {
     let alive = true;
-    fetchCpeByPppoe(customer.pppoeUsername).then(
-      (device) => alive && setState({ device }),
-      () => alive && setState("failed"),
-    );
+    let inFlight = false;
+    const load = () => {
+      if (inFlight) return;
+      inFlight = true;
+      setRefreshing(true);
+      fetchCpeByPppoe(customer.pppoeUsername).then(
+        (device) => {
+          if (!alive) return;
+          setState({ device });
+          setUpdatedAt(new Date());
+        },
+        () => {
+          // Data lama tetap tampil bila muat ulang gagal sesaat.
+          if (alive) setState((prev) => (prev === "loading" ? "failed" : prev));
+        },
+      ).finally(() => {
+        inFlight = false;
+        if (alive) setRefreshing(false);
+      });
+    };
+    load();
+    const timer = setInterval(() => {
+      if (document.visibilityState === "visible") load();
+    }, 15_000);
     return () => {
       alive = false;
+      clearInterval(timer);
     };
   }, [customer.pppoeUsername]);
 
@@ -60,15 +110,48 @@ export function CustomerCpeSummary({
   const activeHosts = cpe?.hosts.filter((h) => h.active) ?? [];
 
   return (
-    <Card className="gap-2 py-3 shadow-2xs">
-      <CardHeader className="flex-row items-start justify-between gap-2 px-3 pb-1 sm:px-4">
-        <div className="flex flex-col gap-1.5">
-          <CardTitle className="text-sm font-semibold">Modem (CPE) &amp; Wi-Fi</CardTitle>
-          <CardDescription className="text-[11px]">Dari GenieACS (TR-069): modem, Wi-Fi, dan perangkat terhubung.</CardDescription>
+    <Card data-testid="modem-card" className="gap-1.5 py-2.5 shadow-2xs">
+      <CardHeader className="flex flex-row items-start justify-between gap-2 px-3 pb-0">
+        <div className="flex min-w-0 flex-1 flex-col gap-1">
+          <CardTitle className="flex flex-wrap items-center gap-2 text-[13px] font-semibold">
+            <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-primary/10 text-primary">
+              <Router className="size-3.5" aria-hidden="true" />
+            </span>
+            Modem (CPE) &amp; Wi-Fi
+            <span
+              data-testid="modem-live"
+              className="inline-flex items-center gap-1 rounded-full border border-success/40 bg-success/10 px-1.5 py-0.5 text-[10px] font-medium text-success"
+            >
+              <span
+                className={cn(
+                  "size-1.5 rounded-full bg-success",
+                  refreshing && "animate-pulse",
+                )}
+                aria-hidden="true"
+              />
+              Live
+              {updatedAt
+                ? ` · ${updatedAt.toLocaleTimeString("id-ID", { hour12: false, timeZone: "Asia/Jakarta" })} WIB`
+                : " · memuat…"}
+            </span>
+          </CardTitle>
+          <CardDescription className="text-[11px] leading-snug">
+            Dari GenieACS (TR-069), diperbarui sendiri tiap 15 detik. Ikon
+            pengaturan di kanan untuk ganti Wi-Fi/reboot.{" "}
+            <InfoDisclosure>
+              Data ini laporan terakhir modem ke GenieACS, bukan bacaan
+              langsung detik ini: modem melapor berkala lewat TR-069, jamnya
+              di baris &ldquo;Inform terakhir&rdquo;. Makin baru jam itu,
+              makin segar datanya. Kanal &ldquo;belum terbaca&rdquo; berarti
+              modem tidak melaporkan nomor kanal Wi-Fi-nya. WPA/WPA2 adalah
+              jenis pengaman sandi Wi-Fi. Uptime adalah lama modem menyala
+              tanpa restart. IP WAN adalah alamat modem di jaringan kami.
+            </InfoDisclosure>
+          </CardDescription>
         </div>
         <CustomerCpeDialog customer={customer} />
       </CardHeader>
-      <CardContent className="flex flex-col gap-2 px-3 text-xs sm:px-4">
+      <CardContent className="flex flex-col gap-1.5 px-3 text-xs leading-4">
         {state === "loading" && (
           <p role="status" className="text-muted-foreground">
             Memuat data modem…
@@ -87,44 +170,74 @@ export function CustomerCpeSummary({
         )}
         {cpe && (
           <>
-            <div className="flex items-center gap-3 rounded-md border p-3">
-              <Wifi
-                className="size-5 shrink-0 text-primary"
-                aria-hidden="true"
-              />
+            <div className="flex items-center gap-2.5 rounded-md border bg-muted/40 px-2.5 py-2">
+              <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-primary/10 text-primary">
+                <Wifi className="size-4" aria-hidden="true" />
+              </span>
               <div className="min-w-0">
-                <div className="truncate font-semibold">
-                  {cpe.wifi.ssid || "—"}
+                <div className="truncate text-[13px] font-semibold">
+                  {cpe.wifi.ssid || "SSID belum terbaca"}
                 </div>
-                <div className="text-xs text-muted-foreground">
+                <div className="text-[11px] leading-snug text-muted-foreground">
                   {cpe.wifi.enabled ? "Aktif" : "Mati"} ·{" "}
-                  {cpe.wifi.radioFrequency} · kanal {cpe.wifi.channel || "—"} ·{" "}
-                  {cpe.wifi.security || "—"} · {cpe.wifi.clientCount} klien
+                  {cpe.wifi.radioFrequency} ·{" "}
+                  {cpe.wifi.channel
+                    ? `kanal ${cpe.wifi.channel}`
+                    : "kanal belum terbaca"}{" "}
+                  ·{" "}
+                  <span title={`Nilai asli dari modem: ${cpe.wifi.security || "—"}`}>
+                    {securityLabel(cpe.wifi.security)}
+                  </span>{" "}
+                  · {cpe.wifi.clientCount} klien Wi-Fi
                 </div>
               </div>
             </div>
-            <dl className="space-y-1.5">
+            <dl>
               <Row
                 label="Status modem"
-                value={cpe.isOnline ? "Online" : "Offline"}
+                value={
+                  <span className="inline-flex items-center gap-1.5">
+                    <span
+                      className={cn(
+                        "size-1.5 rounded-full",
+                        cpe.isOnline ? "bg-success" : "bg-destructive",
+                      )}
+                      aria-hidden="true"
+                    />
+                    {cpe.isOnline ? "Online" : "Offline"}
+                  </span>
+                }
               />
               <Row
                 label="Model"
                 value={
-                  [cpe.manufacturer, cpe.model].filter(Boolean).join(" ") || "—"
+                  [cpe.manufacturer, cpe.model].filter(Boolean).join(" ") ||
+                  "belum terbaca"
                 }
               />
-              <Row label="Serial Number" value={cpe.serialNumber || "—"} mono />
-              <Row label="Firmware" value={cpe.softwareVersion || "—"} />
-              <Row label="Uptime" value={cpe.uptimeText || "—"} />
-              <Row label="IP WAN" value={cpe.wanIp || "—"} mono />
+              <Row
+                label="Serial Number"
+                value={cpe.serialNumber || "belum terbaca"}
+                mono={Boolean(cpe.serialNumber)}
+              />
+              <Row label="Firmware" value={cpe.softwareVersion || "belum terbaca"} />
+              <Row label="Uptime" value={cpe.uptimeText || "belum terbaca"} />
+              <Row
+                label="IP WAN"
+                value={cpe.wanIp || "belum terbaca"}
+                mono={Boolean(cpe.wanIp)}
+              />
               <Row
                 label="Inform terakhir"
-                value={formatLastSeen(cpe.lastInformAt)}
+                value={
+                  <span className="text-[11px]">
+                    {formatLastSeen(cpe.lastInformAt)}
+                  </span>
+                }
               />
             </dl>
             <div>
-              <div className="mb-1 text-xs font-medium text-muted-foreground">
+              <div className="mb-0.5 text-[11px] font-medium text-muted-foreground">
                 Perangkat terhubung ({activeHosts.length} aktif saat ini)
               </div>
               {activeHosts.length === 0 ? (
@@ -132,14 +245,16 @@ export function CustomerCpeSummary({
                   Tidak ada perangkat yang sedang terhubung saat ini.
                 </p>
               ) : (
-                <ul className="max-h-40 space-y-1 overflow-auto">
+                <ul className="max-h-28 divide-y divide-border/50 overflow-auto pr-1">
                   {activeHosts.map((h) => (
                     <li
                       key={h.mac}
-                      className="flex justify-between gap-3 text-xs"
+                      className="flex items-baseline justify-between gap-3 py-1 text-[11px]"
                     >
-                      <span>{h.hostname || h.mac}</span>
-                      <span className="font-mono text-muted-foreground">
+                      <span className="min-w-0 truncate font-medium">
+                        {h.hostname || h.mac}
+                      </span>
+                      <span className="shrink-0 font-mono text-muted-foreground">
                         {h.ip || "—"}
                       </span>
                     </li>

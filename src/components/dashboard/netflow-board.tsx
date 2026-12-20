@@ -883,7 +883,7 @@ export function NetflowBoard() {
   const curTxBps = selectedCustomer ? view?.directional.txBps ?? 0 : goSummary?.currentTxBps ?? view?.directional.txBps ?? 0;
 
   return (
-    <div className="flex h-[calc(100dvh-13rem)] w-full min-w-0 max-w-full flex-col gap-1.5 overflow-x-clip overflow-y-hidden max-sm:h-[calc(100dvh-10rem)]">
+    <div className="flex min-h-0 w-full min-w-0 max-w-full flex-1 flex-col gap-1.5 overflow-x-clip overflow-y-hidden">
       {/* Top Banner Notice & Receiver Status */}
       <div className="flex min-w-0 max-w-full shrink-0 flex-wrap items-center gap-x-2 gap-y-0.5">
         {isDemoMode && (

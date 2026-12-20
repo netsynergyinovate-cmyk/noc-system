@@ -261,6 +261,10 @@ func TestNetflowQueryEndpointsAcceptAllowedParams(t *testing.T) {
 		{"/api/v1/netflow/top-talkers?range=1h&limit=10", http.StatusOK},
 		{"/api/v1/netflow/customers/usage?range=30d&limit=50", http.StatusOK},
 		{"/api/v1/netflow/sessions?range=7d&limit=200", http.StatusOK},
+		// Kontrak frontend loadNetflow: limit=5000 wajib diterima,
+		// di atas itu tetap ditolak.
+		{"/api/v1/netflow/sessions?range=24h&limit=5000", http.StatusOK},
+		{"/api/v1/netflow/sessions?range=24h&limit=5001", http.StatusBadRequest},
 		{"/api/v1/netflow/sessions?unknown_param=foo", http.StatusBadRequest},
 	}
 

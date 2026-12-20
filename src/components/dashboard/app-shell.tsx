@@ -89,14 +89,14 @@ export function AppShell({
         </div>
       </aside>
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex flex-wrap items-center justify-between gap-3 border-b bg-card px-4 py-3 lg:hidden">
-          <div className="flex items-center gap-2">
+        <header className="flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1.5 border-b bg-card px-3 py-2 sm:px-4 sm:py-3 lg:hidden">
+          <div className="flex min-w-0 items-center gap-2">
             <NocBrand />
             <span className="font-mono text-[10px] text-muted-foreground/80 font-medium px-1.5 py-0.5 rounded border border-border/60 bg-muted/30">
               v{appVersion}
             </span>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex min-w-0 flex-wrap items-center justify-end gap-1.5 sm:gap-2">
             <ConfigurationStatusBadge incomplete={locked} />
             <ThemeToggle />
             <AlertSoundToggle />
@@ -121,7 +121,7 @@ export function AppShell({
         </header>
         <main
           id="main-content"
-          className="flex-1 px-4 py-5 sm:px-6 lg:px-6 lg:py-6"
+          className="min-w-0 flex-1 px-3 py-2.5 sm:px-6 sm:py-5 lg:px-6 lg:py-6"
         >
           {children}
         </main>

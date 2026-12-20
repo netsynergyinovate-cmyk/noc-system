@@ -146,7 +146,7 @@ const sortOptions: { value: string; label: string; sort: FlowSortOption }[] = [
 ];
 
 const selectClass =
-  "h-9 rounded-md border bg-background px-2.5 text-xs sm:text-sm focus-visible:outline-2 focus-visible:outline-ring";
+  "h-9 min-w-0 max-w-full rounded-md border bg-background px-2 text-xs sm:px-2.5 sm:text-sm focus-visible:outline-2 focus-visible:outline-ring";
 
 type NetflowTab =
   | "ringkasan" | "flow" | "pelanggan" | "situs" | "protokol" | "router"
@@ -184,8 +184,8 @@ function Kpi({
       <CardHeader className={`px-2.5 pb-0 text-[11px] font-semibold ${tone}`}>
         <span className="flex items-center gap-1 break-words">{label}</span>
       </CardHeader>
-      <CardContent className="space-y-0 px-2.5">
-        <div className="break-words text-sm font-bold leading-tight tracking-tight tabular-nums sm:text-base" title={value}>
+      <CardContent className="space-y-0 px-2 sm:px-2.5">
+        <div className="break-words text-[13px] font-bold leading-tight tracking-tight tabular-nums sm:text-base" title={value}>
           {value}
         </div>
         {sub && (
@@ -768,13 +768,13 @@ export function NetflowBoard() {
             nyata di Fase 5
           </Badge>
         )}
-        <div className="flex items-center gap-2 text-xs text-muted-foreground">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
           <span
             className={`inline-flex size-2 rounded-full ${
               goHealth?.active ? "bg-success" : "bg-warning"
             }`}
           />
-          <span>
+          <span className="min-w-0 break-words">
             {goHealth?.active
               ? `Penerima UDP 2055 Aktif (v5, v9, IPFIX) · ${formatInteger(goHealth.totalPackets)} Paket`
               : "Penerima UDP 2055 Belum Terhubung / Mode Demo"}
@@ -894,7 +894,7 @@ export function NetflowBoard() {
             <div
               role="group"
               aria-label="Rentang Waktu"
-              className="inline-flex h-9 overflow-hidden rounded-md border bg-muted/40 p-0.5"
+              className="inline-flex h-9 shrink-0 overflow-hidden rounded-md border bg-muted/40 p-0.5"
             >
               {ranges.map((r) => (
                 <button
@@ -902,7 +902,7 @@ export function NetflowBoard() {
                   type="button"
                   aria-pressed={filter.range === r.value}
                   onClick={() => set({ range: r.value })}
-                  className="rounded-sm px-2.5 text-xs font-medium transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-xs"
+                  className="rounded-sm px-2 text-xs font-medium transition-colors sm:px-2.5 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-xs"
                 >
                   {r.label}
                 </button>
@@ -911,10 +911,11 @@ export function NetflowBoard() {
 
             {/* Router Select */}
             <select
-              className={selectClass}
+              className={`${selectClass} min-w-0 flex-1 basis-24 sm:flex-none sm:basis-auto`}
               value={filter.routerId ?? ""}
               onChange={(e) => set({ routerId: e.target.value || null })}
               aria-label="Saring menurut Router"
+              title="Saring menurut Router"
             >
               <option value="">Semua router</option>
               {routersList.map((r: { id: string; name: string }) => (
@@ -926,7 +927,7 @@ export function NetflowBoard() {
 
             {/* Protocol Select */}
             <select
-              className={selectClass}
+              className={`${selectClass} min-w-0 flex-1 basis-24 sm:flex-none sm:basis-auto`}
               value={filter.protocol ?? ""}
               onChange={(e) =>
                 set({
@@ -934,6 +935,7 @@ export function NetflowBoard() {
                 })
               }
               aria-label="Saring menurut Protokol"
+              title="Saring menurut Protokol"
             >
               <option value="">Semua protokol</option>
               {protocols.map((p) => (
@@ -945,11 +947,12 @@ export function NetflowBoard() {
 
             {/* Sort Select */}
             <select
-              className={selectClass}
+              className={`${selectClass} min-w-0 flex-1 basis-24 sm:flex-none sm:basis-auto`}
               data-testid="netflow-sort-select"
               value={sortValue}
               onChange={(e) => setSortValue(e.target.value)}
               aria-label="Urutkan aliran trafik"
+              title="Urutkan aliran trafik"
             >
               {sortOptions.map((o) => (
                 <option key={o.value} value={o.value}>
@@ -963,7 +966,7 @@ export function NetflowBoard() {
               type="button"
               variant="outline"
               size="sm"
-              className="h-9 gap-1.5 text-xs"
+              className="h-9 min-w-0 flex-1 basis-24 gap-1.5 px-2 text-xs sm:flex-none sm:basis-auto"
               onClick={() => setShowAdvanced((v) => !v)}
             >
               <Filter className="size-3.5" />
@@ -976,7 +979,7 @@ export function NetflowBoard() {
                 type="button"
                 variant="ghost"
                 size="sm"
-                className="h-9 text-xs text-muted-foreground hover:text-foreground"
+                className="h-9 px-2 text-xs text-muted-foreground hover:text-foreground"
                 onClick={() =>
                   setFilter((current) => ({
                     ...defaultFlowFilter,
@@ -1014,11 +1017,11 @@ export function NetflowBoard() {
                 </select>
               </label>
 
-              <label className="flex items-center gap-1.5">
+              <label className="flex min-w-0 flex-1 basis-32 flex-col items-stretch gap-1 sm:flex-none sm:basis-auto sm:flex-row sm:items-center sm:gap-1.5">
                 <span className="text-muted-foreground">IP Pelanggan:</span>
                 <input
                   type="text"
-                  className={selectClass}
+                  className={`${selectClass} w-full sm:w-auto`}
                   placeholder="Mis. 10.10.x.x"
                   aria-label="IP Pelanggan atau IP Asal"
                   autoComplete="off"
@@ -1027,12 +1030,12 @@ export function NetflowBoard() {
                 />
               </label>
 
-              <label className="flex items-center gap-1.5">
+              <label className="flex min-w-0 flex-1 basis-32 flex-col items-stretch gap-1 sm:flex-none sm:basis-auto sm:flex-row sm:items-center sm:gap-1.5">
                 <span className="text-muted-foreground">Port Tujuan:</span>
                 <input
                   type="text"
                   inputMode="numeric"
-                  className={selectClass}
+                  className={`${selectClass} w-full sm:w-auto`}
                   placeholder="Mis. 443, 80, 53"
                   aria-label="Port Tujuan"
                   autoComplete="off"
@@ -1746,7 +1749,7 @@ export function NetflowBoard() {
                     ) : (
                       <Badge
                         variant="outline"
-                        className="w-fit text-muted-foreground"
+                        className="w-fit max-w-full whitespace-normal break-words text-left text-muted-foreground"
                       >
                         Menghubungkan ke Backend...
                       </Badge>
@@ -1917,7 +1920,7 @@ export function NetflowBoard() {
                 <CardContent className="space-y-3">
                   <div className="flex flex-wrap items-center gap-3">
                     <select
-                      className={selectClass}
+                      className={`${selectClass} w-full max-w-full sm:w-auto`}
                       value={selectedCaptureCustomer?.id ?? ""}
                       onChange={(e) => {
                         const found = (storeCustomers || []).find(

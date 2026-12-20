@@ -127,6 +127,8 @@ services:
     image: ghcr.io/netsynergyinovate-cmyk/noc-system-backend:latest
     pull_policy: always
     restart: always
+    # Waktu menyimpan sisa bucket NetFlow saat deploy/restart.
+    stop_grace_period: 30s
     ports:
       - "${BACKEND_PORT:-8090}:8080"
       - "5514:5514/udp"

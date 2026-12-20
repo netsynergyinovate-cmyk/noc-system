@@ -335,18 +335,18 @@ const HP_HIDDEN_COLS = new Set([
 // Lebar kolom HP: nama/IP dapat porsi terbesar, angka cukup untuk satu
 // baris (tidak wrap di tengah). Di web kolom nama menyempit, sisanya bebas.
 const HP_COL_W: Record<string, string> = {
-  Pelanggan: "w-[38%] sm:w-[20%]", Kategori: "w-[28%] sm:w-[16%]",
+  Pelanggan: "w-[27%] sm:w-[20%]", Kategori: "w-[34%] sm:w-[16%]",
   Protokol: "w-[28%] sm:w-[14%]", Router: "w-[34%] sm:w-[18%]",
   "IP Tujuan": "w-[36%] sm:w-[20%]", Alasan: "w-[30%] sm:w-[26%]",
-  Temuan: "w-[32%] sm:w-[30%]", "Situs/Aplikasi": "w-[25%] sm:w-[24%]",
+  Temuan: "w-[32%] sm:w-[30%]", "Situs/Aplikasi": "w-[22%] sm:w-[24%]",
   "Flow · Protokol · Situs": "sm:w-[34%]",
   "PPPoE · IP Klien": "sm:w-[18%]", "ID Router": "sm:w-[16%]",
   "Dasar Perkiraan Terbesar": "sm:w-[30%]",
   "Aplikasi Contoh": "sm:w-[30%]", "Aplikasi Dominan": "sm:w-[26%]",
   Sesi: "sm:w-[5%]", Paket: "sm:w-[7%]",
   Terakhir: "sm:w-[10%]", "Terakhir Terlihat": "sm:w-[10%]",
-  Download: "w-[17%] sm:w-[9%]", Upload: "w-[17%] sm:w-[9%]",
-  Total: "w-[18%] sm:w-[9%]", Volume: "w-[18%] sm:w-[11%]",
+  Download: "w-[16%] sm:w-[9%]", Upload: "w-[16%] sm:w-[9%]",
+  Total: "w-[17%] sm:w-[9%]", Volume: "w-[18%] sm:w-[11%]",
   Throughput: "w-[20%] sm:w-[13%]",
 };
 // Judul pendek khusus HP supaya kepala kolom angka muat satu baris.
@@ -376,7 +376,7 @@ function SimpleTable({ head, rows, onRow, empty }: {
             <tr key={i} onClick={onRow ? () => onRow(i) : undefined}
               className={`align-top transition-colors hover:bg-muted/40 ${onRow ? "cursor-pointer" : ""}`}
               title={onRow ? "Klik untuk rincian" : undefined}>
-              {r.map((c, j) => <td key={j} className={`${colCls(head[j] ?? "")}min-w-0 py-1 pr-1.5 last:pr-0 sm:pr-2.5 ${j >= 2 ? `whitespace-nowrap text-right text-[12px] leading-tight tabular-nums sm:text-[13px] ${toneCls(head[j] ?? "")}` : "break-words text-[13px] leading-tight"}`}>{c}</td>)}
+              {r.map((c, j) => <td key={j} className={`${colCls(head[j] ?? "")}min-w-0 py-1 pr-1.5 last:pr-0 sm:pr-2.5 ${j >= 2 ? `whitespace-nowrap text-right text-[11px] leading-tight tabular-nums sm:text-[13px] ${toneCls(head[j] ?? "")}` : "break-words text-[13px] leading-tight"}`}>{c}</td>)}
             </tr>
           ))}
         </tbody>

@@ -305,11 +305,14 @@ func (a *Aggregator) snapshotBucket(bucket int64) []Row {
 	return rows
 }
 
+// Port lawan disimpan di kolom sesuai arah: down = src_port (lawan di
+// asal), up = dst_port (lawan di tujuan). Sebelumnya selalu dst_port dan
+// src_port 0, sehingga port lawan arah download terbaca 0 di frontend.
 const netflowInsertSQL = `INSERT INTO netflow_samples
   (router_id, customer_id, direction, src_ip, dst_ip, src_port, dst_port, protocol, bytes, packets, flows, captured_at)
-SELECT r::uuid, c::uuid, d, s, t, 0, p, pr, b, LEAST(k, 2147483647)::int, f, at
-FROM unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::int[], $7::text[], $8::bigint[], $9::bigint[], $10::int[], $11::timestamptz[])
-  AS u(r, c, d, s, t, p, pr, b, k, f, at)`
+SELECT r::uuid, c::uuid, d, s, t, sp, dp, pr, b, LEAST(k, 2147483647)::int, f, at
+FROM unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::int[], $7::int[], $8::text[], $9::bigint[], $10::bigint[], $11::int[], $12::timestamptz[])
+  AS u(r, c, d, s, t, sp, dp, pr, b, k, f, at)`
 
 // Run menyimpan bucket yang sudah selesai tiap menit dan menghapus baris lama
 // tiap jam, sampai ctx selesai. Bucket berjalan disimpan saat berhenti.
@@ -361,16 +364,21 @@ func (a *Aggregator) store(ctx context.Context, rows []Row) {
 	}
 	n := len(rows)
 	routers, customers, dirs, srcs, dsts, protos := make([]string, n), make([]string, n), make([]string, n), make([]string, n), make([]string, n), make([]string, n)
-	ports, flows := make([]int32, n), make([]int32, n)
+	srcPorts, dstPorts, flows := make([]int32, n), make([]int32, n), make([]int32, n)
 	bytes, packets := make([]int64, n), make([]int64, n)
 	at := make([]time.Time, n)
 	for i, r := range rows {
 		routers[i], customers[i], dirs[i], srcs[i], dsts[i], protos[i] = r.RouterID, r.CustomerID, r.Direction, r.SrcIP, r.DstIP, r.Proto
-		ports[i], flows[i] = int32(r.Port), int32(min(r.Flows, 1<<31-1))
+		if r.Direction == "down" {
+			srcPorts[i] = int32(r.Port)
+		} else {
+			dstPorts[i] = int32(r.Port)
+		}
+		flows[i] = int32(min(r.Flows, 1<<31-1))
 		bytes[i], packets[i] = int64(r.Bytes), int64(r.Packets)
 		at[i] = r.Bucket
 	}
-	if _, err := a.db.Exec(ctx, netflowInsertSQL, routers, customers, dirs, srcs, dsts, ports, protos, bytes, packets, flows, at); err != nil {
+	if _, err := a.db.Exec(ctx, netflowInsertSQL, routers, customers, dirs, srcs, dsts, srcPorts, dstPorts, protos, bytes, packets, flows, at); err != nil {
 		a.logger.Warn("agregat NetFlow gagal disimpan", "baris", n, "error", err)
 	}
 }

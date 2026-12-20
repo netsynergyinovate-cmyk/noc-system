@@ -726,7 +726,7 @@ export function AnomalyBoard({
 
   return (
     <div
-      className="flex h-[calc(100dvh-15.4rem)] w-full flex-col gap-3 overflow-hidden font-sans lg:h-[calc(100dvh-3rem)]"
+      className="flex h-[calc(100dvh-17.5rem)] max-h-[calc(100dvh-17.5rem)] w-full flex-col gap-3 overflow-hidden font-sans lg:h-[calc(100dvh-3rem)] lg:max-h-[calc(100dvh-3rem)]"
       data-testid="anomaly-board"
     >
       {/* 1. Header Ringkas (sesuai referensi screen.png dan code.html) */}
@@ -822,7 +822,7 @@ export function AnomalyBoard({
         ))}
       </nav>
 
-      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto">
+      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto [&>*]:min-h-0 [&>*]:shrink-0">
         {tab === "ringkasan" && (
           <>
             {/* 2. KPI Stat Widgets */}

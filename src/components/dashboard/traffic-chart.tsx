@@ -366,6 +366,7 @@ export function TrafficChart({
   onInspect,
   followLive = true,
   label,
+  lineOnly = false,
 }: {
   rangeId: TrafficRangeId;
   history?: HistoryWindow;
@@ -376,6 +377,8 @@ export function TrafficChart({
   followLive?: boolean;
   // Rentang untuk label aksesibel bila berbeda dari rangeId (mis. "30 hari").
   label?: string;
+  // true: garis saja tanpa area menggunung (NetFlow).
+  lineOnly?: boolean;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<uPlot | null>(null);
@@ -426,8 +429,8 @@ export function TrafficChart({
       const token = (name: string) => style.getPropertyValue(name).trim();
       const text = token("--muted-foreground");
       const grid = { stroke: token("--border"), width: 1 };
-      const download = token("--chart-1");
-      const upload = token("--chart-2");
+      const download = token("--success"); // unduh hijau token aplikasi
+      const upload = token("--primary"); // unggah warna token aplikasi
       const getIncidents = () => incidentsRef.current;
       const pin: CursorPin = { time: null, left: null };
       const reduceMotion = window.matchMedia(
@@ -522,14 +525,14 @@ export function TrafficChart({
             {
               label: "Unduh",
               stroke: download,
-              fill: `${download}22`,
+              fill: lineOnly ? undefined : `${download}22`,
               width: 2,
               ...(history ? {} : { gaps: timeGaps }),
             },
             {
               label: "Unggah",
               stroke: upload,
-              fill: `${upload}1f`,
+              fill: lineOnly ? undefined : `${upload}1f`,
               width: 2,
               ...(history ? {} : { gaps: timeGaps }),
             },

@@ -12,6 +12,19 @@ interface Ticket {
 // Sisa umur tiket yang masih dianggap layak dipakai.
 const TICKET_MIN_REMAINING_SECONDS = 10;
 
+// Batas waktu satu permintaan. Tanpa timeout, fetch yang gantung (backend
+// macet di tengah jalan) tidak pernah selesai: polling menumpuk permintaan
+// baru tiap interval sampai koneksi browser habis, lalu banner gagal dan
+// cap waktu membeku walau collector tetap menerima paket. Dengan timeout
+// permintaan selalu berakhir (sukses/gagal), sehingga polling bisa
+// coba-lagi dengan backoff dan pulih sendiri.
+export const BACKEND_TIMEOUT_MS = 10_000;
+
+function timeoutSignal(caller?: AbortSignal): AbortSignal {
+  const timeout = AbortSignal.timeout(BACKEND_TIMEOUT_MS);
+  return caller ? AbortSignal.any([caller, timeout]) : timeout;
+}
+
 export class BackendError extends Error {
   readonly status: number;
   constructor(status: number, message: string) {
@@ -25,7 +38,10 @@ let cached: Ticket | null = null;
 let inflight: Promise<Ticket> | null = null;
 
 async function fetchTicket(): Promise<Ticket> {
-  const res = await fetch("/api/realtime/ticket", { method: "POST" });
+  const res = await fetch("/api/realtime/ticket", {
+    method: "POST",
+    signal: timeoutSignal(),
+  });
   if (!res.ok) {
     throw new BackendError(res.status, "Tiket backend tidak bisa diterbitkan.");
   }
@@ -74,7 +90,7 @@ export async function backendGet<T>(
         Authorization: `Bearer ${ticket.token}`,
         Accept: "application/json",
       },
-      signal,
+      signal: timeoutSignal(signal),
     });
   };
 

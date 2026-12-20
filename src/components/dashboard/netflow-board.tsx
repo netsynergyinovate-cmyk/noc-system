@@ -146,7 +146,7 @@ const sortOptions: { value: string; label: string; sort: FlowSortOption }[] = [
 ];
 
 const selectClass =
-  "h-9 min-w-0 max-w-full rounded-md border bg-background px-2 text-xs sm:px-2.5 sm:text-sm focus-visible:outline-2 focus-visible:outline-ring";
+  "h-8 min-w-0 max-w-full rounded-md border bg-background px-2 text-xs sm:h-9 sm:px-2.5 sm:text-sm focus-visible:outline-2 focus-visible:outline-ring";
 
 type NetflowTab =
   | "ringkasan" | "flow" | "pelanggan" | "situs" | "protokol" | "router"
@@ -200,8 +200,14 @@ function Kpi({
 function CustomerCell({ name, sub }: { name: string; sub?: string }) {
   return (
     <span className="flex min-w-0 flex-col">
-      <span className="break-words font-medium text-foreground" title={name}>{name}</span>
-      {sub && <span className="break-all text-[11px] text-muted-foreground" title={sub}>{sub}</span>}
+      <span className="break-words font-medium leading-snug text-foreground" title={name}>{name}</span>
+      {sub && (
+        <span className="flex flex-wrap gap-x-1 text-[11px] leading-snug text-muted-foreground" title={sub}>
+          {sub.split(" · ").map((part, i) => (
+            <span key={i} className="whitespace-nowrap">{i > 0 ? `· ${part}` : part}</span>
+          ))}
+        </span>
+      )}
     </span>
   );
 }
@@ -314,23 +320,45 @@ const HP_HIDDEN_COLS = new Set([
   "ID Router", "Aplikasi Contoh", "Aplikasi Dominan",
   "Dasar Perkiraan Terbesar", "Flow · Protokol · Situs",
 ]);
+// Lebar kolom HP: nama/IP dapat porsi terbesar, angka cukup untuk satu
+// baris (tidak wrap di tengah). Di web kolom nama menyempit, sisanya bebas.
+const HP_COL_W: Record<string, string> = {
+  Pelanggan: "w-[40%] sm:w-[26%]", Kategori: "w-[30%] sm:w-[18%]",
+  Protokol: "w-[30%] sm:w-[16%]", Router: "w-[36%] sm:w-[20%]",
+  "IP Tujuan": "w-[38%] sm:w-[22%]", Alasan: "w-[30%] sm:w-[24%]",
+  Temuan: "w-[34%] sm:w-[30%]", "Situs/Aplikasi": "w-[24%] sm:w-[22%]",
+  Download: "w-[18%] sm:w-[11%]", Upload: "w-[18%] sm:w-[11%]",
+  Total: "w-[19%] sm:w-[11%]", Volume: "w-[19%] sm:w-[12%]",
+  Throughput: "w-[22%] sm:w-[14%]",
+};
+// Judul pendek khusus HP supaya kepala kolom angka muat satu baris.
+const HP_HEAD_SHORT: Record<string, string> = {
+  Download: "Unduh", Upload: "Unggah", Throughput: "Laju",
+  "Situs/Aplikasi": "Situs",
+};
 function SimpleTable({ head, rows, onRow, empty }: {
   head: string[]; rows: React.ReactNode[][]; onRow?: (i: number) => void; empty: string;
 }) {
   if (rows.length === 0) return <p className="py-6 text-center text-xs text-muted-foreground">{empty}</p>;
   const colCls = (h: string) => (HP_HIDDEN_COLS.has(h) ? "max-sm:hidden " : "");
+  const toneCls = (h: string) =>
+    h === "Download" ? "text-success" : h === "Upload" ? "text-primary" : "";
   return (
     <div className="max-h-full max-w-full overflow-y-auto overflow-x-hidden rounded-xl" tabIndex={0} role="region" aria-label="Tabel data NetFlow">
       <table className="w-full max-w-full table-fixed text-left text-sm">
-        <thead className="sticky top-0 z-10 border-b bg-card text-[11px] uppercase text-muted-foreground sm:text-xs">
-          <tr>{head.map((h, i) => <th key={i} className={`${colCls(h)}whitespace-normal break-words py-2 pr-2 font-medium sm:pr-3 ${i >= 2 ? "text-right" : ""}`}>{h}</th>)}</tr>
+        <thead className="sticky top-0 z-10 border-b bg-card text-[10px] uppercase tracking-wide text-muted-foreground sm:text-xs">
+          <tr>{head.map((h, i) => (
+            <th key={i} className={`${colCls(h)}${HP_COL_W[h] ?? ""} py-2 pr-1.5 font-medium last:pr-0 sm:pr-3 ${i >= 2 ? `whitespace-nowrap text-right ${toneCls(h)}` : "break-words leading-tight"}`}>
+              {HP_HEAD_SHORT[h] ? (<><span className="sm:hidden">{HP_HEAD_SHORT[h]}</span><span className="max-sm:hidden">{h}</span></>) : h}
+            </th>
+          ))}</tr>
         </thead>
         <tbody className="divide-y divide-border">
           {rows.map((r, i) => (
             <tr key={i} onClick={onRow ? () => onRow(i) : undefined}
               className={`align-top transition-colors hover:bg-muted/40 ${onRow ? "cursor-pointer" : ""}`}
               title={onRow ? "Klik untuk rincian" : undefined}>
-              {r.map((c, j) => <td key={j} className={`${colCls(head[j] ?? "")}min-w-0 whitespace-normal break-words py-1.5 pr-2 text-[13px] sm:pr-3 ${j >= 2 ? "text-right tabular-nums" : ""}`}>{c}</td>)}
+              {r.map((c, j) => <td key={j} className={`${colCls(head[j] ?? "")}min-w-0 py-1.5 pr-1.5 last:pr-0 sm:pr-3 ${j >= 2 ? `whitespace-nowrap text-right text-[12px] tabular-nums sm:text-[13px] ${toneCls(head[j] ?? "")}` : "break-words text-[13px] leading-snug"}`}>{c}</td>)}
             </tr>
           ))}
         </tbody>
@@ -403,6 +431,14 @@ export function NetflowBoard() {
   }, [searchParams]);
   useEffect(() => {
     let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let consecutiveFailures = 0;
+    // Jadwal berikutnya sesudah putaran ini selesai (bukan setInterval):
+    // permintaan gantung dibatasi timeout backendGet, tidak menumpuk
+    // sampai polling beku. Semua gagal beruntun: jeda 4, 8, 16, maks 30 dtk.
+    const schedule = (delayMs: number) => {
+      if (!cancelled) timer = setTimeout(fetchGoData, delayMs);
+    };
     const fetchGoData = () => {
       const params: Record<string, string | number> = { range: filter.range };
       if (filter.routerId) params.router_id = filter.routerId;
@@ -448,17 +484,35 @@ export function NetflowBoard() {
           else stale = true;
           setGoStale(stale);
           if (!stale) setLastUpdated(new Date());
+          const anyOk = [resSum, resTalkers, resUsage, resExp, resHealth].some(
+            (r) => r.status === "fulfilled",
+          );
+          if (anyOk) {
+            consecutiveFailures = 0;
+            schedule(REFRESH_MS);
+          } else {
+            consecutiveFailures += 1;
+            schedule(
+              Math.min(REFRESH_MS * 2 ** (consecutiveFailures - 1), 30_000),
+            );
+          }
         })
-        .catch(() => {});
+        .catch(() => {
+          if (cancelled) return;
+          consecutiveFailures += 1;
+          setGoStale(true);
+          schedule(
+            Math.min(REFRESH_MS * 2 ** (consecutiveFailures - 1), 30_000),
+          );
+        });
     };
 
-    fetchGoData();
     // Trafik Ringkasan real-time: polling 4 detik khusus data Go.
-    const timer = setInterval(fetchGoData, REFRESH_MS);
+    fetchGoData();
 
     return () => {
       cancelled = true;
-      clearInterval(timer);
+      if (timer !== undefined) clearTimeout(timer);
     };
   }, [filter.range, filter.routerId]);
   const set = (patch: Partial<FlowFilter>) =>
@@ -888,14 +942,15 @@ export function NetflowBoard() {
           onSubmit={(e) => e.preventDefault()}
           aria-label="Saring flow"
         >
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div className="grid grid-cols-2 items-center gap-1.5 sm:flex sm:flex-wrap">
             {/* Satu cari pelanggan utama: memfilter semua tab */}
-            <div className="relative min-w-0 flex-1 basis-full sm:basis-auto sm:max-w-sm">
+            <div className="col-span-2 flex min-w-0 items-center gap-1.5 sm:col-auto sm:flex-1">
+            <div className="relative min-w-0 flex-1 sm:max-w-sm">
               <Search className="absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
               <input
                 type="text"
-                className="h-9 w-full rounded-md border bg-background pl-8.5 pr-2.5 text-xs sm:text-sm focus-visible:outline-2 focus-visible:outline-ring"
-                placeholder="Cari nama pelanggan / PPPoE…"
+                className="h-8 w-full rounded-md border bg-background pl-8.5 pr-2.5 text-xs sm:h-9 sm:text-sm focus-visible:outline-2 focus-visible:outline-ring"
+                placeholder="Cari pelanggan / PPPoE…"
                 aria-label="Cari nama pelanggan"
                 value={headerSearch}
                 onChange={(e) => setHeaderSearch(e.target.value)}
@@ -910,7 +965,7 @@ export function NetflowBoard() {
                         onClick={() => { selectCustomer(c.name, c.pppoeUsername); setHeaderSearch(""); }}
                         className="flex w-full flex-col rounded-md px-2 py-1.5 text-left hover:bg-muted/60 focus-visible:outline-2 focus-visible:outline-ring">
                         <span className="break-words text-xs font-semibold" title={c.name}>{c.name}</span>
-                        <span className="break-all text-[11px] text-muted-foreground">{c.pppoeUsername} · {c.isOnline ? "online" : "offline"}</span>
+                        <span className="break-words text-[11px] text-muted-foreground">{c.pppoeUsername} · {c.isOnline ? "online" : "offline"}</span>
                       </button>
                     ))}
                   {(storeCustomers || []).filter((c) => `${c.name} ${c.pppoeUsername}`.toLowerCase().includes(headerSearch.trim().toLowerCase())).length === 0 && (
@@ -924,14 +979,15 @@ export function NetflowBoard() {
                 <span className="absolute inline-flex size-full animate-ping rounded-full bg-success opacity-60" />
                 <span className="relative inline-flex size-2 rounded-full bg-success" />
               </span>
-              {lastUpdated ? `Update ${lastUpdated.toLocaleTimeString("id-ID")} · 4 dtk` : "Menghubungkan…"}
+              {lastUpdated ? (<><span className="max-sm:hidden">Update </span>{lastUpdated.toLocaleTimeString("id-ID")}<span className="max-sm:hidden"> · 4 dtk</span></>) : "Menghubungkan…"}
             </span>
+            </div>
 
             {/* Time Window Buttons */}
             <div
               role="group"
               aria-label="Rentang Waktu"
-              className="inline-flex h-9 min-w-0 flex-1 justify-between overflow-hidden rounded-md border bg-muted/40 p-0.5 sm:flex-none sm:justify-start"
+              className="col-span-2 grid h-8 min-w-0 grid-cols-4 overflow-hidden rounded-md border bg-muted/40 p-0.5 sm:col-auto sm:inline-flex sm:h-9 sm:flex-none"
             >
               {ranges.map((r) => (
                 <button
@@ -939,7 +995,7 @@ export function NetflowBoard() {
                   type="button"
                   aria-pressed={filter.range === r.value}
                   onClick={() => set({ range: r.value })}
-                  className="rounded-sm px-2 text-xs font-medium transition-colors sm:px-2.5 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-xs"
+                  className="flex min-w-0 items-center justify-center whitespace-nowrap rounded-sm px-1 text-xs font-medium transition-colors sm:px-2.5 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring aria-pressed:bg-background aria-pressed:font-semibold aria-pressed:text-foreground aria-pressed:shadow-xs"
                 >
                   {r.label}
                 </button>
@@ -948,7 +1004,7 @@ export function NetflowBoard() {
 
             {/* Router Select */}
             <select
-              className={`${selectClass} min-w-0 flex-1 basis-[calc(50%-0.25rem)] sm:flex-none sm:basis-auto`}
+              className={`${selectClass} w-full min-w-0 sm:w-auto sm:flex-none`}
               value={filter.routerId ?? ""}
               onChange={(e) => set({ routerId: e.target.value || null })}
               aria-label="Saring menurut Router"
@@ -964,7 +1020,7 @@ export function NetflowBoard() {
 
             {/* Protocol Select */}
             <select
-              className={`${selectClass} min-w-0 flex-1 basis-[calc(50%-0.25rem)] sm:flex-none sm:basis-auto`}
+              className={`${selectClass} w-full min-w-0 sm:w-auto sm:flex-none`}
               value={filter.protocol ?? ""}
               onChange={(e) =>
                 set({
@@ -984,7 +1040,7 @@ export function NetflowBoard() {
 
             {/* Sort Select */}
             <select
-              className={`${selectClass} min-w-0 flex-1 basis-[calc(50%-0.25rem)] sm:flex-none sm:basis-auto`}
+              className={`${selectClass} w-full min-w-0 sm:w-auto sm:flex-none`}
               data-testid="netflow-sort-select"
               value={sortValue}
               onChange={(e) => setSortValue(e.target.value)}
@@ -1003,7 +1059,7 @@ export function NetflowBoard() {
               type="button"
               variant="outline"
               size="sm"
-              className="h-9 min-w-0 flex-1 basis-[calc(50%-0.25rem)] gap-1.5 px-2 text-xs sm:flex-none sm:basis-auto"
+              className="h-8 w-full min-w-0 gap-1.5 px-2 text-xs sm:h-9 sm:w-auto sm:flex-none"
               onClick={() => setShowAdvanced((v) => !v)}
             >
               <Filter className="size-3.5" />
@@ -1016,7 +1072,7 @@ export function NetflowBoard() {
                 type="button"
                 variant="ghost"
                 size="sm"
-                className="h-9 px-2 text-xs text-muted-foreground hover:text-foreground"
+                className="col-span-2 h-9 px-2 text-xs text-muted-foreground hover:text-foreground sm:col-auto"
                 onClick={() =>
                   setFilter((current) => ({
                     ...defaultFlowFilter,
@@ -1054,7 +1110,7 @@ export function NetflowBoard() {
                 </select>
               </label>
 
-              <label className="flex min-w-0 flex-1 basis-32 flex-col items-stretch gap-1 sm:flex-none sm:basis-auto sm:flex-row sm:items-center sm:gap-1.5">
+              <label className="flex min-w-0 flex-1 basis-32 flex-col items-stretch gap-1 sm:w-auto sm:flex-none sm:flex-row sm:items-center sm:gap-1.5">
                 <span className="text-muted-foreground">IP Pelanggan:</span>
                 <input
                   type="text"
@@ -1067,7 +1123,7 @@ export function NetflowBoard() {
                 />
               </label>
 
-              <label className="flex min-w-0 flex-1 basis-32 flex-col items-stretch gap-1 sm:flex-none sm:basis-auto sm:flex-row sm:items-center sm:gap-1.5">
+              <label className="flex min-w-0 flex-1 basis-32 flex-col items-stretch gap-1 sm:w-auto sm:flex-none sm:flex-row sm:items-center sm:gap-1.5">
                 <span className="text-muted-foreground">Port Tujuan:</span>
                 <input
                   type="text"
@@ -1090,7 +1146,7 @@ export function NetflowBoard() {
           <span className="flex min-w-0 flex-wrap items-center gap-1.5 rounded-full border border-primary/40 bg-primary/5 py-0.5 pl-2.5 pr-1 text-xs">
             <User className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
             <span className="break-words font-semibold" title={selectedCustomer.name}>{selectedCustomer.name}</span>
-            {selectedCustomer.sub && <span className="break-all text-[11px] text-muted-foreground">{selectedCustomer.sub}</span>}
+            {selectedCustomer.sub && <span className="break-words text-[11px] text-muted-foreground">{selectedCustomer.sub}</span>}
             <button type="button" onClick={() => openCustomerSites(selectedCustomer.name, selectedCustomer.sub)}
               className="min-h-7 rounded-full border bg-background px-2 py-0.5 text-[11px] font-medium hover:bg-muted/60 focus-visible:outline-2 focus-visible:outline-ring">
               Situs dibuka
@@ -1110,24 +1166,25 @@ export function NetflowBoard() {
         onValueChange={(v) => setActiveTab(v as NetflowTab)}
         className="flex min-h-0 w-full flex-1 flex-col gap-2"
       >
-        <TabsList className="flex h-auto w-full max-w-full shrink-0 flex-nowrap justify-start gap-0.5 overflow-x-auto overflow-y-hidden rounded-xl bg-muted/60 p-1 [-webkit-overflow-scrolling:touch] [scrollbar-width:thin] lg:grid lg:grid-cols-[repeat(13,minmax(0,1fr))] lg:overflow-visible">
+        <TabsList className="grid w-full max-w-full shrink-0 grid-cols-7 gap-0.5 overflow-hidden rounded-xl bg-muted/60 p-1 group-data-[orientation=horizontal]/tabs:h-auto lg:grid-cols-[repeat(13,minmax(0,1fr))]">
           {NETFLOW_TABS.map((t) => (
-            <div key={t.value} className="relative shrink-0 lg:min-w-0 lg:shrink">
+            <div key={t.value} className="relative min-w-0">
               <TabsTrigger
                 value={t.value}
-                className="flex w-full min-w-0 flex-row items-center gap-1 whitespace-nowrap rounded-lg px-2 py-1.5 pr-5 text-[11px] leading-tight lg:justify-center lg:px-0.5 lg:pr-4 lg:text-xs"
+                className="flex h-full w-full min-w-0 flex-col items-center justify-center gap-0.5 whitespace-nowrap rounded-lg px-0.5 py-1 text-[10px] leading-tight data-[state=active]:[&_svg]:text-success sm:text-[11px] lg:flex-row lg:gap-1 lg:py-1.5 lg:pr-4 lg:text-xs"
               >
-                <t.icon className="size-4 shrink-0" />
-                <span className="whitespace-nowrap" title={t.label}>{t.label}</span>
+                <t.icon className="size-3.5 shrink-0 lg:size-4" />
+                <span className="max-w-full truncate 2xl:hidden" title={t.label}>{t.short}</span>
+                <span className="hidden max-w-full truncate 2xl:inline" title={t.label}>{t.label}</span>
               </TabsTrigger>
               <button
                 type="button"
                 aria-label={`Penjelasan tab ${t.label}`}
                 title={`Penjelasan tab ${t.label}`}
-                className="absolute right-0 top-0 grid size-7 place-items-center rounded-full text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+                className="absolute -right-0.5 -top-0.5 grid size-5 place-items-center rounded-full text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring lg:right-0 lg:top-0 lg:size-7"
                 onClick={(e) => { e.stopPropagation(); setInfoTab(t); }}
               >
-                <Info className="size-3.5" />
+                <Info className="size-3 lg:size-3.5" />
               </button>
             </div>
           ))}
@@ -1406,7 +1463,7 @@ export function NetflowBoard() {
               className="data-[state=inactive]:hidden flex min-h-0 flex-1 flex-col gap-2 overflow-hidden outline-none"
             >
               <Card className="flex min-h-0 flex-1 flex-col">
-                <CardHeader className="flex shrink-0 flex-col gap-2 sm:flex-row sm:items-center sm:justify-between pb-2">
+                <CardHeader className="flex shrink-0 flex-row items-start justify-between gap-2 pb-2 sm:items-center">
                   <div>
                     <h3 className="text-sm font-semibold text-foreground">
                       Daftar Sesi & Percakapan Jaringan
@@ -1426,7 +1483,7 @@ export function NetflowBoard() {
                       onClick={downloadSessionCsv}
                     >
                       <Download className="size-3.5" />
-                      <span>Ekspor CSV Sesi</span>
+                      <span className="max-sm:hidden">Ekspor CSV Sesi</span><span className="sm:hidden">CSV</span>
                     </Button>
                   </div>
                 </CardHeader>
@@ -1451,31 +1508,32 @@ export function NetflowBoard() {
                         className="w-full max-w-full table-fixed text-left text-sm"
                         data-testid="netflow-table"
                       >
-                        <thead className="border-b text-xs text-muted-foreground uppercase">
+                        <thead className="border-b text-[11px] uppercase text-muted-foreground sm:text-xs">
                           <tr>
                             <th className="max-sm:hidden py-2 pr-3 font-medium">No</th>
                             <th className="max-sm:hidden py-2 pr-3 font-medium">
                               Waktu Mulai
                             </th>
                             <th className="max-sm:hidden py-2 pr-3 font-medium">Router</th>
-                            <th className="py-2 pr-3 font-medium">
+                            <th className="w-[38%] py-2 pr-1.5 font-medium sm:w-[22%] sm:pr-3">
                               Pelanggan
                             </th>
                             <th className="max-sm:hidden py-2 pr-3 font-medium">
                               IP Asal:Port → IP Tujuan:Port
                             </th>
                             <th className="max-sm:hidden py-2 pr-3 font-medium">Protokol</th>
-                            <th className="py-2 pr-3 font-medium">Aplikasi</th>
-                            <th className="py-2 pr-3 text-right font-medium">
-                              Bytes
+                            <th className="w-[24%] py-2 pr-1.5 font-medium sm:w-[12%] sm:pr-3">Aplikasi</th>
+                            <th className="w-[18%] whitespace-nowrap py-2 pr-1.5 text-right font-medium sm:w-[10%] sm:pr-3">
+                              Data
                             </th>
                             <th className="max-sm:hidden py-2 pr-3 text-right font-medium">
                               Paket
                             </th>
-                            <th className="max-sm:hidden py-2 pr-3 text-right font-medium">
-                              Throughput
+                            <th className="w-[20%] whitespace-nowrap py-2 text-right font-medium sm:w-[12%] sm:pr-3">
+                              <span className="sm:hidden">Laju</span>
+                              <span className="max-sm:hidden">Throughput</span>
                             </th>
-                            <th className="py-2 font-medium">Aksi</th>
+                            <th className="max-sm:hidden py-2 font-medium sm:w-[8%]">Aksi</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-border">
@@ -1511,7 +1569,7 @@ export function NetflowBoard() {
                                     sub={[f.pppoeUsername, f.direction === "down" ? f.dstIp : f.srcIp].filter(Boolean).join(" · ")} />
                                 </td>
                                 <td className="max-sm:hidden py-2 pr-3 font-mono text-xs">
-                                  <div className="break-all text-foreground" title={`${f.srcIp}:${f.srcPort} → ${f.dstIp}:${f.dstPort}`}>
+                                  <div className="break-words text-foreground" title={`${f.srcIp}:${f.srcPort} → ${f.dstIp}:${f.dstPort}`}>
                                     {f.srcIp}:{f.srcPort} → {f.dstIp}:{f.dstPort}
                                   </div>
                                   <div className="break-words font-sans text-[11px] text-muted-foreground">
@@ -1523,13 +1581,13 @@ export function NetflowBoard() {
                                     {f.protocol}
                                   </span>
                                 </td>
-                                <td className="py-2 pr-3">
-                                  <div className="flex items-center gap-1.5">
-                                    <span>{f.app}</span>
+                                <td className="min-w-0 py-2 pr-1.5 sm:pr-3">
+                                  <div className="flex flex-wrap items-center gap-1">
+                                    <span className="break-words text-[13px] leading-snug">{f.app}</span>
                                     {anomaly.isAnomaly && (
                                       <Badge
                                         variant="outline"
-                                        className="border-warning/50 bg-warning/10 text-warning text-[11px]"
+                                        className="whitespace-normal border-warning/50 bg-warning/10 text-warning text-[11px]"
                                         data-testid="flow-anomaly-badge"
                                         title={anomaly.reason}
                                       >
@@ -1538,14 +1596,14 @@ export function NetflowBoard() {
                                     )}
                                   </div>
                                 </td>
-                                <td className="py-2 pr-3 text-right tabular-nums">
+                                <td className="whitespace-nowrap py-2 pr-1.5 text-right text-[12px] tabular-nums sm:pr-3 sm:text-sm">
                                   {formatDataVolume(f.bytes)}
                                 </td>
                                 <td className="max-sm:hidden py-2 pr-3 text-right tabular-nums">
                                   {formatPacketCount(f.packets)}
                                 </td>
                                 <td
-                                  className="py-2 pr-3 text-right tabular-nums"
+                                  className="whitespace-nowrap py-2 text-right text-[12px] tabular-nums sm:pr-3 sm:text-sm"
                                   title={`Durasi ${formatTrafficDuration(f.durationSec)}`}
                                 >
                                   {formatBandwidthRate(
@@ -1580,7 +1638,7 @@ export function NetflowBoard() {
               className="data-[state=inactive]:hidden flex min-h-0 flex-1 flex-col gap-2 overflow-hidden outline-none"
             >
               <Card className="flex min-h-0 flex-1 flex-col">
-                <CardHeader className="flex shrink-0 flex-col gap-3 sm:flex-row sm:items-center sm:justify-between pb-2">
+                <CardHeader className="flex shrink-0 flex-row items-start justify-between gap-2 pb-2 sm:items-center">
                   <div>
                     <h3 className="text-sm font-semibold text-foreground">
                       Pemakaian Pelanggan (Bahan Penilaian FUP)
@@ -1599,38 +1657,42 @@ export function NetflowBoard() {
                       onClick={downloadFupCsv}
                     >
                       <Download className="size-3.5" />
-                      <span>Ekspor Rekap FUP</span>
+                      <span className="max-sm:hidden">Ekspor Rekap FUP</span><span className="sm:hidden">CSV</span>
                     </Button>
                   </div>
                 </CardHeader>
                 <CardContent className="min-h-0 flex-1 overflow-hidden">
                   <div className="max-h-full max-w-full overflow-y-auto overflow-x-hidden">
                     <table className="w-full max-w-full table-fixed text-left text-sm">
-                      <thead className="border-b text-xs text-muted-foreground uppercase">
+                      <thead className="border-b text-[11px] uppercase text-muted-foreground sm:text-xs">
                         <tr>
                           <th className="max-sm:hidden py-2 pr-3 font-medium">No</th>
-                          <th className="py-2 pr-3 font-medium">
-                            Nama Pelanggan
+                          <th className="w-[34%] py-2 pr-1.5 font-medium sm:w-[24%] sm:pr-3">
+                            Pelanggan
                           </th>
                           <th className="max-sm:hidden py-2 pr-3 font-medium">
                             Username PPPoE
                           </th>
                           <th className="max-sm:hidden py-2 pr-3 font-medium">Paket</th>
                           <th className="max-sm:hidden py-2 pr-3 font-medium">Lokasi ODP</th>
-                          <th className="py-2 pr-3 text-right font-medium">
-                            Unduh (Rx)
+                          <th className="w-[16%] whitespace-nowrap py-2 pr-1.5 text-right font-medium text-success sm:w-[11%] sm:pr-3">
+                            <span className="sm:hidden">Unduh</span>
+                            <span className="max-sm:hidden">Unduh (Rx)</span>
                           </th>
-                          <th className="py-2 pr-3 text-right font-medium">
-                            Unggah (Tx)
+                          <th className="w-[16%] whitespace-nowrap py-2 pr-1.5 text-right font-medium text-primary sm:w-[11%] sm:pr-3">
+                            <span className="sm:hidden">Unggah</span>
+                            <span className="max-sm:hidden">Unggah (Tx)</span>
                           </th>
-                          <th className="py-2 pr-3 text-right font-medium">
-                            Total Pemakaian
+                          <th className="w-[16%] whitespace-nowrap py-2 pr-1.5 text-right font-medium sm:w-[11%] sm:pr-3">
+                            <span className="sm:hidden">Total</span>
+                            <span className="max-sm:hidden">Total Pemakaian</span>
                           </th>
                           <th className="max-sm:hidden py-2 pr-3 text-right font-medium">
                             Puncak Lonjakan
                           </th>
-                          <th className="py-2 text-right font-medium">
-                            Status FUP
+                          <th className="w-[18%] py-2 text-right font-medium leading-tight sm:w-[14%]">
+                            <span className="sm:hidden">Status</span>
+                            <span className="max-sm:hidden">Status FUP</span>
                           </th>
                         </tr>
                       </thead>
@@ -1655,7 +1717,7 @@ export function NetflowBoard() {
                             <td className="min-w-0 py-2.5 pr-2 sm:pr-3">
                               <CustomerCell name={cust.customerName || "Belum terpetakan"} sub={cust.pppoeUsername} />
                             </td>
-                            <td className="max-sm:hidden break-all py-2.5 pr-3 font-mono text-xs text-muted-foreground" title={cust.pppoeUsername}>
+                            <td className="max-sm:hidden break-words py-2.5 pr-3 font-mono text-xs text-muted-foreground" title={cust.pppoeUsername}>
                               {cust.pppoeUsername || "-"}
                             </td>
                             <td className="max-sm:hidden py-2.5 pr-3">
@@ -1666,13 +1728,13 @@ export function NetflowBoard() {
                             <td className="max-sm:hidden py-2.5 pr-3 text-xs text-muted-foreground">
                               {cust.odpName}
                             </td>
-                            <td className="py-2.5 pr-3 text-right tabular-nums text-xs">
+                            <td className="whitespace-nowrap py-2.5 pr-1.5 text-right tabular-nums text-[12px] text-success sm:pr-3 sm:text-xs">
                               {formatDataVolume(cust.rxBytes)}
                             </td>
-                            <td className="py-2.5 pr-3 text-right tabular-nums text-xs">
+                            <td className="whitespace-nowrap py-2.5 pr-1.5 text-right tabular-nums text-[12px] text-primary sm:pr-3 sm:text-xs">
                               {formatDataVolume(cust.txBytes)}
                             </td>
-                            <td className="py-2.5 pr-3 text-right tabular-nums font-semibold">
+                            <td className="whitespace-nowrap py-2.5 pr-1.5 text-right tabular-nums text-[12px] font-semibold sm:pr-3 sm:text-sm">
                               {formatDataVolume(cust.totalBytes)}
                             </td>
                             <td className="max-sm:hidden py-2.5 pr-3 text-right tabular-nums text-xs">
@@ -1703,23 +1765,21 @@ export function NetflowBoard() {
                                 cust.status === "exceeded" ? (
                                   <Badge
                                     variant="destructive"
-                                    className="text-[11px]"
+                                    className="whitespace-normal text-center text-[11px] leading-tight"
                                   >
-                                    Melewati Batas ({cust.fupPercent.toFixed(0)}
-                                    %)
+                                    Melewati<span className="max-sm:hidden"> Batas</span> ({cust.fupPercent.toFixed(0)}%)
                                   </Badge>
                                 ) : cust.status === "warning" ? (
                                   <Badge
                                     variant="outline"
-                                    className="border-warning/50 bg-warning/10 text-warning text-[11px]"
+                                    className="whitespace-normal border-warning/50 bg-warning/10 text-center text-warning text-[11px] leading-tight"
                                   >
-                                    Mendekati Batas (
-                                    {cust.fupPercent.toFixed(0)}%)
+                                    Mendekati<span className="max-sm:hidden"> Batas</span> ({cust.fupPercent.toFixed(0)}%)
                                   </Badge>
                                 ) : (
                                   <Badge
                                     variant="outline"
-                                    className="text-[11px] text-success"
+                                    className="whitespace-normal text-center text-[11px] leading-tight text-success"
                                   >
                                     Aman ({cust.fupPercent.toFixed(0)}%)
                                   </Badge>
@@ -1846,10 +1906,10 @@ export function NetflowBoard() {
                     )}
                     <div className="max-h-72 max-w-full overflow-y-auto overflow-x-hidden rounded-md border">
                       <table className="w-full max-w-full table-fixed text-left text-sm">
-                        <thead className="border-b bg-muted/40 text-xs text-muted-foreground">
+                        <thead className="border-b bg-muted/40 text-[11px] text-muted-foreground sm:text-xs">
                           <tr>
-                            <th className="py-2 px-3 font-medium">
-                              Nama Router
+                            <th className="w-[34%] py-2 px-2 font-medium sm:w-[22%] sm:px-3">
+                              Router
                             </th>
                             <th className="max-sm:hidden py-2 px-3 font-medium">Host IP</th>
                             <th className="max-sm:hidden py-2 px-3 font-medium">
@@ -1858,16 +1918,18 @@ export function NetflowBoard() {
                             <th className="max-sm:hidden py-2 px-3 font-medium">
                               Sampling Rate
                             </th>
-                            <th className="py-2 px-3 text-right font-medium">
-                              Total Flow
+                            <th className="w-[20%] whitespace-nowrap py-2 px-2 text-right font-medium sm:w-[12%] sm:px-3">
+                              <span className="sm:hidden">Flow</span>
+                              <span className="max-sm:hidden">Total Flow</span>
                             </th>
                             <th className="max-sm:hidden py-2 px-3 text-right font-medium">
                               Total Paket
                             </th>
-                            <th className="py-2 px-3 font-medium">
-                              Terakhir Terlihat
+                            <th className="w-[26%] py-2 px-2 font-medium leading-tight sm:w-[16%] sm:px-3">
+                              <span className="sm:hidden">Terakhir</span>
+                              <span className="max-sm:hidden">Terakhir Terlihat</span>
                             </th>
-                            <th className="py-2 px-3 text-right font-medium">
+                            <th className="w-[20%] py-2 px-2 text-right font-medium sm:w-[12%] sm:px-3">
                               Status
                             </th>
                           </tr>
@@ -1885,7 +1947,7 @@ export function NetflowBoard() {
                               ] })}
                               className="cursor-pointer hover:bg-muted/20"
                             >
-                              <td className="py-2.5 px-3 font-medium">
+                              <td className="break-words py-2.5 px-2 font-medium leading-snug sm:px-3">
                                 {exp.routerName}
                               </td>
                               <td className="max-sm:hidden py-2.5 px-3 font-mono text-xs">
@@ -1901,16 +1963,16 @@ export function NetflowBoard() {
                                   {exp.samplingRate} ({exp.multiplier}x)
                                 </span>
                               </td>
-                              <td className="py-2.5 px-3 text-right tabular-nums">
+                              <td className="whitespace-nowrap py-2.5 px-2 text-right text-[12px] tabular-nums sm:px-3 sm:text-sm">
                                 {formatInteger(exp.totalFlows)}
                               </td>
                               <td className="max-sm:hidden py-2.5 px-3 text-right tabular-nums">
                                 {formatInteger(exp.totalPackets)}
                               </td>
-                              <td className="py-2.5 px-3 text-xs text-muted-foreground">
+                              <td className="break-words py-2.5 px-2 text-xs leading-snug text-muted-foreground sm:px-3">
                                 {exp.lastSeenText}
                               </td>
-                              <td className="py-2.5 px-3 text-right">
+                              <td className="py-2.5 px-2 text-right sm:px-3">
                                 {exp.status === "active" ? (
                                   <span className="inline-flex items-center gap-1.5 text-xs text-success font-medium">
                                     <span className="size-2 rounded-full bg-success" />
@@ -2017,7 +2079,7 @@ export function NetflowBoard() {
                 <SimpleTable empty="Belum ada flow pada rentang/saringan ini."
                   head={["Pelanggan", "Flow · Protokol · Situs", "Sesi", "Download", "Upload", "Total", "Paket", "Terakhir"]}
                   rows={extra.flowAgg.slice(0, 50).map((a) => [
-                    <CustomerCell key="l" name={a.label} />, <span key="s" className="break-all text-xs text-muted-foreground" title={a.sub}>{a.sub}</span>,
+                    <CustomerCell key="l" name={a.label} />, <span key="s" className="break-words text-xs text-muted-foreground" title={a.sub}>{a.sub}</span>,
                     a.sessions, formatDataVolume(a.download), formatDataVolume(a.upload), formatDataVolume(a.bytes), formatPacketCount(a.packets),
                     formatAlertTime(a.last, state?.now ?? a.last),
                   ])}
@@ -2031,7 +2093,7 @@ export function NetflowBoard() {
                 <SimpleTable empty="Belum ada pelanggan terpetakan dari flow."
                   head={["Pelanggan", "PPPoE · IP Klien", "Sesi", "Download", "Upload", "Total", "Paket", "Terakhir"]}
                   rows={extra.customerAgg.slice(0, 50).map((a) => [
-                    <CustomerCell key="l" name={a.label} sub={a.sub} />, <span key="s" className="break-all font-mono text-xs" title={a.sub}>{a.sub}</span>,
+                    <CustomerCell key="l" name={a.label} sub={a.sub} />, <span key="s" className="break-words font-mono text-xs" title={a.sub}>{a.sub}</span>,
                     a.sessions, formatDataVolume(a.download), formatDataVolume(a.upload), formatDataVolume(a.bytes), formatPacketCount(a.packets),
                     formatAlertTime(a.last, state?.now ?? a.last),
                   ])}
@@ -2045,7 +2107,7 @@ export function NetflowBoard() {
                 <SimpleTable empty="Belum ada sesi untuk diklasifikasikan."
                   head={["Kategori", "Dasar Perkiraan Terbesar", "Sesi", "Download", "Upload", "Total", "Terakhir"]}
                   rows={extra.siteAgg.map((a) => [
-                    <Badge key="l" variant="secondary">{a.label}</Badge>, <span key="s" className="text-xs text-muted-foreground">{a.sub}</span>,
+                    <Badge key="l" variant="secondary" className="whitespace-normal break-words text-left leading-snug">{a.label}</Badge>, <span key="s" className="text-xs text-muted-foreground">{a.sub}</span>,
                     a.sessions, formatDataVolume(a.download), formatDataVolume(a.upload), formatDataVolume(a.bytes),
                     formatAlertTime(a.last, state?.now ?? a.last),
                   ])}
@@ -2055,7 +2117,7 @@ export function NetflowBoard() {
                 <SimpleTable empty="Belum ada data situs per pelanggan."
                   head={["Pelanggan", "Situs/Aplikasi", "Sesi", "Download", "Upload", "Total", "Terakhir Terlihat"]}
                   rows={extra.customerSite.slice(0, 100).map((a) => [
-                    <CustomerCell key="l" name={a.label} />, <span key="s" className="break-all text-xs" title={a.sub}><Badge variant="outline" className="whitespace-normal break-all text-left">{a.sub}</Badge></span>,
+                    <CustomerCell key="l" name={a.label} />, <span key="s" className="break-words text-xs" title={a.sub}><Badge variant="outline" className="whitespace-normal break-words text-left leading-snug">{a.sub}</Badge></span>,
                     a.sessions, formatDataVolume(a.download), formatDataVolume(a.upload), formatDataVolume(a.bytes),
                     formatAlertTime(a.last, state?.now ?? a.last),
                   ])}
@@ -2127,7 +2189,7 @@ export function NetflowBoard() {
                   head={["Pelanggan", "Alasan", "Sesi", "Total", "Paket", "Terakhir"]}
                   rows={extra.anomalies.slice(0, 50).map((a) => [
                     <CustomerCell key="l" name={a.customer} sub={`${a.customerSub} · ${a.siteLabel}`} />,
-                    <Badge key="s" variant="outline" className="border-warning/50 bg-warning/10 text-warning">{a.reason}</Badge>,
+                    <Badge key="s" variant="outline" className="whitespace-normal break-words border-warning/50 bg-warning/10 text-left leading-snug text-warning">{a.reason}</Badge>,
                     1, formatDataVolume(a.f.bytes), formatPacketCount(a.f.packets), formatAlertTime(a.f.endedAt, state?.now ?? a.f.endedAt),
                   ])}
                   onRow={(i) => setSelected(extra.anomalies[i].f)} />

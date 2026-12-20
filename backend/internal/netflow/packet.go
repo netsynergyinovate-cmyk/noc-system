@@ -56,61 +56,144 @@ type TemplateField struct {
 	Enterprise uint32
 }
 
+// TemplateKey mengidentifikasi satu template exporter. Version ikut kunci:
+// template ID v9 dan IPFIX dari exporter yang sama boleh sama dan tidak
+// boleh saling menimpa.
 type TemplateKey struct {
 	Addr       netip.Addr
+	Version    uint16 // 9 atau 10 (IPFIX)
 	DomainID   uint32
 	TemplateID uint16
 }
 
+// TemplateCache adalah registry template exporter v9/IPFIX.
+//
+// Data yang datang sebelum templatenya tidak bisa didekode (definisi field
+// hanya ada di template exporter, tidak boleh dikarang); template ID-nya
+// dicatat di pending. Begitu exporter mengirim template/options template
+// itu, SetTemplate/SetOptions mendaftarkannya dan menghapusnya dari
+// pending, jadi hitungan "template belum terdaftar" turun sendiri ke 0 —
+// bukan penghitung kumulatif yang tidak pernah turun.
 type TemplateCache struct {
 	mu        sync.RWMutex
 	templates map[TemplateKey][]TemplateField
 	options   map[TemplateKey][]TemplateField
+	pending   map[TemplateKey]struct{}
 }
 
 func NewTemplateCache() *TemplateCache {
 	return &TemplateCache{
 		templates: make(map[TemplateKey][]TemplateField),
 		options:   make(map[TemplateKey][]TemplateField),
+		pending:   make(map[TemplateKey]struct{}),
 	}
 }
 
-func (tc *TemplateCache) SetTemplate(addr netip.Addr, domainID uint32, templateID uint16, fields []TemplateField) {
-	if tc == nil {
+func templateKey(addr netip.Addr, version uint16, domainID uint32, templateID uint16) TemplateKey {
+	return TemplateKey{Addr: addr.Unmap(), Version: version, DomainID: domainID, TemplateID: templateID}
+}
+
+// SetTemplate mendaftarkan template exporter. fields kosong adalah
+// penarikan template (withdrawal): registrasi dihapus.
+func (tc *TemplateCache) SetTemplate(addr netip.Addr, version uint16, domainID uint32, templateID uint16, fields []TemplateField) {
+	if tc == nil || templateID < 256 {
 		return
 	}
 	tc.mu.Lock()
 	defer tc.mu.Unlock()
-	tc.templates[TemplateKey{Addr: addr, DomainID: domainID, TemplateID: templateID}] = fields
+	key := templateKey(addr, version, domainID, templateID)
+	if len(fields) == 0 {
+		delete(tc.templates, key)
+		return
+	}
+	tc.templates[key] = fields
+	delete(tc.pending, key)
 }
 
-func (tc *TemplateCache) GetTemplate(addr netip.Addr, domainID uint32, templateID uint16) ([]TemplateField, bool) {
+func (tc *TemplateCache) GetTemplate(addr netip.Addr, version uint16, domainID uint32, templateID uint16) ([]TemplateField, bool) {
 	if tc == nil {
 		return nil, false
 	}
 	tc.mu.RLock()
 	defer tc.mu.RUnlock()
-	f, ok := tc.templates[TemplateKey{Addr: addr, DomainID: domainID, TemplateID: templateID}]
+	f, ok := tc.templates[templateKey(addr, version, domainID, templateID)]
 	return f, ok
 }
 
-func (tc *TemplateCache) SetOptions(addr netip.Addr, domainID uint32, templateID uint16, fields []TemplateField) {
-	if tc == nil {
+// SetOptions mendaftarkan options template exporter (sampling rate dsb).
+func (tc *TemplateCache) SetOptions(addr netip.Addr, version uint16, domainID uint32, templateID uint16, fields []TemplateField) {
+	if tc == nil || templateID < 256 {
 		return
 	}
 	tc.mu.Lock()
 	defer tc.mu.Unlock()
-	tc.options[TemplateKey{Addr: addr, DomainID: domainID, TemplateID: templateID}] = fields
+	key := templateKey(addr, version, domainID, templateID)
+	if len(fields) == 0 {
+		delete(tc.options, key)
+		return
+	}
+	tc.options[key] = fields
+	delete(tc.pending, key)
 }
 
-func (tc *TemplateCache) GetOptions(addr netip.Addr, domainID uint32, templateID uint16) ([]TemplateField, bool) {
+func (tc *TemplateCache) GetOptions(addr netip.Addr, version uint16, domainID uint32, templateID uint16) ([]TemplateField, bool) {
 	if tc == nil {
 		return nil, false
 	}
 	tc.mu.RLock()
 	defer tc.mu.RUnlock()
-	f, ok := tc.options[TemplateKey{Addr: addr, DomainID: domainID, TemplateID: templateID}]
+	f, ok := tc.options[templateKey(addr, version, domainID, templateID)]
 	return f, ok
+}
+
+// MarkPending mencatat data exporter yang templatenya belum terdaftar.
+func (tc *TemplateCache) MarkPending(addr netip.Addr, version uint16, domainID uint32, templateID uint16) {
+	if tc == nil {
+		return
+	}
+	tc.mu.Lock()
+	defer tc.mu.Unlock()
+	if tc.pending == nil {
+		tc.pending = make(map[TemplateKey]struct{})
+	}
+	tc.pending[templateKey(addr, version, domainID, templateID)] = struct{}{}
+}
+
+// PendingTemplates: jumlah template exporter berbeda yang datanya sudah
+// datang tetapi templatenya belum terdaftar saat ini (bukan kumulatif).
+func (tc *TemplateCache) PendingTemplates() int {
+	if tc == nil {
+		return 0
+	}
+	tc.mu.RLock()
+	defer tc.mu.RUnlock()
+	return len(tc.pending)
+}
+
+// RegisteredTemplates: jumlah template + options template terdaftar;
+// addr tidak valid berarti semua exporter.
+func (tc *TemplateCache) RegisteredTemplates(addr netip.Addr) int {
+	if tc == nil {
+		return 0
+	}
+	tc.mu.RLock()
+	defer tc.mu.RUnlock()
+	if !addr.IsValid() {
+		return len(tc.templates) + len(tc.options)
+	}
+	addr = addr.Unmap()
+	n := 0
+	for key := range tc.templates {
+		if key.Addr == addr {
+			n++
+		}
+	}
+	for key := range tc.options {
+		if key.Addr == addr {
+			n++
+		}
+	}
+	return n
 }
 
 var defaultGlobalTemplates = NewTemplateCache()
@@ -359,6 +442,15 @@ func ParseV9WithCache(from netip.Addr, b []byte, tc *TemplateCache) ([]Record, u
 	var samplingRate uint32
 	var unknownTemplates int
 
+	// Dua putaran: daftarkan semua template/options dalam datagram ini
+	// dulu, baru dekode data. Exporter boleh mengirim data sebelum
+	// template dalam paket yang sama; satu putaran membuang data itu dan
+	// menghitungnya "template belum terdaftar" selamanya.
+	type flowSet struct {
+		id      uint16
+		content []byte
+	}
+	var sets []flowSet
 	pos := HeaderLenV9
 	for pos+4 <= len(b) {
 		flowSetID := be.Uint16(b[pos:])
@@ -366,86 +458,94 @@ func ParseV9WithCache(from netip.Addr, b []byte, tc *TemplateCache) ([]Record, u
 		if length < 4 || pos+length > len(b) {
 			return nil, 0, unknownTemplates, fmt.Errorf("%w: flowset terpotong id=%d len=%d", ErrInvalidPacket, flowSetID, length)
 		}
-		content := b[pos+4 : pos+length]
+		sets = append(sets, flowSet{flowSetID, b[pos+4 : pos+length]})
 		pos += length
-
-		switch {
-		case flowSetID == 0:
-			// Template FlowSet
-			tPos := 0
-			for tPos+4 <= len(content) {
-				tmplID := be.Uint16(content[tPos:])
-				fieldCount := int(be.Uint16(content[tPos+2:]))
-				tPos += 4
-				if tPos+fieldCount*4 > len(content) {
-					break
-				}
-				fields := make([]TemplateField, fieldCount)
-				for j := range fieldCount {
-					fields[j] = TemplateField{
-						Type:   be.Uint16(content[tPos:]),
-						Length: be.Uint16(content[tPos+2:]),
-					}
-					tPos += 4
-				}
-				tc.SetTemplate(from, sourceID, tmplID, fields)
+	}
+	for pass := 0; pass < 2; pass++ {
+		for _, set := range sets {
+			flowSetID, content := set.id, set.content
+			if (pass == 0) != (flowSetID < 256) {
+				continue
 			}
-
-		case flowSetID == 1:
-			// Options Template FlowSet
-			tPos := 0
-			for tPos+6 <= len(content) {
-				tmplID := be.Uint16(content[tPos:])
-				scopeLen := int(be.Uint16(content[tPos+2:]))
-				optLen := int(be.Uint16(content[tPos+4:]))
-				tPos += 6
-				totalLen := scopeLen + optLen
-				if tPos+totalLen > len(content) {
-					break
-				}
-				numFields := totalLen / 4
-				fields := make([]TemplateField, numFields)
-				for j := range numFields {
-					fields[j] = TemplateField{
-						Type:   be.Uint16(content[tPos:]),
-						Length: be.Uint16(content[tPos+2:]),
-					}
+			switch {
+			case flowSetID == 0:
+				// Template FlowSet
+				tPos := 0
+				for tPos+4 <= len(content) {
+					tmplID := be.Uint16(content[tPos:])
+					fieldCount := int(be.Uint16(content[tPos+2:]))
 					tPos += 4
+					if tPos+fieldCount*4 > len(content) {
+						break
+					}
+					fields := make([]TemplateField, fieldCount)
+					for j := range fieldCount {
+						fields[j] = TemplateField{
+							Type:   be.Uint16(content[tPos:]),
+							Length: be.Uint16(content[tPos+2:]),
+						}
+						tPos += 4
+					}
+					tc.SetTemplate(from, 9, sourceID, tmplID, fields)
 				}
-				tc.SetOptions(from, sourceID, tmplID, fields)
-			}
 
-		case flowSetID >= 256:
-			// Data FlowSet
-			if tmpl, ok := tc.GetOptions(from, sourceID, flowSetID); ok {
-				recLen := 0
-				for _, f := range tmpl {
-					recLen += int(f.Length)
+			case flowSetID == 1:
+				// Options Template FlowSet
+				tPos := 0
+				for tPos+6 <= len(content) {
+					tmplID := be.Uint16(content[tPos:])
+					scopeLen := int(be.Uint16(content[tPos+2:]))
+					optLen := int(be.Uint16(content[tPos+4:]))
+					tPos += 6
+					totalLen := scopeLen + optLen
+					if tPos+totalLen > len(content) {
+						break
+					}
+					numFields := totalLen / 4
+					fields := make([]TemplateField, numFields)
+					for j := range numFields {
+						fields[j] = TemplateField{
+							Type:   be.Uint16(content[tPos:]),
+							Length: be.Uint16(content[tPos+2:]),
+						}
+						tPos += 4
+					}
+					tc.SetOptions(from, 9, sourceID, tmplID, fields)
 				}
-				if recLen > 0 {
-					for dPos := 0; dPos+recLen <= len(content); dPos += recLen {
-						rate := decodeOptionsSamplingRate(tmpl, content[dPos:dPos+recLen])
-						if rate > 0 {
-							samplingRate = rate
+
+			case flowSetID >= 256:
+				// Data FlowSet
+				if tmpl, ok := tc.GetOptions(from, 9, sourceID, flowSetID); ok {
+					recLen := 0
+					for _, f := range tmpl {
+						recLen += int(f.Length)
+					}
+					if recLen > 0 {
+						for dPos := 0; dPos+recLen <= len(content); dPos += recLen {
+							rate := decodeOptionsSamplingRate(tmpl, content[dPos:dPos+recLen])
+							if rate > 0 {
+								samplingRate = rate
+							}
 						}
 					}
-				}
-			} else if tmpl, ok := tc.GetTemplate(from, sourceID, flowSetID); ok {
-				recLen := 0
-				for _, f := range tmpl {
-					recLen += int(f.Length)
-				}
-				if recLen > 0 {
-					for dPos := 0; dPos+recLen <= len(content); dPos += recLen {
-						rec, rate := decodeRecord(tmpl, content[dPos:dPos+recLen])
-						if rate > 0 {
-							samplingRate = rate
-						}
-						records = append(records, rec)
+				} else if tmpl, ok := tc.GetTemplate(from, 9, sourceID, flowSetID); ok {
+					recLen := 0
+					for _, f := range tmpl {
+						recLen += int(f.Length)
 					}
+					if recLen > 0 {
+						for dPos := 0; dPos+recLen <= len(content); dPos += recLen {
+							rec, rate := decodeRecord(tmpl, content[dPos:dPos+recLen])
+							if rate > 0 {
+								samplingRate = rate
+							}
+							records = append(records, rec)
+						}
+					}
+				} else {
+					unknownTemplates++
+					tc.MarkPending(from, 9, sourceID, flowSetID)
 				}
-			} else {
-				unknownTemplates++
 			}
 		}
 	}
@@ -482,6 +582,12 @@ func ParseIPFIXWithCache(from netip.Addr, b []byte, tc *TemplateCache) ([]Record
 	var samplingRate uint32
 	var unknownTemplates int
 
+	// Dua putaran seperti v9: template/options didaftarkan dulu.
+	type ipfixSet struct {
+		id      uint16
+		content []byte
+	}
+	var sets []ipfixSet
 	pos := HeaderLenIPFIX
 	for pos+4 <= msgLen {
 		setID := be.Uint16(b[pos:])
@@ -489,108 +595,116 @@ func ParseIPFIXWithCache(from netip.Addr, b []byte, tc *TemplateCache) ([]Record
 		if setLength < 4 || pos+setLength > msgLen {
 			return nil, 0, unknownTemplates, fmt.Errorf("%w: ipfix set terpotong id=%d len=%d", ErrInvalidPacket, setID, setLength)
 		}
-		content := b[pos+4 : pos+setLength]
+		sets = append(sets, ipfixSet{setID, b[pos+4 : pos+setLength]})
 		pos += setLength
-
-		switch {
-		case setID == 2:
-			// Template Set
-			tPos := 0
-			for tPos+4 <= len(content) {
-				tmplID := be.Uint16(content[tPos:])
-				fieldCount := int(be.Uint16(content[tPos+2:]))
-				tPos += 4
-				fields := make([]TemplateField, 0, fieldCount)
-				for range fieldCount {
-					if tPos+4 > len(content) {
-						break
-					}
-					fType := be.Uint16(content[tPos:])
-					fLen := be.Uint16(content[tPos+2:])
+	}
+	for pass := 0; pass < 2; pass++ {
+		for _, set := range sets {
+			setID, content := set.id, set.content
+			if (pass == 0) != (setID < 256) {
+				continue
+			}
+			switch {
+			case setID == 2:
+				// Template Set
+				tPos := 0
+				for tPos+4 <= len(content) {
+					tmplID := be.Uint16(content[tPos:])
+					fieldCount := int(be.Uint16(content[tPos+2:]))
 					tPos += 4
-					var enterprise uint32
-					if fType&0x8000 != 0 {
-						fType = fType & 0x7FFF
+					fields := make([]TemplateField, 0, fieldCount)
+					for range fieldCount {
 						if tPos+4 > len(content) {
 							break
 						}
-						enterprise = be.Uint32(content[tPos:])
+						fType := be.Uint16(content[tPos:])
+						fLen := be.Uint16(content[tPos+2:])
 						tPos += 4
+						var enterprise uint32
+						if fType&0x8000 != 0 {
+							fType = fType & 0x7FFF
+							if tPos+4 > len(content) {
+								break
+							}
+							enterprise = be.Uint32(content[tPos:])
+							tPos += 4
+						}
+						fields = append(fields, TemplateField{Type: fType, Length: fLen, Enterprise: enterprise})
 					}
-					fields = append(fields, TemplateField{Type: fType, Length: fLen, Enterprise: enterprise})
+					tc.SetTemplate(from, 10, domainID, tmplID, fields)
 				}
-				tc.SetTemplate(from, domainID, tmplID, fields)
-			}
 
-		case setID == 3:
-			// Options Template Set
-			tPos := 0
-			for tPos+6 <= len(content) {
-				tmplID := be.Uint16(content[tPos:])
-				fieldCount := int(be.Uint16(content[tPos+2:]))
-				scopeFieldCount := int(be.Uint16(content[tPos+4:]))
-				_ = scopeFieldCount
-				tPos += 6
-				fields := make([]TemplateField, 0, fieldCount)
-				for range fieldCount {
-					if tPos+4 > len(content) {
-						break
-					}
-					fType := be.Uint16(content[tPos:])
-					fLen := be.Uint16(content[tPos+2:])
-					tPos += 4
-					var enterprise uint32
-					if fType&0x8000 != 0 {
-						fType = fType & 0x7FFF
+			case setID == 3:
+				// Options Template Set
+				tPos := 0
+				for tPos+6 <= len(content) {
+					tmplID := be.Uint16(content[tPos:])
+					fieldCount := int(be.Uint16(content[tPos+2:]))
+					scopeFieldCount := int(be.Uint16(content[tPos+4:]))
+					_ = scopeFieldCount
+					tPos += 6
+					fields := make([]TemplateField, 0, fieldCount)
+					for range fieldCount {
 						if tPos+4 > len(content) {
 							break
 						}
-						enterprise = be.Uint32(content[tPos:])
+						fType := be.Uint16(content[tPos:])
+						fLen := be.Uint16(content[tPos+2:])
 						tPos += 4
+						var enterprise uint32
+						if fType&0x8000 != 0 {
+							fType = fType & 0x7FFF
+							if tPos+4 > len(content) {
+								break
+							}
+							enterprise = be.Uint32(content[tPos:])
+							tPos += 4
+						}
+						fields = append(fields, TemplateField{Type: fType, Length: fLen, Enterprise: enterprise})
 					}
-					fields = append(fields, TemplateField{Type: fType, Length: fLen, Enterprise: enterprise})
+					tc.SetOptions(from, 10, domainID, tmplID, fields)
 				}
-				tc.SetOptions(from, domainID, tmplID, fields)
-			}
 
-		case setID >= 256:
-			// Data Set
-			if tmpl, ok := tc.GetOptions(from, domainID, setID); ok {
-				recLen := 0
-				for _, f := range tmpl {
-					recLen += int(f.Length)
-				}
-				if recLen > 0 {
-					for dPos := 0; dPos+recLen <= len(content); dPos += recLen {
-						rate := decodeOptionsSamplingRate(tmpl, content[dPos:dPos+recLen])
-						if rate > 0 {
-							samplingRate = rate
+			case setID >= 256:
+				// Data Set
+				if tmpl, ok := tc.GetOptions(from, 10, domainID, setID); ok {
+					recLen := 0
+					for _, f := range tmpl {
+						recLen += int(f.Length)
+					}
+					if recLen > 0 {
+						for dPos := 0; dPos+recLen <= len(content); dPos += recLen {
+							rate := decodeOptionsSamplingRate(tmpl, content[dPos:dPos+recLen])
+							if rate > 0 {
+								samplingRate = rate
+							}
 						}
 					}
-				}
-			} else if tmpl, ok := tc.GetTemplate(from, domainID, setID); ok {
-				recLen := 0
-				hasVarlen := false
-				for _, f := range tmpl {
-					if f.Length == 65535 {
-						hasVarlen = true
-						break
-					}
-					recLen += int(f.Length)
-				}
-				if !hasVarlen && recLen > 0 {
-					for dPos := 0; dPos+recLen <= len(content); dPos += recLen {
-						rec, rate := decodeRecord(tmpl, content[dPos:dPos+recLen])
-						if rate > 0 {
-							samplingRate = rate
+				} else if tmpl, ok := tc.GetTemplate(from, 10, domainID, setID); ok {
+					recLen := 0
+					hasVarlen := false
+					for _, f := range tmpl {
+						if f.Length == 65535 {
+							hasVarlen = true
+							break
 						}
-						records = append(records, rec)
+						recLen += int(f.Length)
+					}
+					if !hasVarlen && recLen > 0 {
+						for dPos := 0; dPos+recLen <= len(content); dPos += recLen {
+							rec, rate := decodeRecord(tmpl, content[dPos:dPos+recLen])
+							if rate > 0 {
+								samplingRate = rate
+							}
+							records = append(records, rec)
+						}
+					} else {
+						unknownTemplates++
 					}
 				} else {
 					unknownTemplates++
+					tc.MarkPending(from, 10, domainID, setID)
 				}
-			} else {
-				unknownTemplates++
 			}
 		}
 	}

@@ -1,0 +1,642 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  ArrowLeftRight,
+  ArrowRight,
+  Check,
+  CircleAlert,
+  FileText,
+  History,
+  Info,
+  Pencil,
+  Receipt,
+  RefreshCw,
+  Scale,
+  TrendingUp,
+  TriangleAlert,
+  Upload,
+  Users,
+  Wallet,
+  type LucideIcon,
+} from "lucide-react";
+import { backendGet } from "@/lib/dashboard/backend-api";
+import { MetricCard, type MetricTone } from "@/components/dashboard/metric-card";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+
+type Row = {
+  no: number;
+  kodeInvoice: string;
+  idPelanggan: string;
+  nama: string;
+  tagihan: number;
+  dpp: number;
+  ppn: number;
+  bhpUso: number;
+  status?: string;
+  terkumpul?: number;
+  sisa?: number;
+};
+type Audit = {
+  month: string;
+  version: number;
+  note: string;
+  by: string;
+  at: string;
+  rows: Row[];
+  rowCount: number;
+  gross: number;
+  ppn: number;
+  bhpUso: number;
+  otherTax: number;
+  netMitra: number;
+  collected: number;
+  uncollected: number;
+  activeMatched: number;
+  activeUnbilled: string[];
+  kasirGross: number;
+  kasirDiff: number;
+};
+type Acc = { month: string; gross: number; net: number };
+
+const rp = (n: number) => "Rp" + Math.round(n || 0).toLocaleString("id-ID");
+
+// Audit kosong: kartu + grafik tetap tampil (Rp0) sebelum ada hasil impor.
+const emptyAudit = (month: string): Audit => ({
+  month,
+  version: 0,
+  note: "",
+  by: "",
+  at: "",
+  rows: [],
+  rowCount: 0,
+  gross: 0,
+  ppn: 0,
+  bhpUso: 0,
+  otherTax: 0,
+  netMitra: 0,
+  collected: 0,
+  uncollected: 0,
+  activeMatched: 0,
+  activeUnbilled: [],
+  kasirGross: 0,
+  kasirDiff: 0,
+});
+
+// Tab berwarna satu bar: tiap tab ikon + warna aksen sendiri, aktif terisi.
+const TABS: { label: string; icon: LucideIcon; active: string; idleIcon: string }[] = [
+  { label: "Hasil Scanner", icon: FileText, active: "bg-primary text-primary-foreground", idleIcon: "text-primary" },
+  { label: "Impor PDF", icon: Upload, active: "bg-chart-1 text-white", idleIcon: "text-chart-1" },
+  { label: "Perbandingan", icon: ArrowLeftRight, active: "bg-chart-2 text-white", idleIcon: "text-chart-2" },
+  { label: "Selisih & Potongan", icon: Scale, active: "bg-warning text-white", idleIcon: "text-warning" },
+  { label: "Pendapatan", icon: TrendingUp, active: "bg-success text-white", idleIcon: "text-success" },
+  { label: "Revisi CS", icon: History, active: "bg-destructive text-white", idleIcon: "text-destructive" },
+];
+
+// Kartu angka memakai MetricCard aplikasi (sama Dashboard), bukan kartu
+// buatan sendiri: token warna, radius, bayangan, dan transisi hover persis.
+function StatCard({
+  label,
+  value,
+  sub,
+  icon,
+  tone = "neutral",
+  onClick,
+}: {
+  label: string;
+  value: string;
+  sub: string;
+  icon: LucideIcon;
+  tone?: MetricTone;
+  onClick?: () => void;
+}) {
+  return (
+    <MetricCard
+      label={label}
+      value={value}
+      hint={sub}
+      Icon={icon}
+      tone={tone}
+      onClick={onClick}
+      role={onClick ? "button" : undefined}
+      tabIndex={onClick ? 0 : undefined}
+      onKeyDown={
+        onClick
+          ? (e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                onClick();
+              }
+            }
+          : undefined
+      }
+      className={onClick ? "cursor-pointer" : undefined}
+    />
+  );
+}
+
+// Kartu grafik memakai Card aplikasi.
+function ChartCard({
+  title,
+  info,
+  onInfo,
+  children,
+  className = "",
+}: {
+  title: string;
+  info: string;
+  onInfo: (title: string, body: string) => void;
+  children: ReactNode;
+  className?: string;
+}) {
+  return (
+    <Card className={`py-4 shadow-2xs ${className}`}>
+      <CardContent className="px-4">
+        <div className="flex items-center justify-between gap-2">
+          <b className="text-sm">{title}</b>
+          <button
+            type="button"
+            aria-label={`Penjelasan ${title}`}
+            onClick={() => onInfo(title, info)}
+            className="rounded-full p-1 text-muted-foreground transition hover:bg-muted hover:text-foreground"
+          >
+            <Info className="size-4" aria-hidden />
+          </button>
+        </div>
+        {children}
+      </CardContent>
+    </Card>
+  );
+}
+
+export default function ScannerAuditInvoicePage() {
+  const [tab, setTab] = useState(0);
+  const [month, setMonth] = useState(() => new Date().toISOString().slice(0, 7));
+  const [audit, setAudit] = useState<Audit | null>(null);
+  const [history, setHistory] = useState<Audit[]>([]);
+  const [acc, setAcc] = useState<Acc[]>([]);
+  const [popup, setPopup] = useState<{ title: string; body: string } | null>(null);
+  const [msg, setMsg] = useState<{ text: string; ok: boolean } | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  // Auth pola aplikasi: backendGet memakai tiket realtime (POST
+  // /api/realtime/ticket) ke backend Go, bukan token manual.
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const [a, h, ac] = await Promise.all([
+        backendGet<Audit | null>("/api/v1/scanner", { month }),
+        backendGet<Audit[] | null>("/api/v1/scanner/history", { month }),
+        backendGet<Acc[] | null>("/api/v1/scanner/accumulation"),
+      ]);
+      setAudit(a);
+      setHistory(h || []);
+      setAcc(ac || []);
+    } catch (e) {
+      setMsg({ text: e instanceof Error ? e.message : "Gagal memuat", ok: false });
+    } finally {
+      setLoading(false);
+    }
+  }, [month]);
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  async function importPdf(file: File, note: string) {
+    setImporting(true);
+    setMsg(null);
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      fd.append("month", month);
+      fd.append("note", note);
+      fd.append("by", "CS");
+      // Impor multipart: ambil tiket realtime {token, apiUrl} lalu POST ke
+      // backend Go; sekali coba ulang dengan tiket baru bila 401.
+      const attempt = async () => {
+        const t = await fetch("/api/realtime/ticket", { method: "POST" });
+        const tj = await t.json().catch(() => ({}));
+        const ticket = tj?.data as { token?: string; apiUrl?: string } | undefined;
+        if (!t.ok || !ticket?.token || !ticket?.apiUrl) {
+          throw new Error("Tiket backend tidak bisa diterbitkan.");
+        }
+        return fetch(`${ticket.apiUrl}/api/v1/scanner/import`, {
+          method: "POST",
+          body: fd,
+          headers: { Authorization: `Bearer ${ticket.token}` },
+        });
+      };
+      let res = await attempt();
+      if (res.status === 401) res = await attempt();
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setMsg({ text: j.error || `HTTP ${res.status}`, ok: false });
+        return;
+      }
+      setAudit(j.data);
+      setMsg({ text: `Terbaca ${j.data.rowCount} baris · versi v${j.data.version}`, ok: true });
+      setTab(0);
+      load();
+    } catch (e) {
+      setMsg({ text: e instanceof Error ? e.message : "Impor gagal", ok: false });
+    } finally {
+      setImporting(false);
+      if (fileRef.current) fileRef.current.value = "";
+    }
+  }
+
+  const has = audit !== null;
+  const a = audit ?? emptyAudit(month);
+  const pct = a.gross ? Math.round((a.collected / a.gross) * 100) : 0;
+  const maxAcc = Math.max(1, ...acc.map((x) => x.gross));
+  const showPopup = (title: string, body: string) => setPopup({ title, body });
+  const emptyNote = has ? null : (
+    <div className="flex flex-wrap items-center gap-3 rounded-lg border border-primary/30 bg-primary/5 p-3 text-sm">
+      <span className="rounded-md bg-primary p-2 text-primary-foreground">
+        <FileText className="size-4" aria-hidden />
+      </span>
+      <span className="min-w-0 flex-1">
+        <b>Belum ada hasil scanner bulan ini.</b>{" "}
+        <span className="text-muted-foreground">Angka di bawah masih Rp0 — impor PDF invoice CS/Admin untuk mulai audit.</span>
+      </span>
+      <button
+        type="button"
+        onClick={() => setTab(1)}
+        className="inline-flex items-center gap-1.5 rounded-md bg-primary px-3.5 py-2 font-bold text-primary-foreground shadow-xs transition hover:opacity-90"
+      >
+        <Upload className="size-4" aria-hidden /> Impor PDF
+      </button>
+    </div>
+  );
+
+  return (
+    <div className="flex w-full flex-col gap-4 text-foreground">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">Scanner Audit Invoice</h1>
+          <p className="text-sm text-muted-foreground">
+            Audit invoice Mitra dari PDF CS/Admin, dicocokkan ke Kasir dan pendapatan bersih mitra.
+          </p>
+        </div>
+        <Button type="button" onClick={() => setTab(1)}>
+          <Upload className="size-4" aria-hidden /> Impor PDF CS/Admin
+        </Button>
+      </div>
+
+      <Tabs value={String(tab)} onValueChange={(v) => setTab(Number(v))}>
+        <TabsList className="h-auto max-w-full flex-wrap justify-start">
+          {TABS.map((t, i) => {
+            const Icon = t.icon;
+            return (
+              <TabsTrigger key={t.label} value={String(i)} className="gap-1.5">
+                <Icon className={`size-4 ${tab === i ? "" : t.idleIcon}`} aria-hidden />
+                {t.label}
+              </TabsTrigger>
+            );
+          })}
+        </TabsList>
+      </Tabs>
+
+      <div className="flex flex-wrap items-center gap-3">
+        <label className="flex items-center gap-2 text-sm">
+          Bulan
+          <input
+            type="month"
+            value={month}
+            onChange={(e) => setMonth(e.target.value)}
+            className="rounded-md border bg-card px-2.5 py-1.5 text-foreground dark:[color-scheme:dark]"
+          />
+        </label>
+        <span className="text-xs text-muted-foreground">Backend Go · sinkron Kasir super admin</span>
+        {loading && (
+          <span className="inline-flex items-center gap-1.5 text-sm text-muted-foreground">
+            <RefreshCw className="size-4 animate-spin" aria-hidden /> Memuat…
+          </span>
+        )}
+        {msg && (
+          <span
+            className={`inline-flex items-center gap-1.5 text-sm font-semibold ${
+              msg.ok ? "text-success" : "text-destructive"
+            }`}
+          >
+            {msg.ok ? <Check className="size-4" aria-hidden /> : <TriangleAlert className="size-4" aria-hidden />}
+            {msg.text}
+          </span>
+        )}
+      </div>
+
+      {tab === 0 && (
+        <div key="tab-hasil" className="flex flex-col gap-3 animate-in fade-in-50 duration-200 motion-reduce:animate-none">
+          {emptyNote}
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+            <StatCard label="Invoice admin" value={rp(a.gross)} sub={has ? `${a.rowCount} baris terbaca` : "belum ada impor"} icon={FileText} tone="neutral" onClick={() => showPopup("Invoice admin", has ? `${a.rowCount} baris · ${rp(a.gross)} · versi v${a.version}` : "Belum ada hasil scanner bulan ini. Impor PDF invoice CS/Admin dulu.")} />
+            <StatCard label="Terkumpul real" value={rp(a.collected)} sub="masuk rekening" icon={Wallet} tone="success" onClick={() => showPopup("Terkumpul real", rp(a.collected))} />
+            <StatCard label="Belum terkumpul" value={rp(a.uncollected)} sub={a.month} icon={CircleAlert} tone="danger" onClick={() => showPopup("Belum terkumpul", rp(a.uncollected))} />
+            <StatCard label="Bersih Mitra Jefri" value={rp(a.netMitra)} sub="hak mitra" icon={TrendingUp} tone="neutral" onClick={() => showPopup("Bersih Mitra Jefri", `Kotor ${rp(a.gross)} → bersih ${rp(a.netMitra)}`)} />
+          </div>
+          <div className="grid gap-3 lg:grid-cols-2">
+            <ChartCard title="Terkumpul vs belum" info="Donat menunjukkan porsi tagihan invoice admin yang sudah terkumpul real masuk rekening dibanding yang belum terkumpul bulan ini." onInfo={showPopup}>
+              <div className="mt-2 flex items-center gap-5">
+                <svg width="150" height="150" viewBox="0 0 42 42" role="img" aria-label={`Terkumpul ${pct}%`}>
+                  <circle cx="21" cy="21" r="15.9" fill="none" stroke="var(--border)" strokeWidth="7" />
+                  <circle cx="21" cy="21" r="15.9" fill="none" stroke="var(--success)" strokeWidth="7" strokeLinecap="round" strokeDasharray={`${pct} ${100 - pct}`} strokeDashoffset="25" className="transition-all duration-700 motion-reduce:transition-none" />
+                  <text x="21" y="23.5" textAnchor="middle" fontSize="8" fontWeight="800" fill="var(--success)">{pct}%</text>
+                </svg>
+                <div className="space-y-2 text-sm">
+                  <div className="flex items-center gap-2">
+                    <span className="size-3 rounded-full bg-success" aria-hidden />
+                    <span>Terkumpul</span>
+                    <b className="tabular-nums">{rp(a.collected)}</b>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="size-3 rounded-full bg-destructive" aria-hidden />
+                    <span>Belum</span>
+                    <b className="tabular-nums">{rp(a.uncollected)}</b>
+                  </div>
+                  {!has && <p className="text-muted-foreground">Impor PDF untuk mengisi grafik ini.</p>}
+                </div>
+              </div>
+              {has && (
+                <div className="mt-4 border-t pt-3">
+                  <div className="mb-2 flex flex-wrap gap-2">
+                    <Badge className="bg-success text-white">
+                      Terkumpul {a.rows.filter((r) => r.status === "terkumpul").length} baris ·{" "}
+                      {rp(a.rows.filter((r) => r.status === "terkumpul").reduce((t, r) => t + (r.terkumpul || r.tagihan || 0), 0))}
+                    </Badge>
+                    {a.rows.some((r) => r.status === "sebagian") && (
+                      <Badge variant="secondary">
+                        Sebagian {a.rows.filter((r) => r.status === "sebagian").length} baris ·{" "}
+                        {rp(a.rows.filter((r) => r.status === "sebagian").reduce((t, r) => t + (r.terkumpul || 0), 0))}
+                      </Badge>
+                    )}
+                    <Badge variant="destructive">
+                      Belum {a.rows.filter((r) => r.status !== "terkumpul" && r.status !== "sebagian").length} baris ·{" "}
+                      {rp(a.rows.filter((r) => r.status !== "terkumpul" && r.status !== "sebagian").reduce((t, r) => t + (r.sisa ?? r.tagihan ?? 0), 0))}
+                    </Badge>
+                  </div>
+                  {a.collected !==
+                    a.rows
+                      .filter((r) => r.status === "terkumpul" || r.status === "sebagian")
+                      .reduce((t, r) => t + (r.terkumpul || 0), 0) && (
+                    <p className="mb-2 text-xs text-muted-foreground">
+                      Total terkumpul real Kasir {rp(a.collected)} · belum {rp(a.uncollected)}. Badge
+                      per baris baru memetakan{" "}
+                      {rp(
+                        a.rows
+                          .filter((r) => r.status === "terkumpul" || r.status === "sebagian")
+                          .reduce((t, r) => t + (r.terkumpul || 0), 0),
+                      )}{" "}
+                      ke baris invoice; sisanya belum cocok ID/nama baris dengan Kasir.
+                    </p>
+                  )}
+                  <div className="flex max-h-[340px] flex-col overflow-auto">
+                    {a.rows.map((r) => (
+                      <div key={r.kodeInvoice} className="flex items-center gap-2.5 border-b py-2 text-sm last:border-0">
+                        <b className="min-w-0 flex-1 truncate" title={`${r.nama} · ${r.kodeInvoice}`}>{r.nama}</b>
+                        <span className="shrink-0 tabular-nums">{rp(r.tagihan)}</span>
+                        <Badge variant={r.status === "terkumpul" ? "default" : r.status === "sebagian" ? "secondary" : "destructive"}>
+                          {r.status === "terkumpul" ? "Terkumpul" : r.status === "sebagian" ? `Sebagian ${rp(r.terkumpul || 0)}` : "Belum"}
+                        </Badge>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </ChartCard>
+            <ChartCard title="Baris invoice" info="Baris invoice terbaca dari PDF CS/Admin (30 pertama). Klik nama pelanggan untuk rincian DPP, PPN, dan BHP/USO per baris." onInfo={showPopup} className="max-h-[420px] overflow-auto">
+              {a.rows.slice(0, 30).map((r) => (
+                <button
+                  key={r.kodeInvoice}
+                  type="button"
+                  onClick={() => showPopup(r.nama, `${r.kodeInvoice} · ID ${r.idPelanggan} · ${rp(r.tagihan)} · DPP ${rp(r.dpp)} · PPN ${rp(r.ppn)} · BHP/USO ${rp(r.bhpUso)}`)}
+                  className="block w-full border-b py-2 text-left last:border-0"
+                >
+                  <div className="flex justify-between gap-2 text-sm">
+                    <b className="min-w-0 truncate">{r.nama}</b>
+                    <span className="shrink-0 tabular-nums">{rp(r.tagihan)}</span>
+                  </div>
+                  <div className="mt-1 h-2.5 rounded-full bg-muted">
+                    <div className="h-2.5 rounded-full bg-success transition-all duration-500 motion-reduce:transition-none" style={{ width: `${Math.min(100, (r.tagihan / 500000) * 100)}%` }} />
+                  </div>
+                </button>
+              ))}
+              {!a.rows.length && (
+                <p className="mt-2 text-sm text-muted-foreground">
+                  Belum ada baris invoice. Impor PDF di tab Impor PDF, baris terbaca tampil di sini.
+                </p>
+              )}
+            </ChartCard>
+          </div>
+        </div>
+      )}
+
+      {tab === 1 && (
+        <div className="grid gap-3 animate-in fade-in-50 duration-200 motion-reduce:animate-none lg:grid-cols-2">
+          <div
+            onDragOver={(e) => {
+              e.preventDefault();
+              setDragging(true);
+            }}
+            onDragLeave={() => setDragging(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setDragging(false);
+              const f = e.dataTransfer.files[0];
+              if (f) importPdf(f, "Impor PDF Invoice Mitra");
+            }}
+            className={`rounded-lg border-2 border-dashed p-10 text-center shadow-xs transition ${
+              dragging ? "border-primary bg-primary/10" : "border-primary/50 bg-card"
+            }`}
+          >
+            <span className="mx-auto inline-flex rounded-lg bg-primary p-4 text-primary-foreground shadow-xs">
+              <FileText className="size-10" aria-hidden />
+            </span>
+            <p className="mt-3 font-bold">Tarik PDF invoice CS/Admin ke sini</p>
+            <p className="text-sm text-muted-foreground">atau klik untuk pilih file · backend Go membaca kolom + tabel</p>
+            <input
+              ref={fileRef}
+              type="file"
+              accept="application/pdf"
+              className="hidden"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) importPdf(f, "Impor PDF Invoice Mitra");
+              }}
+            />
+            <button
+              type="button"
+              disabled={importing}
+              onClick={() => fileRef.current?.click()}
+              className="mt-4 inline-flex items-center gap-2 rounded-md bg-primary px-5 py-2.5 font-bold text-primary-foreground shadow-xs transition hover:opacity-90 disabled:opacity-60"
+            >
+              {importing ? <RefreshCw className="size-4 animate-spin" aria-hidden /> : <Upload className="size-4" aria-hidden />}
+              {importing ? "Memindai…" : "Impor & Scan"}
+            </button>
+          </div>
+          <div className="rounded-lg border bg-card p-4 text-card-foreground shadow-xs">
+            <b className="flex items-center gap-2 text-sm">
+              <History className="size-4 text-destructive" aria-hidden /> Riwayat impor bulan ini
+            </b>
+            {history.map((h) => (
+              <div key={h.version} className="flex justify-between gap-2 border-b py-2 text-sm last:border-0">
+                <span className="min-w-0 truncate">v{h.version} · {h.note || "impor"}</span>
+                <b className="shrink-0 text-success">{h.rowCount} baris</b>
+              </div>
+            ))}
+            {!history.length && <p className="mt-2 text-sm text-muted-foreground">Belum ada impor bulan ini.</p>}
+          </div>
+        </div>
+      )}
+
+      {tab === 2 && (
+        <div key="tab-banding" className="flex flex-col gap-3 animate-in fade-in-50 duration-200 motion-reduce:animate-none">
+          {emptyNote}
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+            <StatCard label="CS/Admin" value={rp(a.gross)} sub={`${a.rowCount} invoice`} icon={FileText} tone="neutral" />
+            <StatCard label="Kasir Netsi" value={rp(a.kasirGross)} sub="disamakan" icon={Receipt} tone="success" />
+            <StatCard label="Selisih" value={rp(a.kasirDiff)} sub={a.kasirDiff === 0 ? "cocok" : "perlu dicek"} icon={Scale} tone={a.kasirDiff === 0 ? "success" : "warning"} />
+            <StatCard label="Aktif terinvoice" value={String(a.activeMatched)} sub={`${a.activeUnbilled?.length || 0} aktif belum invoice`} icon={Users} tone="neutral" onClick={() => showPopup("Aktif belum terinvoice", (a.activeUnbilled || []).join("\n") || "Tidak ada")} />
+          </div>
+          <div className="flex flex-wrap items-center gap-4 rounded-lg border bg-card p-5 text-card-foreground shadow-xs">
+            <div className="rounded-lg bg-primary/10 p-4">
+              <div className="text-xs font-bold text-primary">CS / ADMIN</div>
+              <div className="text-2xl font-extrabold tabular-nums">{rp(a.gross)}</div>
+            </div>
+            <div className="flex items-center gap-2 font-extrabold text-success">
+              disamakan <ArrowRight className="size-6" aria-hidden />
+            </div>
+            <div className="rounded-lg bg-success/10 p-4">
+              <div className="text-xs font-bold text-success">KASIR NETSI</div>
+              <div className="text-2xl font-extrabold tabular-nums">{rp(a.kasirGross)}</div>
+            </div>
+            <span className={`rounded-full px-3 py-1 font-bold text-white ${a.kasirDiff === 0 ? "bg-success" : "bg-warning"}`}>
+              selisih {rp(a.kasirDiff)}
+            </span>
+          </div>
+          <ChartCard title="Akumulasi pendapatan" info="Akumulasi kotor vs bersih mitra per bulan dari hasil scanner versi terakhir tiap bulan." onInfo={showPopup}>
+            {acc.length ? (
+              <>
+                <div className="mt-4 flex h-40 items-end gap-6 overflow-x-auto">
+                  {acc.map((x) => (
+                    <div key={x.month} className="shrink-0 text-center">
+                      <div className="flex items-end justify-center gap-1">
+                        <div style={{ height: `${Math.max(4, (x.gross / maxAcc) * 130)}px` }} className="w-9 rounded-t-lg bg-chart-2 transition-all duration-500 motion-reduce:transition-none" />
+                        <div style={{ height: `${Math.max(4, (x.net / maxAcc) * 130)}px` }} className="w-9 rounded-t-lg bg-success transition-all duration-500 motion-reduce:transition-none" />
+                      </div>
+                      <div className="mt-1 text-xs text-muted-foreground">{x.month}</div>
+                    </div>
+                  ))}
+                </div>
+                <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
+                  <span className="inline-flex items-center gap-1.5"><span className="size-3 rounded bg-chart-2" aria-hidden /> Kotor</span>
+                  <span className="inline-flex items-center gap-1.5"><span className="size-3 rounded bg-success" aria-hidden /> Bersih</span>
+                  <span className="tabular-nums">
+                    Akumulasi kotor {rp(acc.reduce((s, x) => s + x.gross, 0))} · bersih {rp(acc.reduce((s, x) => s + x.net, 0))}
+                  </span>
+                </div>
+              </>
+            ) : (
+              <p className="mt-2 text-sm text-muted-foreground">
+                Belum ada akumulasi. Sesudah impor pertama, grafik kotor vs bersih per bulan tampil di sini.
+              </p>
+            )}
+          </ChartCard>
+        </div>
+      )}
+
+      {(tab === 3 || tab === 4) && (
+        <div key={`tab-${tab}`} className="flex flex-col gap-3 animate-in fade-in-50 duration-200 motion-reduce:animate-none">
+          {emptyNote}
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+            <StatCard label="Kotor" value={rp(a.gross)} sub={a.month} icon={Wallet} tone="neutral" />
+            <StatCard label="PPN 11%" value={"−" + rp(a.ppn)} sub="dari DPP" icon={Receipt} tone="warning" onClick={() => showPopup("PPN 11%", `Pajak pertambahan nilai 11% dari DPP: ${rp(a.ppn)}`)} />
+            <StatCard label="BHP/USO 1,75%" value={"−" + rp(a.bhpUso)} sub="pungutan negara" icon={Scale} tone="neutral" onClick={() => showPopup("BHP/USO", `BHP = Biaya Hak Penyelenggaraan telekomunikasi. USO = Universal Service Obligation (layanan universal). Gabungan 1,75% dari kotor: ${rp(a.bhpUso)}, dipotong sebelum bersih mitra.`)} />
+            <StatCard label="Bersih Mitra Jefri" value={rp(a.netMitra)} sub="hak mitra" icon={TrendingUp} tone="success" />
+          </div>
+          <ChartCard title="Kotor → potongan → bersih" info="Alur pendapatan: kotor dikurangi PPN, BHP/USO, dan pajak lain menjadi bersih hak Mitra Jefri." onInfo={showPopup}>
+            <div className="mt-4 flex h-48 items-end gap-5 overflow-x-auto">
+              {(
+                [
+                  ["Kotor", a.gross, "var(--foreground)"],
+                  ["PPN", a.ppn, "var(--warning)"],
+                  ["BHP/USO", a.bhpUso, "var(--primary)"],
+                  ["Pajak lain", a.otherTax, "var(--chart-2)"],
+                  ["Bersih Mitra", a.netMitra, "var(--success)"],
+                ] as [string, number, string][]
+              ).map(([n, v, c]) => (
+                <div key={n} className="min-w-[90px] shrink-0 text-center">
+                  <div className="text-xs tabular-nums text-muted-foreground">{rp(v)}</div>
+                  <div
+                    style={{ height: `${Math.max(6, (v / Math.max(1, a.gross)) * 150)}px`, background: c }}
+                    className="mx-auto w-20 rounded-t-xl transition-all duration-500 motion-reduce:transition-none"
+                  />
+                  <div className="mt-1 text-sm font-bold">{n}</div>
+                </div>
+              ))}
+            </div>
+            <p className="mt-3 text-sm text-muted-foreground">
+              BHP/USO: pungutan negara penyelenggaraan telekomunikasi + layanan universal. Pajak lainnya: {rp(a.otherTax)} (belum ada di invoice; kalau CS menambah, otomatis masuk rincian + akumulasi).
+            </p>
+          </ChartCard>
+        </div>
+      )}
+
+      {tab === 5 && (
+        <div className="rounded-lg border bg-card p-4 text-card-foreground shadow-xs">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <b className="flex items-center gap-2 text-sm">
+              <History className="size-4 text-destructive" aria-hidden /> Riwayat revisi {month}
+            </b>
+            <button
+              type="button"
+              onClick={() => setTab(1)}
+              className="inline-flex items-center gap-1.5 rounded-md bg-warning px-4 py-2 font-bold shadow-xs transition hover:opacity-90"
+            >
+              <Pencil className="size-4" aria-hidden /> Revisi oleh CS
+            </button>
+          </div>
+          {history.map((h) => (
+            <button
+              key={h.version}
+              type="button"
+              onClick={() => showPopup(`${h.month} · v${h.version}`, `${h.note}\n${h.rowCount} baris · kotor ${rp(h.gross)} · bersih ${rp(h.netMitra)}`)}
+              className="block w-full border-b py-3 text-left last:border-0"
+            >
+              <b className="text-chart-1">{h.month} · v{h.version}</b>{" "}
+              <span className="text-sm text-muted-foreground">
+                {new Date(h.at).toLocaleString("id-ID")} · {h.by || "CS"} · {h.note}
+              </span>
+            </button>
+          ))}
+          {!history.length && (
+            <p className="mt-2 text-sm text-muted-foreground">
+              Belum ada revisi. CS impor ulang PDF revisi, versi naik, versi lama tetap tersimpan.
+            </p>
+          )}
+        </div>
+      )}
+
+      <Dialog open={popup !== null} onOpenChange={(open) => { if (!open) setPopup(null); }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{popup?.title}</DialogTitle>
+            <DialogDescription className="whitespace-pre-line">{popup?.body}</DialogDescription>
+          </DialogHeader>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}

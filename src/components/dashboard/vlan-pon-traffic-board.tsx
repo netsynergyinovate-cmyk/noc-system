@@ -32,6 +32,9 @@ export function VlanPonTrafficBoard({
   selectedVlanName,
 }: VlanPonTrafficBoardProps) {
   const [live, setLive] = useState<VlanPonTrafficSummary | null>(null);
+  // Cadangan API: telemetri WebSocket bisa belum tersambung (kartu PON kosong
+  // padahal /api/traffic/vlans punya 6 PON real). API dipakai sampai telemetri masuk.
+  const [fallback, setFallback] = useState<VlanPonTrafficSummary | null>(null);
   const [archive, setArchive] = useState<{
     range: TrafficRangeId;
     data: VlanPonTrafficSummary;
@@ -116,6 +119,21 @@ export function VlanPonTrafficBoard({
   }, []);
 
   useEffect(() => {
+    let cancelled = false;
+    const load = () => {
+      fetch("/api/traffic/vlans?range=live")
+        .then((res) => (res.ok ? res.json() : null))
+        .then((body: { ok?: boolean; data?: VlanPonTrafficSummary } | null) => {
+          if (!cancelled && body?.ok && body.data?.items?.length) setFallback(body.data);
+        })
+        .catch(() => {});
+    };
+    load();
+    const timer = setInterval(load, 5000);
+    return () => { cancelled = true; clearInterval(timer); };
+  }, []);
+
+  useEffect(() => {
     if (range === "live") return;
     let cancelled = false;
     fetch(`/api/traffic/vlans?range=${range}`)
@@ -131,7 +149,9 @@ export function VlanPonTrafficBoard({
   }, [range]);
 
   const data =
-    range === "live" ? live : archive?.range === range ? archive.data : null;
+    range === "live"
+      ? (live?.items?.length ? live : fallback)
+      : archive?.range === range ? archive.data : null;
   const loading = data === null;
   const handleRangeChange = (newRange: TrafficRangeId) => setRange(newRange);
 
@@ -236,9 +256,15 @@ export function VlanPonTrafficBoard({
           Array.from({ length: 6 }).map((_, i) => (
             <div
               key={i}
-              className="min-h-[220px] rounded-lg bg-muted/40 border border-border p-2.5 animate-pulse flex flex-col justify-between"
+              className="min-h-[220px] rounded-lg bg-muted/40 border border-border p-2.5 flex flex-col justify-between"
+              aria-label={`Memuat trafik PON${i + 1}`}
             >
-              <div className="h-4 bg-muted rounded w-1/3 mb-2" />
+              <div className="mb-2 flex items-center justify-between">
+                <span className="font-mono text-xs font-bold text-foreground">PON{i + 1}</span>
+                <span className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[9px] text-muted-foreground">vlan110{i + 1}</span>
+              </div>
+              <p className="mb-2 text-[11px] text-muted-foreground">Memuat data trafik PON{i + 1}…</p>
+              <div className="h-4 bg-muted rounded w-1/3 mb-2 animate-pulse" />
               <div className="h-12 bg-muted rounded w-full mb-2" />
               <div className="h-28 bg-muted rounded w-full" />
             </div>

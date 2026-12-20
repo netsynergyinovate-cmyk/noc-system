@@ -1537,38 +1537,32 @@ export function NetflowBoard() {
                       role="region"
                       aria-label="Tabel flow teratas"
                       tabIndex={0}
-                      className="max-h-full max-w-full overflow-y-auto overflow-x-hidden"
+                      className="max-h-full max-w-full overflow-auto"
                     >
                       <table
-                        className="w-full max-w-full table-fixed text-left text-sm"
+                        className="w-full min-w-[720px] table-fixed text-left text-sm sm:min-w-[1180px]"
                         data-testid="netflow-table"
                       >
                         <thead className="border-b text-[11px] uppercase text-muted-foreground sm:text-xs">
                           <tr>
-                            <th className="max-sm:hidden py-2 pr-3 font-medium">No</th>
-                            <th className="max-sm:hidden py-2 pr-3 font-medium">
-                              Waktu Mulai
-                            </th>
-                            <th className="max-sm:hidden py-2 pr-3 font-medium">Router</th>
-                            <th className="w-[38%] py-2 pr-1.5 font-medium sm:w-[22%] sm:pr-3">
+                            <th className="max-sm:hidden w-[3%] py-2 pr-2 font-medium">No</th>
+                            <th className="max-sm:hidden w-[7%] py-2 pr-2 font-medium">Waktu Mulai</th>
+                            <th className="max-sm:hidden w-[11%] py-2 pr-2 font-medium">Router</th>
+                            <th className="w-[38%] py-2 pr-2 font-medium sm:w-[15%]">
                               Pelanggan
                             </th>
-                            <th className="max-sm:hidden py-2 pr-3 font-medium">
-                              IP Asal:Port → IP Tujuan:Port
-                            </th>
-                            <th className="max-sm:hidden py-2 pr-3 font-medium">Protokol</th>
-                            <th className="w-[24%] py-2 pr-1.5 font-medium sm:w-[12%] sm:pr-3">Aplikasi</th>
-                            <th className="w-[18%] whitespace-nowrap py-2 pr-1.5 text-right font-medium sm:w-[10%] sm:pr-3">
+                            <th className="max-sm:hidden w-[20%] py-2 pr-2 font-medium">IP Asal → IP Tujuan<span className="block text-[10px] normal-case">beserta port</span></th>
+                            <th className="max-sm:hidden w-[6%] py-2 pr-2 font-medium">Protokol</th>
+                            <th className="w-[24%] py-2 pr-2 font-medium sm:w-[9%]">Aplikasi</th>
+                            <th className="w-[18%] whitespace-nowrap py-2 pr-2 text-right font-medium sm:w-[7%]">
                               Data
                             </th>
-                            <th className="max-sm:hidden py-2 pr-3 text-right font-medium">
-                              Paket
-                            </th>
-                            <th className="w-[20%] whitespace-nowrap py-2 text-right font-medium sm:w-[12%] sm:pr-3">
+                            <th className="max-sm:hidden w-[7%] py-2 pr-2 text-right font-medium">Paket</th>
+                            <th className="w-[20%] whitespace-nowrap py-2 pr-2 text-right font-medium sm:w-[9%]">
                               <span className="sm:hidden">Laju</span>
                               <span className="max-sm:hidden">Throughput</span>
                             </th>
-                            <th className="max-sm:hidden py-2 font-medium sm:w-[8%]">Aksi</th>
+                            <th className="max-sm:hidden w-[6%] py-2 font-medium">Aksi</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-border">
@@ -1585,14 +1579,14 @@ export function NetflowBoard() {
                                 <td className="max-sm:hidden py-2 pr-3 tabular-nums">
                                   {i + 1}
                                 </td>
-                                <td className="max-sm:hidden py-2 pr-3 whitespace-nowrap">
+                                <td className="max-sm:hidden py-2 pr-2 tabular-nums">
                                   {formatAlertTime(
                                     f.startedAt,
                                     state?.now ?? f.startedAt,
                                   )}
                                 </td>
-                                <td className="max-sm:hidden py-2 pr-3 whitespace-nowrap">
-                                  <div className="font-medium text-xs">
+                                <td className="max-sm:hidden min-w-0 py-2 pr-2">
+                                  <div className="break-words font-medium text-xs leading-snug">
                                     {f.routerName}
                                   </div>
                                   <div className="text-[11px] text-muted-foreground">
@@ -1603,16 +1597,17 @@ export function NetflowBoard() {
                                   <CustomerCell name={custName || "Belum terpetakan"}
                                     sub={[f.pppoeUsername, f.direction === "down" ? f.dstIp : f.srcIp].filter(Boolean).join(" · ")} />
                                 </td>
-                                <td className="max-sm:hidden py-2 pr-3 font-mono text-xs">
-                                  <div className="break-words text-foreground" title={`${f.srcIp}:${f.srcPort} → ${f.dstIp}:${f.dstPort}`}>
-                                    {f.srcIp}:{f.srcPort} → {f.dstIp}:{f.dstPort}
+                                <td className="max-sm:hidden min-w-0 py-2 pr-2 font-mono text-xs">
+                                  <div className="break-all leading-snug text-foreground" title={`${f.srcIp}:${f.srcPort} → ${f.dstIp}:${f.dstPort}`}>
+                                    <span className="block">{f.srcIp}:{f.srcPort}</span>
+                                    <span className="block">→ {f.dstIp}:{f.dstPort}</span>
                                   </div>
                                   <div className="break-words font-sans text-[11px] text-muted-foreground">
                                     {f.domain?.trim() || f.app}
                                   </div>
                                 </td>
-                                <td className="max-sm:hidden py-2 pr-3">
-                                  <span className="rounded border px-1.5 py-0.5 text-xs font-medium">
+                                <td className="max-sm:hidden py-2 pr-2">
+                                  <span className="inline-block rounded border px-1.5 py-0.5 text-xs font-medium">
                                     {f.protocol}
                                   </span>
                                 </td>
@@ -1634,7 +1629,7 @@ export function NetflowBoard() {
                                 <td className="whitespace-nowrap py-2 pr-1.5 text-right text-[12px] tabular-nums sm:pr-3 sm:text-sm">
                                   {formatDataVolume(f.bytes)}
                                 </td>
-                                <td className="max-sm:hidden py-2 pr-3 text-right tabular-nums">
+                                <td className="max-sm:hidden py-2 pr-2 text-right tabular-nums">
                                   {formatPacketCount(f.packets)}
                                 </td>
                                 <td

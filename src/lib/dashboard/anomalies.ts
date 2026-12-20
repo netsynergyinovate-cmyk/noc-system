@@ -71,7 +71,8 @@ export const anomalyRules: AnomalyRule[] = [
   {
     kind: "optical",
     title: incidentLabels.optical,
-    description: "Rx ONU -26 dBm atau lebih lemah (kritis bila -30 dBm atau lebih lemah, bukan CCQ)",
+    description:
+      "Rx ONU -26 dBm atau lebih lemah (kritis bila -30 dBm atau lebih lemah, bukan CCQ)",
     threshold: -26,
     unit: "dBm",
     forSeconds: 0,

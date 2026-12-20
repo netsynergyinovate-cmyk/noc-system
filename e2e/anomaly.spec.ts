@@ -472,10 +472,9 @@ test("menu membuka halaman anomali, yang menampilkan ringkasan, daftar, dan atur
     expect(card.text).toContain(label);
     const rowsOfKind = rowKindCounts.filter((row) => row.text.includes(label));
     expect(rowsOfKind.length, card.kind!).toBe(card.total);
-    expect(
-      rowsOfKind.filter((row) => row.active).length,
-      card.kind!,
-    ).toBe(card.active);
+    expect(rowsOfKind.filter((row) => row.active).length, card.kind!).toBe(
+      card.active,
+    );
     totalFromCards += card.total;
     // Yang sedang aktif ditulis dengan tingkatnya; yang normal ditulis normal.
     if (card.active > 0) expect(card.text).toMatch(/Kritis|Peringatan/);

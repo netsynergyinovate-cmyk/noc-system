@@ -578,7 +578,9 @@ function AnomalyTable({
           </span>{" "}
           anomali
         </div>
-        <div className="text-[11px]">Gulir di dalam tabel untuk melihat semua baris</div>
+        <div className="text-[11px]">
+          Gulir di dalam tabel untuk melihat semua baris
+        </div>
       </div>
     </div>
   );
@@ -723,7 +725,10 @@ export function AnomalyBoard({
   };
 
   return (
-    <div className="flex h-[calc(100dvh-15.4rem)] w-full flex-col gap-3 overflow-hidden font-sans lg:h-[calc(100dvh-3rem)]" data-testid="anomaly-board">
+    <div
+      className="flex h-[calc(100dvh-15.4rem)] w-full flex-col gap-3 overflow-hidden font-sans lg:h-[calc(100dvh-3rem)]"
+      data-testid="anomaly-board"
+    >
       {/* 1. Header Ringkas (sesuai referensi screen.png dan code.html) */}
       <header className="rounded-lg border border-border bg-card/90 p-3 shadow-2xs backdrop-blur">
         <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-2.5">
@@ -818,134 +823,133 @@ export function AnomalyBoard({
       </nav>
 
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto">
-      {tab === "ringkasan" && (
-        <>
-      {/* 2. KPI Stat Widgets */}
-      {loaded ? (
-        <SummaryCards {...loaded} range={rangeInfo} />
-      ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">
-          {[0, 1, 2, 3, 4].map((index) => (
-            <Skeleton key={index} className="h-20" />
-          ))}
-        </div>
-      )}
+        {tab === "ringkasan" && (
+          <>
+            {/* 2. KPI Stat Widgets */}
+            {loaded ? (
+              <SummaryCards {...loaded} range={rangeInfo} />
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">
+                {[0, 1, 2, 3, 4].map((index) => (
+                  <Skeleton key={index} className="h-20" />
+                ))}
+              </div>
+            )}
 
-      {/* 6. Per Jenis Gangguan (5 kartu) */}
-      {loaded ? (
-        <KindCards
-          {...loaded}
-          range={rangeInfo}
-          selected={filters.kind}
-          onToggle={toggleKind}
-        />
-      ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-2">
-          {[0, 1, 2, 3, 4].map((index) => (
-            <Skeleton key={index} className="h-44" />
-          ))}
-        </div>
-      )}
-
-      {/* 5. Slot Kesimpulan & Inferensi */}
-      {conclusion}
-        </>
-      )}
-
-      {tab === "diagnosa" && (
-        <>
-          {/* 3. Slot Diagnosa Pelanggan */}
-          {diagnostic}
-
-          {/* Gangguan per pelanggan */}
-          <CustomerIncidentList />
-        </>
-      )}
-
-      {tab === "insiden" && <IncidentCardList />}
-
-      {tab === "daftar" && (
-      /* 7. Log Riwayat / Daftar Anomali */
-      <Card className="min-w-0 gap-2 py-3 shadow-2xs">
-        <CardHeader className="py-3 px-4">
-          <div className="flex items-center justify-between">
-            <div>
-              <CardTitle className="text-xs font-semibold uppercase tracking-wider text-foreground">
-                Daftar anomali
-              </CardTitle>
-              <CardDescription
-                role="status"
-                className="text-[11px] text-muted-foreground mt-0.5"
-              >
-                {loaded
-                  ? `${
-                      filtered
-                        ? `Menampilkan ${formatInteger(visible.length)} dari ${formatInteger(listTotal)}`
-                        : formatInteger(listTotal)
-                    } anomali ${rangeInfo.phrase}${
-                      listTruncated
-                        ? `; hanya ${formatInteger(loaded.anomalies.length - activeLoaded)} selesai terbaru yang dimuat`
-                        : ""
-                    }`
-                  : "Memuat anomali…"}
-              </CardDescription>
-            </div>
-          </div>
-        </CardHeader>
-        <CardContent className="px-4 pb-4 pt-0 flex flex-col gap-3">
-          {failed && (
-            <div
-              role="alert"
-              className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive"
-            >
-              <span>
-                {loaded
-                  ? "Pembaruan terakhir gagal; yang tampil adalah data sebelumnya."
-                  : "Anomali belum bisa dimuat."}
-              </span>
-              <Button
-                variant="outline"
-                size="sm"
-                className="h-7 text-xs"
-                onClick={retry}
-              >
-                Coba lagi
-              </Button>
-            </div>
-          )}
-          {loaded && counts && (
-            <AnomalyFilterBar
-              filters={filters}
-              counts={counts}
-              routers={routerOptions}
-              onChange={setFilters}
-            />
-          )}
-          {loaded ? (
-            <AnomalyTable
-              anomalies={visible}
-              total={loaded.anomalies.length}
-              range={rangeInfo}
-              onReset={resetFilters}
-              lookup={lookup}
-              reviewed={reviewed}
-              onDetail={(anomaly) => setDetailId(anomaly.id)}
-            />
-          ) : (
-            !failed && (
-              <div
-                role="status"
-                aria-label="Memuat daftar anomali"
-                className="h-64 animate-pulse rounded-lg bg-muted motion-reduce:animate-none"
+            {/* 6. Per Jenis Gangguan (5 kartu) */}
+            {loaded ? (
+              <KindCards
+                {...loaded}
+                range={rangeInfo}
+                selected={filters.kind}
+                onToggle={toggleKind}
               />
-            )
-          )}
-        </CardContent>
-      </Card>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-2">
+                {[0, 1, 2, 3, 4].map((index) => (
+                  <Skeleton key={index} className="h-44" />
+                ))}
+              </div>
+            )}
 
-      )}
+            {/* 5. Slot Kesimpulan & Inferensi */}
+            {conclusion}
+          </>
+        )}
 
-      {tab === "aturan" && <RulesCard />}
+        {tab === "diagnosa" && (
+          <>
+            {/* 3. Slot Diagnosa Pelanggan */}
+            {diagnostic}
+
+            {/* Gangguan per pelanggan */}
+            <CustomerIncidentList />
+          </>
+        )}
+
+        {tab === "insiden" && <IncidentCardList />}
+
+        {tab === "daftar" && (
+          /* 7. Log Riwayat / Daftar Anomali */
+          <Card className="min-w-0 gap-2 py-3 shadow-2xs">
+            <CardHeader className="py-3 px-4">
+              <div className="flex items-center justify-between">
+                <div>
+                  <CardTitle className="text-xs font-semibold uppercase tracking-wider text-foreground">
+                    Daftar anomali
+                  </CardTitle>
+                  <CardDescription
+                    role="status"
+                    className="text-[11px] text-muted-foreground mt-0.5"
+                  >
+                    {loaded
+                      ? `${
+                          filtered
+                            ? `Menampilkan ${formatInteger(visible.length)} dari ${formatInteger(listTotal)}`
+                            : formatInteger(listTotal)
+                        } anomali ${rangeInfo.phrase}${
+                          listTruncated
+                            ? `; hanya ${formatInteger(loaded.anomalies.length - activeLoaded)} selesai terbaru yang dimuat`
+                            : ""
+                        }`
+                      : "Memuat anomali…"}
+                  </CardDescription>
+                </div>
+              </div>
+            </CardHeader>
+            <CardContent className="px-4 pb-4 pt-0 flex flex-col gap-3">
+              {failed && (
+                <div
+                  role="alert"
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+                >
+                  <span>
+                    {loaded
+                      ? "Pembaruan terakhir gagal; yang tampil adalah data sebelumnya."
+                      : "Anomali belum bisa dimuat."}
+                  </span>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="h-7 text-xs"
+                    onClick={retry}
+                  >
+                    Coba lagi
+                  </Button>
+                </div>
+              )}
+              {loaded && counts && (
+                <AnomalyFilterBar
+                  filters={filters}
+                  counts={counts}
+                  routers={routerOptions}
+                  onChange={setFilters}
+                />
+              )}
+              {loaded ? (
+                <AnomalyTable
+                  anomalies={visible}
+                  total={loaded.anomalies.length}
+                  range={rangeInfo}
+                  onReset={resetFilters}
+                  lookup={lookup}
+                  reviewed={reviewed}
+                  onDetail={(anomaly) => setDetailId(anomaly.id)}
+                />
+              ) : (
+                !failed && (
+                  <div
+                    role="status"
+                    aria-label="Memuat daftar anomali"
+                    className="h-64 animate-pulse rounded-lg bg-muted motion-reduce:animate-none"
+                  />
+                )
+              )}
+            </CardContent>
+          </Card>
+        )}
+
+        {tab === "aturan" && <RulesCard />}
       </div>
 
       {/* Dialog Detail Anomali */}

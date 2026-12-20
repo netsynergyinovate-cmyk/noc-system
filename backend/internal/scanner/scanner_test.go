@@ -3,6 +3,7 @@ package scanner
 import (
 	"bytes"
 	"compress/zlib"
+	"context"
 	"fmt"
 	"strings"
 	"testing"
@@ -210,5 +211,103 @@ func TestExtractTextPDFMitra(t *testing.T) {
 	}
 	if rows[4].Nama != "DEDI IRAWAN" || rows[4].Tagihan != 250000 || rows[4].BHPUSO != 3941 {
 		t.Fatalf("baris hex/desimal=%+v", rows[4])
+	}
+}
+
+// Progres impor: tahap berurutan membaca -> mencocokkan -> menyimpan ->
+// selesai, baris terbaca berjalan, fileName/fileSize masuk audit (database).
+func TestImportProgressStages(t *testing.T) {
+	var text strings.Builder
+	for i := 1; i <= 77; i++ {
+		fmt.Fprintf(&text, "%d INVRT202612%06d %010d PELANGGAN %d Rp 250.000 Rp 225.225 Rp 24.775 Rp 3.941\n",
+			i, 864+i, 1706000100+i-1, i)
+	}
+	var ops strings.Builder
+	ops.WriteString("BT /F1 7 Tf 20 820 Td\n")
+	for _, line := range strings.Split(text.String(), "\n") {
+		if line != "" {
+			fmt.Fprintf(&ops, "(%s) Tj 0 -11 Td\n", line)
+		}
+	}
+	ops.WriteString("ET")
+	var stream bytes.Buffer
+	zw := zlib.NewWriter(&stream)
+	zw.Write([]byte(ops.String()))
+	zw.Close()
+	pdf := []byte(fmt.Sprintf("%%PDF-1.4\n1 0 obj\n<< /Length %d /Filter /FlateDecode >>\nstream\n%s\nendstream\nendobj\n%%%%EOF\n",
+		stream.Len(), stream.String()))
+
+	var stages []string
+	maxRows, lastPct := 0, 0
+	save := func(_ context.Context, a *Audit, fn ProgressFunc) error {
+		a.Version = 3
+		reportProgress(fn, Progress{Stage: "mencocokkan", Percent: 75, RowsRead: len(a.Rows)})
+		reportProgress(fn, Progress{Stage: "menyimpan", Percent: 90, RowsRead: len(a.Rows)})
+		return nil
+	}
+	a, err := importPDF(context.Background(), "2026-12", "Impor", "CS",
+		"invoice-mitra.pdf", int64(len(pdf)), pdf,
+		func(pr Progress) {
+			if len(stages) == 0 || stages[len(stages)-1] != pr.Stage {
+				stages = append(stages, pr.Stage)
+			}
+			if pr.RowsRead > maxRows {
+				maxRows = pr.RowsRead
+			}
+			if pr.Percent < lastPct {
+				t.Errorf("persen mundur %d -> %d", lastPct, pr.Percent)
+			}
+			lastPct = pr.Percent
+		}, save)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.RowCount != 0 && len(a.Rows) != 77 {
+		t.Fatalf("rows=%d", len(a.Rows))
+	}
+	if len(a.Rows) != 77 || maxRows != 77 || lastPct != 100 {
+		t.Fatalf("rows=%d maxRows=%d pct=%d", len(a.Rows), maxRows, lastPct)
+	}
+	if a.FileName != "invoice-mitra.pdf" || a.FileSize != int64(len(pdf)) || a.Version != 3 {
+		t.Fatalf("audit file=%q size=%d v=%d", a.FileName, a.FileSize, a.Version)
+	}
+	want := "membaca,mencocokkan,menyimpan,selesai"
+	if strings.Join(stages, ",") != want {
+		t.Fatalf("stages=%v want %s", stages, want)
+	}
+}
+
+func TestImportErrorTerang(t *testing.T) {
+	save := func(_ context.Context, a *Audit, fn ProgressFunc) error { return nil }
+	cases := []struct {
+		name string
+		pdf  []byte
+		want string
+	}{
+		{"kosong", nil, "File kosong"},
+		{"bukan pdf", []byte("halo ini teks"), "bukan PDF"},
+		{"scan gambar", []byte("%PDF-1.4\n1 0 obj << /Subtype /Image >> stream\n\x00\x01\x02\nendstream endobj\n%%EOF"), "tidak punya teks terbaca"},
+		{"format asing", []byte("%PDF-1.4\nstream\n(Halo dunia ini dokumen lain tanpa tabel invoice sama sekali ya) Tj\nendstream\n%%EOF"), "tidak ada baris invoice"},
+	}
+	for _, c := range cases {
+		_, err := importPDF(context.Background(), "2026-12", "", "CS", "x.pdf", int64(len(c.pdf)), c.pdf, nil, save)
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: err=%v want mengandung %q", c.name, err, c.want)
+		}
+	}
+	if err := ValidatePDF([]byte("%PDF-1.7 isi")); err != nil {
+		t.Errorf("pdf valid ditolak: %v", err)
+	}
+}
+
+// PDF asli CS/Admin: ID pelanggan 11 digit (17060001092), tanpa Rp,
+// BHP 3.500 per baris 200.000. Dulu regex ID tepat 10 digit -> 0 baris.
+func TestParseInvoiceID11Digit(t *testing.T) {
+	text := "INVOICE MITRA JEFRI DESEMBER 2026\n" +
+		"1 INVRT202612000001 17060001092 JEFRI NET SYNERGY 200.000 180.180 19.820 3.500\n" +
+		"15 INVRT202612000015 17060001430 SDN 03 TERAS TERUNJAM 200.000 180.180 19.820 3.500\n"
+	rows := ParseInvoiceText(text)
+	if len(rows) != 2 || rows[0].ID != "17060001092" || rows[0].Tagihan != 200000 || rows[0].BHPUSO != 3500 {
+		t.Fatalf("rows=%+v", rows)
 	}
 }

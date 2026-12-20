@@ -5,7 +5,9 @@ import {
   ArrowLeftRight,
   ArrowRight,
   Check,
+  Circle,
   CircleAlert,
+  Database,
   FileText,
   History,
   Info,
@@ -66,7 +68,30 @@ type Audit = {
   activeUnbilled: string[];
   kasirGross: number;
   kasirDiff: number;
+  fileName?: string;
+  fileSize?: number;
 };
+type ImportStage = "mengunggah" | "membaca" | "mencocokkan" | "menyimpan" | "selesai" | "gagal";
+type ImportJob = {
+  jobId?: string;
+  stage: ImportStage;
+  percent: number;
+  rowsRead: number;
+  fileName: string;
+  fileSize: number;
+  message: string;
+  error?: string;
+  audit?: Audit;
+};
+const STAGES: { key: ImportStage; label: string }[] = [
+  { key: "mengunggah", label: "Mengunggah" },
+  { key: "membaca", label: "Membaca PDF" },
+  { key: "mencocokkan", label: "Mencocokkan Kasir" },
+  { key: "menyimpan", label: "Simpan database" },
+  { key: "selesai", label: "Selesai" },
+];
+const fmtSize = (n: number) =>
+  n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1).replace(".", ",")} MB` : `${Math.max(1, Math.round(n / 1024))} KB`;
 type Acc = { month: string; gross: number; net: number };
 
 const rp = (n: number) => "Rp" + Math.round(n || 0).toLocaleString("id-ID");
@@ -192,6 +217,7 @@ export default function ScannerAuditInvoicePage() {
   const [msg, setMsg] = useState<{ text: string; ok: boolean } | null>(null);
   const [loading, setLoading] = useState(false);
   const [importing, setImporting] = useState(false);
+  const [job, setJob] = useState<ImportJob | null>(null);
   const [dragging, setDragging] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -219,42 +245,85 @@ export default function ScannerAuditInvoicePage() {
   }, [load]);
 
   async function importPdf(file: File, note: string) {
+    const failLocal = (text: string) => {
+      setJob({ stage: "gagal", percent: 0, rowsRead: 0, fileName: file.name, fileSize: file.size, message: text, error: text });
+      setMsg({ text, ok: false });
+    };
+    if (file.size === 0) return failLocal("File kosong, tidak ada isi PDF yang bisa dibaca. Pilih file PDF invoice CS/Admin yang benar.");
+    if (file.size > 20 * 1024 * 1024)
+      return failLocal(`File ${file.name} terlalu besar (${fmtSize(file.size)}), maksimal 20 MB. Kompres/ekspor ulang PDF invoice lalu coba lagi.`);
+    if (!/\.pdf$/i.test(file.name) && file.type !== "application/pdf")
+      return failLocal("File ini bukan PDF. Impor PDF invoice CS/Admin, bukan foto/Excel/Word.");
     setImporting(true);
     setMsg(null);
+    setJob({ stage: "mengunggah", percent: 0, rowsRead: 0, fileName: file.name, fileSize: file.size, message: "Mengunggah file ke server…" });
     try {
       const fd = new FormData();
       fd.append("file", file);
       fd.append("month", month);
       fd.append("note", note);
       fd.append("by", "CS");
-      // Impor multipart: ambil tiket realtime {token, apiUrl} lalu POST ke
-      // backend Go; sekali coba ulang dengan tiket baru bila 401.
-      const attempt = async () => {
+      fd.append("filename", file.name);
+      // Unggah multipart pakai XHR supaya persen mengunggah nyata dari
+      // browser; tiket realtime sama pola backendGet, coba ulang bila 401.
+      const attempt = async (): Promise<{ status: number; json: { data?: { jobId?: string }; error?: string } }> => {
         const t = await fetch("/api/realtime/ticket", { method: "POST" });
         const tj = await t.json().catch(() => ({}));
         const ticket = tj?.data as { token?: string; apiUrl?: string } | undefined;
-        if (!t.ok || !ticket?.token || !ticket?.apiUrl) {
-          throw new Error("Tiket backend tidak bisa diterbitkan.");
-        }
-        return fetch(`${ticket.apiUrl}/api/v1/scanner/import`, {
-          method: "POST",
-          body: fd,
-          headers: { Authorization: `Bearer ${ticket.token}` },
+        if (!t.ok || !ticket?.token || !ticket?.apiUrl) throw new Error("Tiket backend tidak bisa diterbitkan. Masuk ulang lalu coba lagi.");
+        return new Promise((resolve, reject) => {
+          const xhr = new XMLHttpRequest();
+          xhr.open("POST", `${ticket.apiUrl}/api/v1/scanner/import`);
+          xhr.setRequestHeader("Authorization", `Bearer ${ticket.token}`);
+          xhr.upload.onprogress = (e) => {
+            if (e.lengthComputable)
+              setJob((j) => (j ? { ...j, stage: "mengunggah", percent: Math.min(10, Math.round((e.loaded / e.total) * 10)), message: `Mengunggah file ke server… ${fmtSize(e.loaded)} dari ${fmtSize(e.total)}` } : j));
+          };
+          xhr.onload = () => {
+            let json = {};
+            try { json = JSON.parse(xhr.responseText); } catch { /* kosong */ }
+            resolve({ status: xhr.status, json });
+          };
+          xhr.onerror = () => reject(new Error("Unggahan putus di tengah jalan. Cek koneksi lalu unggah ulang."));
+          xhr.send(fd);
         });
       };
       let res = await attempt();
       if (res.status === 401) res = await attempt();
-      const j = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        setMsg({ text: j.error || `HTTP ${res.status}`, ok: false });
+      if (res.status === 401) throw new Error("Sesi/tiket backend ditolak (401). Masuk ulang lalu impor lagi.");
+      if (res.status < 200 || res.status >= 300 || !res.json.data?.jobId) {
+        failLocal(res.json.error || `Impor ditolak server (HTTP ${res.status}).`);
         return;
       }
-      setAudit(j.data);
-      setMsg({ text: `Terbaca ${j.data.rowCount} baris · versi v${j.data.version}`, ok: true });
-      setTab(0);
-      load();
+      const jobId = res.json.data.jobId;
+      setJob((j) => (j ? { ...j, jobId, stage: "membaca", percent: Math.max(j.percent, 10), message: "File diterima server, mulai membaca isi PDF" } : j));
+      // Polling progres nyata dari backend sampai selesai/gagal.
+      let misses = 0;
+      for (let i = 0; i < 450; i++) {
+        await new Promise((r) => setTimeout(r, 400));
+        let st: ImportJob;
+        try {
+          st = await backendGet<ImportJob>("/api/v1/scanner/import/status", { id: jobId });
+          misses = 0;
+        } catch {
+          if (++misses >= 8) throw new Error("Status impor tidak bisa dibaca dari server. Hasil yang sudah tersimpan tetap ada; muat ulang halaman untuk melihatnya.");
+          continue;
+        }
+        setJob(st);
+        if (st.stage === "gagal") {
+          setMsg({ text: st.error || st.message || "Impor gagal", ok: false });
+          return;
+        }
+        if (st.stage === "selesai" && st.audit) {
+          setAudit(st.audit);
+          setMsg({ text: `Terbaca ${st.audit.rowCount} baris · tersimpan database versi v${st.audit.version}`, ok: true });
+          load();
+          return;
+        }
+      }
+      throw new Error("Impor terlalu lama tanpa kabar dari server. Muat ulang halaman; hasil tersimpan tetap tampil dari database.");
     } catch (e) {
-      setMsg({ text: e instanceof Error ? e.message : "Impor gagal", ok: false });
+      failLocal(e instanceof Error ? e.message : "Impor gagal");
     } finally {
       setImporting(false);
       if (fileRef.current) fileRef.current.value = "";
@@ -348,6 +417,15 @@ export default function ScannerAuditInvoicePage() {
       {tab === 0 && (
         <div key="tab-hasil" className="flex min-h-0 flex-1 flex-col gap-3 animate-in fade-in-50 duration-200 motion-reduce:animate-none">
           {emptyNote}
+          {has && (
+            <div className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+              <span className="inline-flex items-center gap-1 font-semibold text-success">
+                <Database className="size-3.5" aria-hidden /> Tersimpan di database · versi v{a.version}
+              </span>
+              {a.fileName && <span className="min-w-0 truncate">{a.fileName}{a.fileSize ? ` · ${fmtSize(a.fileSize)}` : ""}</span>}
+              <span>oleh {a.by || "CS"}{a.at ? ` · ${new Date(a.at).toLocaleString("id-ID")}` : ""}</span>
+            </div>
+          )}
           <div className="grid shrink-0 grid-cols-2 gap-2 sm:gap-3 lg:grid-cols-4">
             <StatCard label="Invoice admin" value={rp(a.gross)} sub={has ? `${a.rowCount} baris terbaca` : "belum ada impor"} icon={FileText} tone="neutral" onClick={() => showPopup("Invoice admin", has ? `${a.rowCount} baris · ${rp(a.gross)} · versi v${a.version}` : "Belum ada hasil scanner bulan ini. Impor PDF invoice CS/Admin dulu.")} />
             <StatCard label="Terkumpul real" value={rp(a.collected)} sub="masuk rekening" icon={Wallet} tone="success" onClick={() => showPopup("Terkumpul real", rp(a.collected))} />
@@ -454,55 +532,120 @@ export default function ScannerAuditInvoicePage() {
 
       {tab === 1 && (
         <div className="grid min-h-0 flex-1 gap-3 animate-in fade-in-50 duration-200 motion-reduce:animate-none lg:grid-cols-2">
-          <div
-            onDragOver={(e) => {
-              e.preventDefault();
-              setDragging(true);
-            }}
-            onDragLeave={() => setDragging(false)}
-            onDrop={(e) => {
-              e.preventDefault();
-              setDragging(false);
-              const f = e.dataTransfer.files[0];
-              if (f) importPdf(f, "Impor PDF Invoice Mitra");
-            }}
-            className={`flex flex-col items-center justify-center rounded-lg border-2 border-dashed p-6 text-center shadow-xs transition ${
-              dragging ? "border-primary bg-primary/10" : "border-primary/50 bg-card"
-            }`}
-          >
-            <span className="mx-auto inline-flex rounded-lg bg-primary p-4 text-primary-foreground shadow-xs">
-              <FileText className="size-10" aria-hidden />
-            </span>
-            <p className="mt-3 font-bold">Tarik PDF invoice CS/Admin ke sini</p>
-            <p className="text-sm text-muted-foreground">atau klik untuk pilih file · backend Go membaca kolom + tabel</p>
-            <input
-              ref={fileRef}
-              type="file"
-              accept="application/pdf"
-              className="hidden"
-              onChange={(e) => {
-                const f = e.target.files?.[0];
+          <div className="flex min-h-0 flex-col gap-3">
+            <div
+              onDragOver={(e) => {
+                e.preventDefault();
+                setDragging(true);
+              }}
+              onDragLeave={() => setDragging(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setDragging(false);
+                const f = e.dataTransfer.files[0];
                 if (f) importPdf(f, "Impor PDF Invoice Mitra");
               }}
-            />
-            <button
-              type="button"
-              disabled={importing}
-              onClick={() => fileRef.current?.click()}
-              className="mt-4 inline-flex items-center gap-2 rounded-md bg-primary px-5 py-2.5 font-bold text-primary-foreground shadow-xs transition hover:opacity-90 disabled:opacity-60"
+              className={`flex min-h-0 flex-1 flex-col items-center justify-center rounded-lg border-2 border-dashed p-4 text-center shadow-xs transition sm:p-6 ${
+                dragging ? "border-primary bg-primary/10" : "border-primary/50 bg-card"
+              }`}
             >
-              {importing ? <RefreshCw className="size-4 animate-spin" aria-hidden /> : <Upload className="size-4" aria-hidden />}
-              {importing ? "Memindai…" : "Impor & Scan"}
-            </button>
+              <span className="mx-auto inline-flex rounded-lg bg-primary p-3 text-primary-foreground shadow-xs sm:p-4">
+                <FileText className="size-8 sm:size-10" aria-hidden />
+              </span>
+              <p className="mt-3 font-bold">Tarik PDF invoice CS/Admin ke sini</p>
+              <p className="text-sm text-muted-foreground">atau klik untuk pilih file · maks 20 MB · backend Go membaca kolom + tabel</p>
+              <input
+                ref={fileRef}
+                type="file"
+                accept="application/pdf"
+                className="hidden"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) importPdf(f, "Impor PDF Invoice Mitra");
+                }}
+              />
+              <button
+                type="button"
+                disabled={importing}
+                onClick={() => fileRef.current?.click()}
+                className="mt-4 inline-flex items-center gap-2 rounded-md bg-primary px-5 py-2.5 font-bold text-primary-foreground shadow-xs transition hover:opacity-90 disabled:opacity-60"
+              >
+                {importing ? <RefreshCw className="size-4 animate-spin" aria-hidden /> : <Upload className="size-4" aria-hidden />}
+                {importing ? "Memproses…" : "Impor & Scan"}
+              </button>
+            </div>
+            {job && (
+              <div className="shrink-0 rounded-lg border bg-card p-3 text-card-foreground shadow-xs sm:p-4" aria-live="polite">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <b className="block truncate text-sm" title={job.fileName}>{job.fileName}</b>
+                    <span className="text-xs text-muted-foreground">
+                      {fmtSize(job.fileSize)} · {job.rowsRead} baris terbaca
+                    </span>
+                  </div>
+                  <b className={`shrink-0 text-2xl tabular-nums ${job.stage === "gagal" ? "text-destructive" : job.stage === "selesai" ? "text-success" : "text-chart-1"}`}>
+                    {job.percent}%
+                  </b>
+                </div>
+                <div className="mt-2 h-3 overflow-hidden rounded-full bg-muted" role="progressbar" aria-valuenow={job.percent} aria-valuemin={0} aria-valuemax={100} aria-label="Progres membaca file">
+                  <div
+                    className={`h-full rounded-full transition-all duration-500 motion-reduce:transition-none ${job.stage === "gagal" ? "bg-destructive" : job.stage === "selesai" ? "bg-success" : "bg-chart-1"}`}
+                    style={{ width: `${job.percent}%` }}
+                  />
+                </div>
+                <ol className="mt-3 flex flex-wrap gap-x-3 gap-y-1.5 text-xs">
+                  {STAGES.map((st, i) => {
+                    const cur = STAGES.findIndex((x) => x.key === job.stage);
+                    const done = job.stage === "selesai" || (cur >= 0 && i < cur);
+                    const active = job.stage === st.key && job.stage !== "selesai";
+                    return (
+                      <li key={st.key} className={`inline-flex items-center gap-1 ${done ? "font-semibold text-success" : active ? "font-semibold text-chart-1" : "text-muted-foreground"}`}>
+                        {done ? (
+                          <Check className="size-3.5" aria-hidden />
+                        ) : active ? (
+                          <RefreshCw className="size-3.5 animate-spin" aria-hidden />
+                        ) : (
+                          <Circle className="size-3.5" aria-hidden />
+                        )}
+                        {st.label}
+                      </li>
+                    );
+                  })}
+                </ol>
+                {job.stage === "gagal" ? (
+                  <p className="mt-2 flex items-start gap-1.5 text-sm font-semibold text-destructive">
+                    <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden /> {job.error || job.message}
+                  </p>
+                ) : job.stage === "selesai" && job.audit ? (
+                  <div className="mt-2 flex flex-wrap items-center gap-2 text-sm">
+                    <span className="inline-flex items-center gap-1.5 font-semibold text-success">
+                      <Database className="size-4" aria-hidden />
+                      {job.audit.rowCount} baris · {rp(job.audit.gross)} · tersimpan database versi v{job.audit.version}
+                    </span>
+                    <button type="button" onClick={() => setTab(0)} className="inline-flex items-center gap-1 rounded-md bg-success px-3 py-1.5 font-bold text-background shadow-xs transition hover:opacity-90">
+                      Lihat hasil <ArrowRight className="size-4" aria-hidden />
+                    </button>
+                  </div>
+                ) : (
+                  <p className="mt-2 text-sm text-muted-foreground">{job.message}</p>
+                )}
+              </div>
+            )}
           </div>
-          <div className="min-h-0 overflow-auto rounded-lg border bg-card p-4 text-card-foreground shadow-xs">
+          <div className="min-h-0 overflow-auto rounded-lg border bg-card p-4 text-card-foreground shadow-xs max-lg:hidden">
             <b className="flex items-center gap-2 text-sm">
               <History className="size-4 text-destructive" aria-hidden /> Riwayat impor bulan ini
             </b>
             {history.map((h) => (
-              <div key={h.version} className="flex justify-between gap-2 border-b py-2 text-sm last:border-0">
-                <span className="min-w-0 truncate">v{h.version} · {h.note || "impor"}</span>
-                <b className="shrink-0 text-success">{h.rowCount} baris</b>
+              <div key={h.version} className="border-b py-2 text-sm last:border-0">
+                <div className="flex justify-between gap-2">
+                  <span className="min-w-0 truncate">v{h.version} · {h.note || "impor"}</span>
+                  <b className="shrink-0 text-success">{h.rowCount} baris</b>
+                </div>
+                <div className="truncate text-xs text-muted-foreground">
+                  {h.fileName ? `${h.fileName}${h.fileSize ? ` · ${fmtSize(h.fileSize)}` : ""} · ` : ""}
+                  {h.by || "CS"}{h.at ? ` · ${new Date(h.at).toLocaleString("id-ID")}` : ""}
+                </div>
               </div>
             ))}
             {!history.length && <p className="mt-2 text-sm text-muted-foreground">Belum ada impor bulan ini.</p>}
@@ -623,7 +766,7 @@ export default function ScannerAuditInvoicePage() {
             <button
               key={h.version}
               type="button"
-              onClick={() => showPopup(`${h.month} · v${h.version}`, `${h.note}\n${h.rowCount} baris · kotor ${rp(h.gross)} · bersih ${rp(h.netMitra)}`)}
+              onClick={() => showPopup(`${h.month} · v${h.version}`, `${h.note}\n${h.rowCount} baris · kotor ${rp(h.gross)} · bersih ${rp(h.netMitra)}${h.fileName ? `\nFile: ${h.fileName}${h.fileSize ? ` (${fmtSize(h.fileSize)})` : ""}` : ""}\nOleh ${h.by || "CS"} · tersimpan di database`)}
               className="block w-full border-b py-3 text-left last:border-0"
             >
               <b className="text-chart-1">{h.month} · v{h.version}</b>{" "}

@@ -428,9 +428,9 @@ function AnomalyTable({
   onDetail: (anomaly: Anomaly) => void;
 }) {
   return (
-    <div className="space-y-1.5">
+    <div className="flex min-h-0 flex-1 flex-col gap-1.5">
       <div
-        className="max-h-[36rem] overflow-auto rounded-lg border border-border"
+        className="min-h-0 flex-1 overflow-auto rounded-lg border border-border"
         tabIndex={0}
         role="region"
         aria-label="Daftar anomali"
@@ -822,9 +822,9 @@ export function AnomalyBoard({
         ))}
       </nav>
 
-      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto [&>*]:min-h-0 [&>*]:shrink-0">
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
         {tab === "ringkasan" && (
-          <>
+          <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto [&>*]:shrink-0">
             {/* 2. KPI Stat Widgets */}
             {loaded ? (
               <SummaryCards {...loaded} range={rangeInfo} />
@@ -854,24 +854,28 @@ export function AnomalyBoard({
 
             {/* 5. Slot Kesimpulan & Inferensi */}
             {conclusion}
-          </>
+          </div>
         )}
 
         {tab === "diagnosa" && (
-          <>
+          <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto [&>*]:shrink-0">
             {/* 3. Slot Diagnosa Pelanggan */}
             {diagnostic}
 
             {/* Gangguan per pelanggan */}
             <CustomerIncidentList />
-          </>
+          </div>
         )}
 
-        {tab === "insiden" && <IncidentCardList />}
+        {tab === "insiden" && (
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            <IncidentCardList />
+          </div>
+        )}
 
         {tab === "daftar" && (
           /* 7. Log Riwayat / Daftar Anomali */
-          <Card className="min-w-0 gap-2 py-3 shadow-2xs">
+          <Card className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-hidden py-3 shadow-2xs">
             <CardHeader className="py-3 px-4">
               <div className="flex items-center justify-between">
                 <div>
@@ -897,7 +901,7 @@ export function AnomalyBoard({
                 </div>
               </div>
             </CardHeader>
-            <CardContent className="px-4 pb-4 pt-0 flex flex-col gap-3">
+            <CardContent className="flex min-h-0 flex-1 flex-col gap-3 px-4 pb-4 pt-0">
               {failed && (
                 <div
                   role="alert"
@@ -949,7 +953,11 @@ export function AnomalyBoard({
           </Card>
         )}
 
-        {tab === "aturan" && <RulesCard />}
+        {tab === "aturan" && (
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            <RulesCard />
+          </div>
+        )}
       </div>
 
       {/* Dialog Detail Anomali */}

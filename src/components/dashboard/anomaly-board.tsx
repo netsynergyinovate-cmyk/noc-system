@@ -172,7 +172,7 @@ function SummaryCards({
   return (
     <section
       aria-label="Ringkasan anomali"
-      className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2"
+      className="grid grid-cols-2 gap-2 lg:grid-cols-5 [&>*:last-child]:col-span-2 lg:[&>*:last-child]:col-span-1"
     >
       <MetricCard
         label="Anomali aktif"
@@ -672,6 +672,17 @@ export function AnomalyBoard({
   >("ringkasan");
 
   useEffect(() => {
+    const prevHtml = document.documentElement.style.overflow;
+    const prevBody = document.body.style.overflow;
+    document.documentElement.style.overflow = "hidden";
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.documentElement.style.overflow = prevHtml;
+      document.body.style.overflow = prevBody;
+    };
+  }, []);
+
+  useEffect(() => {
     const id = requestAnimationFrame(() => setReviewed(getReviewedAnomalies()));
     return () => cancelAnimationFrame(id);
   }, []);
@@ -800,8 +811,8 @@ export function AnomalyBoard({
             ["ringkasan", "Ringkasan"],
             ["diagnosa", "Diagnosa"],
             ["insiden", "Insiden"],
-            ["daftar", "Daftar anomali"],
-            ["aturan", "Aturan deteksi"],
+            ["daftar", "Daftar"],
+            ["aturan", "Aturan"],
           ] as const
         ).map(([value, label]) => (
           <button
@@ -811,7 +822,7 @@ export function AnomalyBoard({
             data-testid={`anomaly-tab-${value}`}
             onClick={() => setTab(value)}
             className={cn(
-              "shrink-0 rounded-md px-3 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+              "shrink-0 rounded-md px-2 py-1.5 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring sm:px-3 sm:text-xs",
               tab === value
                 ? "bg-primary text-primary-foreground"
                 : "text-muted-foreground hover:bg-muted hover:text-foreground",

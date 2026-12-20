@@ -550,6 +550,13 @@ export function TrafficChart({
       let toRight = 0;
       let scrollStart = 0;
       let scrollFrame = 0;
+      // Titik terbaru diinterpolasi dari nilai sampel sebelumnya, bukan muncul
+      // meloncat di ujung kanan; jendela waktu ikut bergerak dengan easing.
+      let animData: uPlot.AlignedData | null = null;
+      let fromRx = 0;
+      let toRx = 0;
+      let fromTx = 0;
+      let toTx = 0;
       const showWindow = (u: uPlot, right: number) => {
         shownRight = right;
         u.batch(() =>
@@ -561,14 +568,25 @@ export function TrafficChart({
         scrollFrame = 0;
         const u = chartRef.current;
         if (!u) return;
-        const p = Math.min(1, (performance.now() - scrollStart) / SCROLL_MS);
+        const raw = Math.min(1, (performance.now() - scrollStart) / SCROLL_MS);
+        const p = raw * raw * (3 - 2 * raw); // smoothstep: awal/akhir halus
+        if (animData) {
+          const rx = animData[1] as number[];
+          const tx = animData[2] as number[];
+          if (rx.length) rx[rx.length - 1] = fromRx + (toRx - fromRx) * p;
+          if (tx.length) tx[tx.length - 1] = fromTx + (toTx - fromTx) * p;
+          u.setData(animData, false);
+        }
         showWindow(u, fromRight + (toRight - fromRight) * p);
-        if (p < 1) scrollFrame = requestAnimationFrame(scrollStep);
+        if (raw < 1) scrollFrame = requestAnimationFrame(scrollStep);
+        else animData = null;
       };
       const showLive = (u: uPlot) => {
         const data = readLiveData();
         const times = data[0];
         const latest = times[times.length - 1];
+        const prevRx = (u.data[1] as number[]).at(-1);
+        const prevTx = (u.data[2] as number[]).at(-1);
         u.batch(() => {
           u.setData(data);
           // setData memindah jendela ke titik terbaru; kembalikan dulu ke posisi tampil.
@@ -587,11 +605,22 @@ export function TrafficChart({
         if (!smooth) {
           cancelAnimationFrame(scrollFrame);
           scrollFrame = 0;
+          animData = null;
           showWindow(u, latest);
           return;
         }
         fromRight = shownRight ?? latest;
         toRight = latest;
+        const rxArr = [...(data[1] as number[])];
+        const txArr = [...(data[2] as number[])];
+        toRx = rxArr.at(-1) ?? 0;
+        toTx = txArr.at(-1) ?? 0;
+        fromRx = prevRx ?? toRx;
+        fromTx = prevTx ?? toTx;
+        if (rxArr.length) rxArr[rxArr.length - 1] = fromRx;
+        if (txArr.length) txArr[txArr.length - 1] = fromTx;
+        animData = [data[0], rxArr, txArr];
+        u.setData(animData, false);
         scrollStart = performance.now();
         if (!scrollFrame) scrollFrame = requestAnimationFrame(scrollStep);
       };

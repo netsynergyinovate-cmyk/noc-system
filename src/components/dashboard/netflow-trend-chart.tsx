@@ -7,7 +7,7 @@ import {
   type NetflowTimeSeries,
 } from "@/lib/dashboard/netflow";
 
-const HEIGHT = 150;
+const HEIGHT = 110;
 const PAD = { top: 12, right: 12, bottom: 26, left: 78 };
 
 function formatTick(epoch: number, range: FlowRange): string {

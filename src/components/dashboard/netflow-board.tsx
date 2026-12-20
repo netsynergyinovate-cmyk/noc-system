@@ -174,12 +174,12 @@ function Kpi({
   tone?: string;
 }) {
   return (
-    <Card className="rounded-xl py-2.5 shadow-xs">
-      <CardHeader className={`px-3 pb-0.5 text-[11px] font-semibold ${tone}`}>
+    <Card className="rounded-lg py-1.5 shadow-xs">
+      <CardHeader className={`px-2.5 pb-0 text-[10px] font-semibold ${tone}`}>
         <span className="break-words" title={label}>{label}</span>
       </CardHeader>
-      <CardContent className="space-y-0 px-3">
-        <div className="break-words text-base font-bold leading-tight tracking-tight tabular-nums sm:text-lg" title={value}>
+      <CardContent className="space-y-0 px-2.5">
+        <div className="break-words text-sm font-bold leading-tight tracking-tight tabular-nums sm:text-base" title={value}>
           {value}
         </div>
         {sub && (
@@ -280,12 +280,12 @@ interface GenericDetail { title: string; rows: [string, string][] }
 
 function SectionCard({ title, desc, children }: { title: string; desc?: string; children: React.ReactNode }) {
   return (
-    <Card className="rounded-xl py-3">
-      <CardHeader className="px-3 pb-1.5">
-        <h3 className="break-words text-[13px] font-semibold text-foreground" title={title}>{title}</h3>
+    <Card className="rounded-lg py-2">
+      <CardHeader className="px-2.5 pb-1">
+        <h3 className="break-words text-xs font-semibold text-foreground" title={title}>{title}</h3>
         {desc && <p className="break-words text-[11px] leading-snug text-muted-foreground">{desc}</p>}
       </CardHeader>
-      <CardContent className="px-3">{children}</CardContent>
+      <CardContent className="px-2.5">{children}</CardContent>
     </Card>
   );
 }
@@ -338,6 +338,9 @@ export function NetflowBoard() {
   const [activeTab, setActiveTab] = useState<NetflowTab>("ringkasan");
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [customerSearch, setCustomerSearch] = useState("");
+  const [selectedCustomer, setSelectedCustomer] = useState<{ name: string; sub?: string } | null>(null);
+  const [headerSearch, setHeaderSearch] = useState("");
+  const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
   const [goSummary, setGoSummary] = useState<GoSummaryData | null>(null);
   const [goTopTalkers, setGoTopTalkers] = useState<GoTopTalkerRecord[] | null>(
     null,
@@ -378,6 +381,7 @@ export function NetflowBoard() {
       ])
         .then(([resSum, resTalkers, resUsage, resExp, resHealth]) => {
           if (cancelled) return;
+          setLastUpdated(new Date());
           if (resSum.status === "fulfilled" && resSum.value)
             setGoSummary(resSum.value);
           if (
@@ -396,7 +400,8 @@ export function NetflowBoard() {
     };
 
     fetchGoData();
-    const timer = setInterval(fetchGoData, REFRESH_MS);
+    // Trafik Ringkasan real-time: polling 4 detik khusus data Go.
+    const timer = setInterval(fetchGoData, 4000);
 
     return () => {
       cancelled = true;
@@ -420,11 +425,15 @@ export function NetflowBoard() {
 
   const view = useMemo(() => {
     if (!state) return null;
-    const flows = filterFlows(state.data, filter, state.now);
+    const flows = filterFlows(state.data, filter, state.now).filter(
+      (f) => !selectedCustomer || (f.customerName?.trim() || "Belum terpetakan") === selectedCustomer.name,
+    );
     const sorted = sortFlows(flows, sort.field, sort.direction);
     return {
       summary: summarizeNetflow(flows, filter.range),
-      directional: goSummary
+      directional: selectedCustomer
+        ? summarizeDirectionalNetflow(flows, filter.range)
+        : goSummary
         ? {
             rxBytes: goSummary.rxBytes,
             txBytes: goSummary.txBytes,
@@ -463,7 +472,9 @@ export function NetflowBoard() {
       trend: buildNetflowTimeSeries(flows, filter.range, state.now),
       topTalkers:
         goTopTalkers && goTopTalkers.length > 0
-          ? goTopTalkers.map((t) => ({
+          ? goTopTalkers
+              .filter((t) => !selectedCustomer || (t.customerName?.trim() || "Belum terpetakan") === selectedCustomer.name)
+              .map((t) => ({
               ip: t.ip,
               customer: t.customerId
                 ? {
@@ -485,7 +496,9 @@ export function NetflowBoard() {
             : [],
       customerFup:
         goCustomerUsage && goCustomerUsage.length > 0
-          ? goCustomerUsage.map((u) => {
+          ? goCustomerUsage
+              .filter((u) => !selectedCustomer || u.customerName === selectedCustomer.name)
+              .map((u) => {
               const statusVal: FupStatus =
                 u.status === "exceeded" ||
                 u.status === "warning" ||
@@ -531,6 +544,7 @@ export function NetflowBoard() {
     goExporters,
     isDemoMode,
     routersList,
+    selectedCustomer,
   ]);
 
   const filteredFupList = useMemo(() => {
@@ -588,6 +602,12 @@ export function NetflowBoard() {
       `${e.category}|${e.siteLabel}`, e.siteLabel, e.category,
     ]);
     const protocolAgg = aggregate((e) => [e.f.protocol, e.f.protocol, e.f.app]);
+    const ponAgg = aggregate((e) => [e.f.ponPort || "", e.f.ponPort || "Belum ada data PON", "jalur PON"]);
+    const hourAgg = aggregate((e) => {
+      const h = new Date(e.f.endedAt * 1000).getHours();
+      const label = `${String(h).padStart(2, "0")}.00–${String((h + 1) % 24).padStart(2, "0")}.00`;
+      return [label, label, "jam sibuk"];
+    });
     const routerAgg = aggregate((e) => [e.f.routerId || e.f.routerName, e.f.routerName, e.f.routerId]);
     const anomalies = enriched.flatMap((e) => {
       const a = evaluateFlowAnomaly(e.f);
@@ -610,7 +630,7 @@ export function NetflowBoard() {
       if (e.category === "Situs 18+") findings.push({ ...e, reason: "Kategori Situs 18+ (perkiraan dari IP/nama aplikasi)", severity: "Info", advice: "Terapkan kebijakan pemblokiran DNS/filter bila sesuai aturan layanan." });
       return findings;
     }).sort((x, y) => y.f.bytes - x.f.bytes);
-    return { enriched, flowAgg, customerAgg, siteAgg, customerSite, siteDetail, protocolAgg, routerAgg, anomalies, ddosSuspects, totalPackets, audit };
+    return { enriched, flowAgg, customerAgg, siteAgg, customerSite, siteDetail, protocolAgg, routerAgg, ponAgg, hourAgg, anomalies, ddosSuspects, totalPackets, audit };
   }, [view]);
 
   const openAgg = (title: string, a: { label: string; sub: string; bytes: number; packets: number; sessions: number; download: number; upload: number; last: number }) =>
@@ -931,6 +951,58 @@ export function NetflowBoard() {
         </form>
       </Card>
 
+      {/* Header minimalis: cari/cek nama pelanggan + status update */}
+      <div className="relative flex flex-wrap items-center gap-1.5 rounded-lg border bg-card px-2.5 py-1.5">
+        <div className="relative min-w-[180px] flex-1 sm:max-w-xs">
+          <Search className="absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+          <input type="text" value={headerSearch} onChange={(e) => setHeaderSearch(e.target.value)}
+            placeholder="Cari nama pelanggan / PPPoE…"
+            aria-label="Cari nama pelanggan"
+            className="h-8 w-full rounded-md border bg-background pl-7 pr-2 text-xs focus-visible:outline-2 focus-visible:outline-ring" />
+          {headerSearch.trim() && (
+            <div className="absolute left-0 right-0 top-full z-30 mt-1 max-h-56 overflow-y-auto rounded-lg border bg-popover p-1 shadow-lg">
+              {(storeCustomers || [])
+                .filter((c) => `${c.name} ${c.pppoeUsername}`.toLowerCase().includes(headerSearch.trim().toLowerCase()))
+                .slice(0, 8)
+                .map((c) => (
+                  <button key={c.id} type="button"
+                    onClick={() => { setSelectedCustomer({ name: c.name, sub: c.pppoeUsername }); setHeaderSearch(""); }}
+                    className="flex w-full flex-col rounded-md px-2 py-1.5 text-left hover:bg-muted/60 focus-visible:outline-2 focus-visible:outline-ring">
+                    <span className="break-words text-xs font-semibold" title={c.name}>{c.name}</span>
+                    <span className="break-all text-[10px] text-muted-foreground">{c.pppoeUsername} · {c.isOnline ? "online" : "offline"}</span>
+                  </button>
+                ))}
+              {(storeCustomers || []).filter((c) => `${c.name} ${c.pppoeUsername}`.toLowerCase().includes(headerSearch.trim().toLowerCase())).length === 0 && (
+                <p className="px-2 py-1.5 text-xs text-muted-foreground">Nama tidak ditemukan.</p>
+              )}
+            </div>
+          )}
+        </div>
+        {selectedCustomer ? (
+          <span className="flex min-w-0 flex-wrap items-center gap-1.5 rounded-full border border-primary/40 bg-primary/5 py-0.5 pl-2.5 pr-1 text-xs">
+            <span className="break-words font-semibold" title={selectedCustomer.name}>👤 {selectedCustomer.name}</span>
+            {selectedCustomer.sub && <span className="break-all text-[10px] text-muted-foreground">{selectedCustomer.sub}</span>}
+            <button type="button" onClick={() => openCustomerSites(selectedCustomer.name, selectedCustomer.sub)}
+              className="rounded-full border bg-background px-2 py-0.5 text-[11px] font-medium hover:bg-muted/60 focus-visible:outline-2 focus-visible:outline-ring">
+              Situs dibuka
+            </button>
+            <button type="button" onClick={() => setSelectedCustomer(null)} aria-label="Reset filter pelanggan"
+              className="rounded-full bg-primary px-2 py-0.5 text-[11px] font-semibold text-primary-foreground focus-visible:outline-2 focus-visible:outline-ring">
+              Reset filter ✕
+            </button>
+          </span>
+        ) : (
+          <span className="text-[11px] text-muted-foreground">Semua pelanggan · klik nama untuk memfilter semua tab</span>
+        )}
+        <span className="ml-auto flex items-center gap-1.5 whitespace-nowrap text-[11px] text-muted-foreground" title="Trafik Ringkasan diperbarui tiap 4 detik">
+          <span className="relative flex size-2">
+            <span className="absolute inline-flex size-full animate-ping rounded-full bg-emerald-400 opacity-60" />
+            <span className="relative inline-flex size-2 rounded-full bg-emerald-500" />
+          </span>
+          {lastUpdated ? `Update ${lastUpdated.toLocaleTimeString("id-ID")} · tiap 4 dtk` : "Menghubungkan…"}
+        </span>
+      </div>
+
       {/* Tabs Navigation */}
       <Tabs
         value={activeTab}
@@ -987,11 +1059,11 @@ export function NetflowBoard() {
             <TabsContent
               value="ringkasan"
               forceMount
-              className="data-[state=inactive]:hidden flex flex-col gap-3 outline-none"
+              className="data-[state=inactive]:hidden flex flex-col gap-2 outline-none"
             >
               {/* Clean Rx/Tx & Uplink KPI Row */}
               <div
-                className="grid grid-cols-2 gap-2 lg:grid-cols-4"
+                className="grid grid-cols-2 gap-1.5 lg:grid-cols-4"
                 data-testid="netflow-kpi"
               >
                 <Kpi
@@ -1055,7 +1127,10 @@ export function NetflowBoard() {
               </div>
 
               {/* Secondary Metric Bar: hari ini, puncak, rata-rata, anomali */}
-              <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+              <div className="grid grid-cols-2 gap-1.5 lg:grid-cols-5">
+                <Kpi label="Total Trafik" tone="text-cyan-600 dark:text-cyan-400"
+                  value={formatBandwidthRate((goSummary?.currentRxBps ?? view.directional.rxBps) + (goSummary?.currentTxBps ?? view.directional.txBps))}
+                  sub={`⬇ ${formatDataVolume(view.directional.rxBytes)} · ⬆ ${formatDataVolume(view.directional.txBytes)}`} />
                 <Kpi label="Total Hari Ini (WIB)" tone="text-violet-600 dark:text-violet-400"
                   value={goSummary?.todayTotalBytes !== undefined ? formatDataVolume(goSummary.todayTotalBytes) : formatDataVolume(view.directional.totalBytes)}
                   sub={goSummary?.todayRxBytes !== undefined ? `Download ${formatDataVolume(goSummary.todayRxBytes)} · Upload ${formatDataVolume(goSummary.todayTxBytes ?? 0)}` : "Dari rentang terpilih"} />
@@ -1087,12 +1162,12 @@ export function NetflowBoard() {
               </Card>
 
               {/* Top aplikasi, pelanggan, protokol (nama utama) */}
-              <div className="grid grid-cols-1 gap-2 md:grid-cols-3">
+              <div className="grid grid-cols-1 gap-1.5 md:grid-cols-3">
                 <SectionCard title="🌐 Top Aplikasi/Situs" desc="Klik kategori untuk rincian situs/IP per pelanggan.">
-                  <div className="flex flex-col gap-2">
+                  <div className="flex flex-col gap-1.5">
                     {extra.siteAgg.slice(0, 5).map((a) => (
                       <button key={a.key} type="button" onClick={() => openCategorySites(a.label)}
-                        className="rounded-lg border p-2 text-left transition-colors hover:bg-muted/40 focus-visible:outline-2 focus-visible:outline-ring">
+                        className="rounded-md border p-1.5 text-left transition-colors hover:bg-muted/40 focus-visible:outline-2 focus-visible:outline-ring">
                         <span className="flex items-baseline justify-between gap-2">
                           <span className="break-words text-[13px] font-semibold" title={a.label}>{a.label}</span>
                           <span className="whitespace-nowrap text-[13px] font-bold tabular-nums">{formatDataVolume(a.bytes)}</span>
@@ -1106,11 +1181,11 @@ export function NetflowBoard() {
                     {extra.siteAgg.length === 0 && <p className="text-xs text-muted-foreground">Belum ada data situs.</p>}
                   </div>
                 </SectionCard>
-                <SectionCard title="👥 Top Pelanggan" desc="Nama pelanggan utama; klik untuk situs yang dibuka.">
-                  <div className="flex flex-col gap-2">
+                <SectionCard title="👥 Top Pelanggan" desc="Nama pelanggan utama; klik nama = filter semua tab.">
+                  <div className="flex flex-col gap-1.5">
                     {extra.customerAgg.slice(0, 5).map((a) => (
-                      <button key={a.key} type="button" onClick={() => openCustomerSites(a.label, a.sub)}
-                        className="rounded-lg border p-2 text-left transition-colors hover:bg-muted/40 focus-visible:outline-2 focus-visible:outline-ring">
+                      <button key={a.key} type="button" onClick={() => setSelectedCustomer({ name: a.label, sub: a.sub })}
+                        className="rounded-md border p-1.5 text-left transition-colors hover:bg-muted/40 focus-visible:outline-2 focus-visible:outline-ring">
                         <span className="flex items-baseline justify-between gap-2">
                           <CustomerCell name={a.label} sub={a.sub} />
                           <span className="whitespace-nowrap text-[13px] font-bold tabular-nums">{formatDataVolume(a.bytes)}</span>
@@ -1124,9 +1199,9 @@ export function NetflowBoard() {
                   </div>
                 </SectionCard>
                 <SectionCard title="🧭 Protokol" desc="Porsi protokol pada rentang terpilih.">
-                  <div className="flex flex-col gap-2">
+                  <div className="flex flex-col gap-1.5">
                     {extra.protocolAgg.slice(0, 5).map((a) => (
-                      <div key={a.key} className="rounded-lg border p-2">
+                      <div key={a.key} className="rounded-md border p-1.5">
                         <span className="flex items-baseline justify-between gap-2">
                           <Badge variant="secondary">{a.label}</Badge>
                           <span className="whitespace-nowrap text-[13px] font-bold tabular-nums">{formatDataVolume(a.bytes)}</span>
@@ -1138,6 +1213,57 @@ export function NetflowBoard() {
                       </div>
                     ))}
                     {extra.protocolAgg.length === 0 && <p className="text-xs text-muted-foreground">Belum ada data protokol.</p>}
+                  </div>
+                </SectionCard>
+              </div>
+
+              {/* Trafik per router, PON/jalur, jam sibuk */}
+              <div className="grid grid-cols-1 gap-1.5 md:grid-cols-3">
+                <SectionCard title="🛜 Trafik per Router/Interface" desc="Download + upload per router pengirim flow.">
+                  <div className="flex flex-col gap-1.5">
+                    {extra.routerAgg.slice(0, 4).map((a) => (
+                      <div key={a.key} className="rounded-md border p-1.5">
+                        <span className="flex items-baseline justify-between gap-2">
+                          <span className="break-words text-xs font-semibold" title={a.label}>{a.label}</span>
+                          <span className="whitespace-nowrap text-xs font-bold tabular-nums">{formatDataVolume(a.bytes)}</span>
+                        </span>
+                        <span className="mt-1 block h-1.5 overflow-hidden rounded-full bg-muted">
+                          <span className="block h-full rounded-full bg-cyan-500" style={{ width: `${Math.max(4, (a.bytes / Math.max(1, extra.routerAgg[0]?.bytes ?? 1)) * 100)}%` }} />
+                        </span>
+                        <span className="mt-0.5 block break-words text-[10px] text-muted-foreground">⬇ {formatDataVolume(a.download)} · ⬆ {formatDataVolume(a.upload)} · {a.sessions} sesi</span>
+                      </div>
+                    ))}
+                    {extra.routerAgg.length === 0 && <p className="text-xs text-muted-foreground">Belum ada data router.</p>}
+                  </div>
+                </SectionCard>
+                <SectionCard title="🔌 Trafik per PON/Jalur" desc="Dari pemetaan ONU pelanggan; kosong berarti belum terpetakan.">
+                  <div className="flex flex-col gap-1.5">
+                    {extra.ponAgg.filter((a) => a.key).slice(0, 4).map((a) => (
+                      <div key={a.key} className="rounded-md border p-1.5">
+                        <span className="flex items-baseline justify-between gap-2">
+                          <Badge variant="secondary">{a.label}</Badge>
+                          <span className="whitespace-nowrap text-xs font-bold tabular-nums">{formatDataVolume(a.bytes)}</span>
+                        </span>
+                        <span className="mt-0.5 block break-words text-[10px] text-muted-foreground">⬇ {formatDataVolume(a.download)} · ⬆ {formatDataVolume(a.upload)} · {a.sessions} sesi</span>
+                      </div>
+                    ))}
+                    {extra.ponAgg.every((a) => !a.key) && <p className="text-xs text-muted-foreground">Belum ada data PON pada flow ini.</p>}
+                  </div>
+                </SectionCard>
+                <SectionCard title="🕐 Jam Sibuk" desc="Jam dengan trafik terbesar pada rentang terpilih.">
+                  <div className="flex flex-col gap-1.5">
+                    {extra.hourAgg.slice(0, 4).map((a) => (
+                      <div key={a.key} className="rounded-md border p-1.5">
+                        <span className="flex items-baseline justify-between gap-2">
+                          <span className="text-xs font-semibold">{a.label}</span>
+                          <span className="whitespace-nowrap text-xs font-bold tabular-nums">{formatDataVolume(a.bytes)}</span>
+                        </span>
+                        <span className="mt-1 block h-1.5 overflow-hidden rounded-full bg-muted">
+                          <span className="block h-full rounded-full bg-amber-500" style={{ width: `${Math.max(4, (a.bytes / Math.max(1, extra.hourAgg[0]?.bytes ?? 1)) * 100)}%` }} />
+                        </span>
+                      </div>
+                    ))}
+                    {extra.hourAgg.length === 0 && <p className="text-xs text-muted-foreground">Belum ada data jam sibuk.</p>}
                   </div>
                 </SectionCard>
               </div>
@@ -1848,7 +1974,7 @@ export function NetflowBoard() {
 
             {/* TAB BARU: PELANGGAN */}
             <TabsContent value="pelanggan" forceMount className="data-[state=inactive]:hidden flex flex-col gap-4 outline-none">
-              <SectionCard title="Pelanggan dari Flow" desc="Agregat per pelanggan pada rentang terpilih. Klik nama/baris untuk pop-up situs yang dibuka pelanggan itu.">
+              <SectionCard title="Pelanggan dari Flow" desc="Agregat per pelanggan. Klik nama/baris = pelanggan terpilih, semua tab terfilter; situs dibuka lewat tombol di header.">
                 <SimpleTable empty="Belum ada pelanggan terpetakan dari flow."
                   head={["Pelanggan", "PPPoE · IP Klien", "Sesi", "Download", "Upload", "Total", "Paket", "Terakhir"]}
                   rows={extra.customerAgg.slice(0, 50).map((a) => [
@@ -1856,7 +1982,7 @@ export function NetflowBoard() {
                     a.sessions, formatDataVolume(a.download), formatDataVolume(a.upload), formatDataVolume(a.bytes), formatPacketCount(a.packets),
                     formatAlertTime(a.last, state?.now ?? a.last),
                   ])}
-                  onRow={(i) => openCustomerSites(extra.customerAgg[i].label, extra.customerAgg[i].sub)} />
+                  onRow={(i) => setSelectedCustomer({ name: extra.customerAgg[i].label, sub: extra.customerAgg[i].sub })} />
               </SectionCard>
             </TabsContent>
 

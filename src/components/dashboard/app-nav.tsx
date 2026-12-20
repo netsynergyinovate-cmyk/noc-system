@@ -82,6 +82,7 @@ const navCategories: NavCategory[] = [
     items: [
       { label: "Pelanggan", href: "/app/pelanggan", Icon: Users },
       { label: "Billing", href: "/app/billing", Icon: Receipt },
+      { label: "Scanner Audit Invoice", href: "/app/scanner-audit-invoice", Icon: Receipt },
       { label: "Pelanggan dari Kasir", href: "/app/pendaftaran-kasir", Icon: Store },
     ],
   },

@@ -36,6 +36,7 @@ import (
 	"noc-isp/backend/internal/olt"
 	"noc-isp/backend/internal/ontweb"
 	"noc-isp/backend/internal/routerproxy"
+	"noc-isp/backend/internal/scanner"
 	"noc-isp/backend/internal/state"
 	"noc-isp/backend/internal/store"
 	"noc-isp/backend/internal/telemetry"
@@ -182,6 +183,7 @@ func run() error {
 		}
 		apiOptions.History = archive.NewPGStore(pool)
 		apiOptions.NetflowQuery = netflow.NewReader(pool)
+		apiOptions.Scanner = httpapi.NewScannerAPI(&scanner.Store{Pool: pool})
 		apiOptions.Torch = netflow.NewTorchRunner(pool, cfg.DeviceSecret, logger)
 		// Satu gateway: Next.js membaca router lewat backend Go, bukan koneksi
 		// REST/API sendiri.

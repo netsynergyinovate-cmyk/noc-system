@@ -94,13 +94,16 @@ const emptyAudit = (month: string): Audit => ({
 });
 
 // Tab berwarna satu bar: tiap tab ikon + warna aksen sendiri, aktif terisi.
-const TABS: { label: string; icon: LucideIcon; active: string; idleIcon: string }[] = [
-  { label: "Hasil Scanner", icon: FileText, active: "bg-primary text-primary-foreground", idleIcon: "text-primary" },
-  { label: "Impor PDF", icon: Upload, active: "bg-chart-1 text-white", idleIcon: "text-chart-1" },
-  { label: "Perbandingan", icon: ArrowLeftRight, active: "bg-chart-2 text-white", idleIcon: "text-chart-2" },
-  { label: "Selisih & Potongan", icon: Scale, active: "bg-warning text-white", idleIcon: "text-warning" },
-  { label: "Pendapatan", icon: TrendingUp, active: "bg-success text-white", idleIcon: "text-success" },
-  { label: "Revisi CS", icon: History, active: "bg-destructive text-white", idleIcon: "text-destructive" },
+// Warna tab 100% token aplikasi. Teks di atas warna terisi memakai
+// text-background: di terang token semantik gelap, di gelap token semantik
+// terang, jadi kontrasnya sinkron dua mode tanpa warna hard-coded.
+const TABS: { label: string; short: string; icon: LucideIcon; active: string; idleIcon: string }[] = [
+  { label: "Hasil Scanner", short: "Hasil", icon: FileText, active: "data-[state=active]:bg-primary data-[state=active]:text-primary-foreground", idleIcon: "text-primary" },
+  { label: "Impor PDF", short: "Impor", icon: Upload, active: "data-[state=active]:bg-chart-1 data-[state=active]:text-background", idleIcon: "text-chart-1" },
+  { label: "Perbandingan", short: "Banding", icon: ArrowLeftRight, active: "data-[state=active]:bg-chart-2 data-[state=active]:text-background", idleIcon: "text-chart-2" },
+  { label: "Selisih & Potongan", short: "Selisih", icon: Scale, active: "data-[state=active]:bg-warning data-[state=active]:text-background", idleIcon: "text-warning" },
+  { label: "Pendapatan", short: "Pendapatan", icon: TrendingUp, active: "data-[state=active]:bg-success data-[state=active]:text-background", idleIcon: "text-success" },
+  { label: "Revisi CS", short: "Revisi", icon: History, active: "data-[state=active]:bg-destructive data-[state=active]:text-background", idleIcon: "text-destructive" },
 ];
 
 // Kartu angka memakai MetricCard aplikasi (sama Dashboard), bukan kartu
@@ -140,7 +143,7 @@ function StatCard({
             }
           : undefined
       }
-      className={onClick ? "cursor-pointer" : undefined}
+      className={`min-w-0 w-full px-3 max-sm:[&_p:nth-of-type(2)]:text-[15px] max-sm:[&_p:nth-of-type(2)]:leading-tight sm:px-4 ${onClick ? "cursor-pointer" : ""}`}
     />
   );
 }
@@ -160,8 +163,8 @@ function ChartCard({
   className?: string;
 }) {
   return (
-    <Card className={`py-4 shadow-2xs ${className}`}>
-      <CardContent className="px-4">
+    <Card className={`flex min-h-0 min-w-0 flex-col py-3 shadow-2xs ${className}`}>
+      <CardContent className="flex min-h-0 flex-1 flex-col px-4">
         <div className="flex items-center justify-between gap-2">
           <b className="text-sm">{title}</b>
           <button
@@ -282,35 +285,39 @@ export default function ScannerAuditInvoicePage() {
     </div>
   );
 
+  // No scroller halaman: tinggi dikunci satu layar (HP dikurangi header
+  // aplikasi + padding main, lg hanya padding main). Daftar panjang
+  // scroll di dalam kartunya sendiri.
   return (
-    <div className="flex w-full flex-col gap-4 text-foreground">
+    <div className="flex h-[calc(100dvh-16.6rem)] w-full flex-col gap-3 overflow-hidden text-foreground lg:h-[calc(100dvh-3rem)]">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">Scanner Audit Invoice</h1>
-          <p className="text-sm text-muted-foreground">
+          <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">Scanner Audit Invoice</h1>
+          <p className="hidden text-sm text-muted-foreground sm:block">
             Audit invoice Mitra dari PDF CS/Admin, dicocokkan ke Kasir dan pendapatan bersih mitra.
           </p>
         </div>
-        <Button type="button" onClick={() => setTab(1)}>
+        <Button type="button" onClick={() => setTab(1)} className="hidden sm:inline-flex">
           <Upload className="size-4" aria-hidden /> Impor PDF CS/Admin
         </Button>
       </div>
 
       <Tabs value={String(tab)} onValueChange={(v) => setTab(Number(v))}>
-        <TabsList className="h-auto max-w-full flex-wrap justify-start">
+        <TabsList className="grid w-full grid-cols-3 gap-1 max-sm:group-data-[orientation=horizontal]/tabs:h-auto sm:flex sm:justify-start">
           {TABS.map((t, i) => {
             const Icon = t.icon;
             return (
-              <TabsTrigger key={t.label} value={String(i)} className="gap-1.5">
-                <Icon className={`size-4 ${tab === i ? "" : t.idleIcon}`} aria-hidden />
-                {t.label}
+              <TabsTrigger key={t.label} value={String(i)} className={`min-w-0 gap-1 px-1.5 text-xs max-sm:h-9 sm:shrink-0 sm:gap-1.5 sm:px-3 sm:text-sm ${t.active}`}>
+                <Icon className={`size-3.5 shrink-0 sm:size-4 ${tab === i ? "" : t.idleIcon}`} aria-hidden />
+                <span className="truncate sm:hidden">{t.short}</span>
+                <span className="hidden sm:inline">{t.label}</span>
               </TabsTrigger>
             );
           })}
         </TabsList>
       </Tabs>
 
-      <div className="flex flex-wrap items-center gap-3">
+      <div className="flex shrink-0 flex-wrap items-center gap-2 sm:gap-3">
         <label className="flex items-center gap-2 text-sm">
           Bulan
           <input
@@ -320,7 +327,7 @@ export default function ScannerAuditInvoicePage() {
             className="rounded-md border bg-card px-2.5 py-1.5 text-foreground dark:[color-scheme:dark]"
           />
         </label>
-        <span className="text-xs text-muted-foreground">Backend Go · sinkron Kasir super admin</span>
+        <span className="hidden text-xs text-muted-foreground sm:inline">Backend Go · sinkron Kasir super admin</span>
         {loading && (
           <span className="inline-flex items-center gap-1.5 text-sm text-muted-foreground">
             <RefreshCw className="size-4 animate-spin" aria-hidden /> Memuat…
@@ -339,19 +346,19 @@ export default function ScannerAuditInvoicePage() {
       </div>
 
       {tab === 0 && (
-        <div key="tab-hasil" className="flex flex-col gap-3 animate-in fade-in-50 duration-200 motion-reduce:animate-none">
+        <div key="tab-hasil" className="flex min-h-0 flex-1 flex-col gap-3 animate-in fade-in-50 duration-200 motion-reduce:animate-none">
           {emptyNote}
-          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <div className="grid shrink-0 grid-cols-2 gap-2 sm:gap-3 lg:grid-cols-4">
             <StatCard label="Invoice admin" value={rp(a.gross)} sub={has ? `${a.rowCount} baris terbaca` : "belum ada impor"} icon={FileText} tone="neutral" onClick={() => showPopup("Invoice admin", has ? `${a.rowCount} baris · ${rp(a.gross)} · versi v${a.version}` : "Belum ada hasil scanner bulan ini. Impor PDF invoice CS/Admin dulu.")} />
             <StatCard label="Terkumpul real" value={rp(a.collected)} sub="masuk rekening" icon={Wallet} tone="success" onClick={() => showPopup("Terkumpul real", rp(a.collected))} />
             <StatCard label="Belum terkumpul" value={rp(a.uncollected)} sub={a.month} icon={CircleAlert} tone="danger" onClick={() => showPopup("Belum terkumpul", rp(a.uncollected))} />
             <StatCard label="Bersih Mitra Jefri" value={rp(a.netMitra)} sub="hak mitra" icon={TrendingUp} tone="neutral" onClick={() => showPopup("Bersih Mitra Jefri", `Kotor ${rp(a.gross)} → bersih ${rp(a.netMitra)}`)} />
           </div>
-          <div className="grid gap-3 lg:grid-cols-2">
+          <div className="grid min-h-0 flex-1 gap-3 lg:grid-cols-2">
             <ChartCard title="Terkumpul vs belum" info="Donat menunjukkan porsi tagihan invoice admin yang sudah terkumpul real masuk rekening dibanding yang belum terkumpul bulan ini." onInfo={showPopup}>
               <div className="mt-2 flex items-center gap-5">
-                <svg width="150" height="150" viewBox="0 0 42 42" role="img" aria-label={`Terkumpul ${pct}%`}>
-                  <circle cx="21" cy="21" r="15.9" fill="none" stroke="var(--border)" strokeWidth="7" />
+                <svg viewBox="0 0 42 42" role="img" aria-label={`Terkumpul ${pct}%`} className="size-20 shrink-0 sm:size-36">
+                  <circle cx="21" cy="21" r="15.9" fill="none" stroke="var(--destructive)" strokeOpacity="0.35" strokeWidth="7" />
                   <circle cx="21" cy="21" r="15.9" fill="none" stroke="var(--success)" strokeWidth="7" strokeLinecap="round" strokeDasharray={`${pct} ${100 - pct}`} strokeDashoffset="25" className="transition-all duration-700 motion-reduce:transition-none" />
                   <text x="21" y="23.5" textAnchor="middle" fontSize="8" fontWeight="800" fill="var(--success)">{pct}%</text>
                 </svg>
@@ -370,19 +377,19 @@ export default function ScannerAuditInvoicePage() {
                 </div>
               </div>
               {has && (
-                <div className="mt-4 border-t pt-3">
-                  <div className="mb-2 flex flex-wrap gap-2">
-                    <Badge className="bg-success text-white">
+                <div className="mt-3 flex min-h-0 flex-1 flex-col border-t pt-3">
+                  <div className="mb-2 flex max-w-full flex-wrap gap-2">
+                    <Badge className="bg-success text-background">
                       Terkumpul {a.rows.filter((r) => r.status === "terkumpul").length} baris ·{" "}
                       {rp(a.rows.filter((r) => r.status === "terkumpul").reduce((t, r) => t + (r.terkumpul || r.tagihan || 0), 0))}
                     </Badge>
                     {a.rows.some((r) => r.status === "sebagian") && (
-                      <Badge variant="secondary">
+                      <Badge className="bg-warning text-background">
                         Sebagian {a.rows.filter((r) => r.status === "sebagian").length} baris ·{" "}
                         {rp(a.rows.filter((r) => r.status === "sebagian").reduce((t, r) => t + (r.terkumpul || 0), 0))}
                       </Badge>
                     )}
-                    <Badge variant="destructive">
+                    <Badge variant="destructive" className="text-background">
                       Belum {a.rows.filter((r) => r.status !== "terkumpul" && r.status !== "sebagian").length} baris ·{" "}
                       {rp(a.rows.filter((r) => r.status !== "terkumpul" && r.status !== "sebagian").reduce((t, r) => t + (r.sisa ?? r.tagihan ?? 0), 0))}
                     </Badge>
@@ -402,12 +409,12 @@ export default function ScannerAuditInvoicePage() {
                       ke baris invoice; sisanya belum cocok ID/nama baris dengan Kasir.
                     </p>
                   )}
-                  <div className="flex max-h-[340px] flex-col overflow-auto">
+                  <div className="flex min-h-0 flex-1 flex-col overflow-auto">
                     {a.rows.map((r) => (
                       <div key={r.kodeInvoice} className="flex items-center gap-2.5 border-b py-2 text-sm last:border-0">
                         <b className="min-w-0 flex-1 truncate" title={`${r.nama} · ${r.kodeInvoice}`}>{r.nama}</b>
                         <span className="shrink-0 tabular-nums">{rp(r.tagihan)}</span>
-                        <Badge variant={r.status === "terkumpul" ? "default" : r.status === "sebagian" ? "secondary" : "destructive"}>
+                        <Badge className={r.status === "terkumpul" ? "bg-success text-background" : r.status === "sebagian" ? "bg-warning text-background" : "bg-destructive text-background"}>
                           {r.status === "terkumpul" ? "Terkumpul" : r.status === "sebagian" ? `Sebagian ${rp(r.terkumpul || 0)}` : "Belum"}
                         </Badge>
                       </div>
@@ -416,8 +423,9 @@ export default function ScannerAuditInvoicePage() {
                 </div>
               )}
             </ChartCard>
-            <ChartCard title="Baris invoice" info="Baris invoice terbaca dari PDF CS/Admin (30 pertama). Klik nama pelanggan untuk rincian DPP, PPN, dan BHP/USO per baris." onInfo={showPopup} className="max-h-[420px] overflow-auto">
-              {a.rows.slice(0, 30).map((r) => (
+            <ChartCard title="Baris invoice" info="Semua baris invoice terbaca dari PDF CS/Admin, scroll di dalam kartu ini. Klik nama pelanggan untuk rincian DPP, PPN, dan BHP/USO per baris." onInfo={showPopup} className="hidden lg:flex">
+              <div className="min-h-0 flex-1 overflow-auto">
+              {a.rows.map((r) => (
                 <button
                   key={r.kodeInvoice}
                   type="button"
@@ -429,7 +437,7 @@ export default function ScannerAuditInvoicePage() {
                     <span className="shrink-0 tabular-nums">{rp(r.tagihan)}</span>
                   </div>
                   <div className="mt-1 h-2.5 rounded-full bg-muted">
-                    <div className="h-2.5 rounded-full bg-success transition-all duration-500 motion-reduce:transition-none" style={{ width: `${Math.min(100, (r.tagihan / 500000) * 100)}%` }} />
+                    <div className={`h-2.5 rounded-full transition-all duration-500 motion-reduce:transition-none ${r.status === "terkumpul" ? "bg-success" : r.status === "sebagian" ? "bg-warning" : "bg-destructive"}`} style={{ width: `${Math.min(100, (r.tagihan / 500000) * 100)}%` }} />
                   </div>
                 </button>
               ))}
@@ -438,13 +446,14 @@ export default function ScannerAuditInvoicePage() {
                   Belum ada baris invoice. Impor PDF di tab Impor PDF, baris terbaca tampil di sini.
                 </p>
               )}
+              </div>
             </ChartCard>
           </div>
         </div>
       )}
 
       {tab === 1 && (
-        <div className="grid gap-3 animate-in fade-in-50 duration-200 motion-reduce:animate-none lg:grid-cols-2">
+        <div className="grid min-h-0 flex-1 gap-3 animate-in fade-in-50 duration-200 motion-reduce:animate-none lg:grid-cols-2">
           <div
             onDragOver={(e) => {
               e.preventDefault();
@@ -457,7 +466,7 @@ export default function ScannerAuditInvoicePage() {
               const f = e.dataTransfer.files[0];
               if (f) importPdf(f, "Impor PDF Invoice Mitra");
             }}
-            className={`rounded-lg border-2 border-dashed p-10 text-center shadow-xs transition ${
+            className={`flex flex-col items-center justify-center rounded-lg border-2 border-dashed p-6 text-center shadow-xs transition ${
               dragging ? "border-primary bg-primary/10" : "border-primary/50 bg-card"
             }`}
           >
@@ -486,7 +495,7 @@ export default function ScannerAuditInvoicePage() {
               {importing ? "Memindai…" : "Impor & Scan"}
             </button>
           </div>
-          <div className="rounded-lg border bg-card p-4 text-card-foreground shadow-xs">
+          <div className="min-h-0 overflow-auto rounded-lg border bg-card p-4 text-card-foreground shadow-xs">
             <b className="flex items-center gap-2 text-sm">
               <History className="size-4 text-destructive" aria-hidden /> Riwayat impor bulan ini
             </b>
@@ -502,15 +511,15 @@ export default function ScannerAuditInvoicePage() {
       )}
 
       {tab === 2 && (
-        <div key="tab-banding" className="flex flex-col gap-3 animate-in fade-in-50 duration-200 motion-reduce:animate-none">
+        <div key="tab-banding" className="flex min-h-0 flex-1 flex-col gap-3 animate-in fade-in-50 duration-200 motion-reduce:animate-none">
           {emptyNote}
-          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <div className="grid shrink-0 grid-cols-2 gap-2 sm:gap-3 lg:grid-cols-4">
             <StatCard label="CS/Admin" value={rp(a.gross)} sub={`${a.rowCount} invoice`} icon={FileText} tone="neutral" />
             <StatCard label="Kasir Netsi" value={rp(a.kasirGross)} sub="disamakan" icon={Receipt} tone="success" />
             <StatCard label="Selisih" value={rp(a.kasirDiff)} sub={a.kasirDiff === 0 ? "cocok" : "perlu dicek"} icon={Scale} tone={a.kasirDiff === 0 ? "success" : "warning"} />
             <StatCard label="Aktif terinvoice" value={String(a.activeMatched)} sub={`${a.activeUnbilled?.length || 0} aktif belum invoice`} icon={Users} tone="neutral" onClick={() => showPopup("Aktif belum terinvoice", (a.activeUnbilled || []).join("\n") || "Tidak ada")} />
           </div>
-          <div className="flex flex-wrap items-center gap-4 rounded-lg border bg-card p-5 text-card-foreground shadow-xs">
+          <div className="flex flex-wrap items-center gap-3 rounded-lg border bg-card p-3 text-card-foreground shadow-xs">
             <div className="rounded-lg bg-primary/10 p-4">
               <div className="text-xs font-bold text-primary">CS / ADMIN</div>
               <div className="text-2xl font-extrabold tabular-nums">{rp(a.gross)}</div>
@@ -522,19 +531,19 @@ export default function ScannerAuditInvoicePage() {
               <div className="text-xs font-bold text-success">KASIR NETSI</div>
               <div className="text-2xl font-extrabold tabular-nums">{rp(a.kasirGross)}</div>
             </div>
-            <span className={`rounded-full px-3 py-1 font-bold text-white ${a.kasirDiff === 0 ? "bg-success" : "bg-warning"}`}>
+            <span className={`rounded-full px-3 py-1 font-bold text-background ${a.kasirDiff === 0 ? "bg-success" : "bg-warning"}`}>
               selisih {rp(a.kasirDiff)}
             </span>
           </div>
-          <ChartCard title="Akumulasi pendapatan" info="Akumulasi kotor vs bersih mitra per bulan dari hasil scanner versi terakhir tiap bulan." onInfo={showPopup}>
+          <ChartCard className="flex-1" title="Akumulasi pendapatan" info="Akumulasi kotor vs bersih mitra per bulan dari hasil scanner versi terakhir tiap bulan." onInfo={showPopup}>
             {acc.length ? (
               <>
-                <div className="mt-4 flex h-40 items-end gap-6 overflow-x-auto">
+                <div className="mt-2 flex min-h-0 flex-1 items-end gap-3 sm:gap-6">
                   {acc.map((x) => (
-                    <div key={x.month} className="shrink-0 text-center">
-                      <div className="flex items-end justify-center gap-1">
-                        <div style={{ height: `${Math.max(4, (x.gross / maxAcc) * 130)}px` }} className="w-9 rounded-t-lg bg-chart-2 transition-all duration-500 motion-reduce:transition-none" />
-                        <div style={{ height: `${Math.max(4, (x.net / maxAcc) * 130)}px` }} className="w-9 rounded-t-lg bg-success transition-all duration-500 motion-reduce:transition-none" />
+                    <div key={x.month} className="flex h-full shrink-0 flex-col justify-end text-center">
+                      <div className="flex min-h-0 flex-1 items-end justify-center gap-1">
+                        <div style={{ height: `${Math.max(3, (x.gross / maxAcc) * 100)}%` }} className="w-9 rounded-t-lg bg-chart-2 transition-all duration-500 motion-reduce:transition-none" />
+                        <div style={{ height: `${Math.max(3, (x.net / maxAcc) * 100)}%` }} className="w-9 rounded-t-lg bg-success transition-all duration-500 motion-reduce:transition-none" />
                       </div>
                       <div className="mt-1 text-xs text-muted-foreground">{x.month}</div>
                     </div>
@@ -558,16 +567,16 @@ export default function ScannerAuditInvoicePage() {
       )}
 
       {(tab === 3 || tab === 4) && (
-        <div key={`tab-${tab}`} className="flex flex-col gap-3 animate-in fade-in-50 duration-200 motion-reduce:animate-none">
+        <div key={`tab-${tab}`} className="flex min-h-0 flex-1 flex-col gap-3 animate-in fade-in-50 duration-200 motion-reduce:animate-none">
           {emptyNote}
-          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <div className="grid shrink-0 grid-cols-2 gap-2 sm:gap-3 lg:grid-cols-4">
             <StatCard label="Kotor" value={rp(a.gross)} sub={a.month} icon={Wallet} tone="neutral" />
             <StatCard label="PPN 11%" value={"−" + rp(a.ppn)} sub="dari DPP" icon={Receipt} tone="warning" onClick={() => showPopup("PPN 11%", `Pajak pertambahan nilai 11% dari DPP: ${rp(a.ppn)}`)} />
             <StatCard label="BHP/USO 1,75%" value={"−" + rp(a.bhpUso)} sub="pungutan negara" icon={Scale} tone="neutral" onClick={() => showPopup("BHP/USO", `BHP = Biaya Hak Penyelenggaraan telekomunikasi. USO = Universal Service Obligation (layanan universal). Gabungan 1,75% dari kotor: ${rp(a.bhpUso)}, dipotong sebelum bersih mitra.`)} />
             <StatCard label="Bersih Mitra Jefri" value={rp(a.netMitra)} sub="hak mitra" icon={TrendingUp} tone="success" />
           </div>
-          <ChartCard title="Kotor → potongan → bersih" info="Alur pendapatan: kotor dikurangi PPN, BHP/USO, dan pajak lain menjadi bersih hak Mitra Jefri." onInfo={showPopup}>
-            <div className="mt-4 flex h-48 items-end gap-5 overflow-x-auto">
+          <ChartCard className="flex-1" title="Kotor → potongan → bersih" info="Alur pendapatan: kotor dikurangi PPN, BHP/USO, dan pajak lain menjadi bersih hak Mitra Jefri." onInfo={showPopup}>
+            <div className="mt-2 flex min-h-0 flex-1 items-end gap-3 sm:gap-5">
               {(
                 [
                   ["Kotor", a.gross, "var(--foreground)"],
@@ -577,12 +586,14 @@ export default function ScannerAuditInvoicePage() {
                   ["Bersih Mitra", a.netMitra, "var(--success)"],
                 ] as [string, number, string][]
               ).map(([n, v, c]) => (
-                <div key={n} className="min-w-[90px] shrink-0 text-center">
+                <div key={n} className="flex h-full min-w-0 flex-1 flex-col justify-end text-center">
                   <div className="text-xs tabular-nums text-muted-foreground">{rp(v)}</div>
-                  <div
-                    style={{ height: `${Math.max(6, (v / Math.max(1, a.gross)) * 150)}px`, background: c }}
-                    className="mx-auto w-20 rounded-t-xl transition-all duration-500 motion-reduce:transition-none"
-                  />
+                  <div className="flex min-h-0 flex-1 items-end justify-center">
+                    <div
+                      style={{ height: `${Math.max(4, (v / Math.max(1, a.gross)) * 100)}%`, background: c }}
+                      className="w-20 rounded-t-xl transition-all duration-500 motion-reduce:transition-none"
+                    />
+                  </div>
                   <div className="mt-1 text-sm font-bold">{n}</div>
                 </div>
               ))}
@@ -595,7 +606,7 @@ export default function ScannerAuditInvoicePage() {
       )}
 
       {tab === 5 && (
-        <div className="rounded-lg border bg-card p-4 text-card-foreground shadow-xs">
+        <div className="min-h-0 flex-1 overflow-auto rounded-lg border bg-card p-4 text-card-foreground shadow-xs">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <b className="flex items-center gap-2 text-sm">
               <History className="size-4 text-destructive" aria-hidden /> Riwayat revisi {month}
@@ -603,7 +614,7 @@ export default function ScannerAuditInvoicePage() {
             <button
               type="button"
               onClick={() => setTab(1)}
-              className="inline-flex items-center gap-1.5 rounded-md bg-warning px-4 py-2 font-bold shadow-xs transition hover:opacity-90"
+              className="inline-flex items-center gap-1.5 rounded-md bg-warning px-4 py-2 font-bold text-background shadow-xs transition hover:opacity-90"
             >
               <Pencil className="size-4" aria-hidden /> Revisi oleh CS
             </button>

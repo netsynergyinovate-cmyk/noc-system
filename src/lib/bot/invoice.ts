@@ -144,7 +144,13 @@ export function noticeKind(inv: NoticeInvoice, now: Date): NoticeKind | null {
   const due = day(inv.dueDate);
   // Pelanggan Cuti/Terminate tidak ditagih lewat WhatsApp.
   if (!due || inv.remainingAmount <= 0 || !/^(active|isolir)$/i.test(inv.customerStatus ?? "")) return null;
-  return due >= today && due <= wibDate(now, REMINDER_DAYS) ? "reminder" : null;
+  if (due >= today && due <= wibDate(now, REMINDER_DAYS)) return "reminder";
+  // Isolir yang sudah lewat jatuh tempo tetap diingatkan sekali per invoice
+  // (dedup bot_invoice_notices); tanpa ini mereka tidak pernah masuk daftar
+  // karena jendela H-3 sudah lewat (audit 20 Des 2026: Dewi tempo 7 Des,
+  // Gino tempo 18 Des). Batas 45 hari sama dengan saringan loadInvoices.
+  const isolir = /^isolir$/i.test(inv.customerStatus ?? "");
+  return isolir && due < today && due >= wibDate(now, -45) ? "reminder" : null;
 }
 
 export function noticeCaption(inv: NoticeInvoice, kind: NoticeKind, hasPaymentInfo: boolean): string {
@@ -157,9 +163,12 @@ export function noticeCaption(inv: NoticeInvoice, kind: NoticeKind, hasPaymentIn
       (inv.payMethod ? ` (dibayar ${dateLabel(inv.payDate)} via *${inv.payMethod}*)` : "") +
       ".\nBukti lunasnya ada di gambar ya. 😊"
     );
+  const isolir = /^isolir$/i.test(inv.customerStatus ?? "");
   return (
-    `🧾 *Pengingat Tagihan*\n${hi}, tagihan internet periode *${periodLabel(inv)}* sebesar *${rupiah(inv.remainingAmount)}* ` +
-    `jatuh tempo *${dateLabel(inv.dueDate)}*.\n` +
+    `🧾 *Pengingat Tagihan${isolir ? " Isolir" : ""}*\n${hi}, tagihan internet periode *${periodLabel(inv)}* sebesar *${rupiah(inv.remainingAmount)}* ` +
+    `jatuh tempo *${dateLabel(inv.dueDate)}*.` +
+    (isolir ? " Internet Kakak sedang terisolir, akan dibuka kembali setelah tagihan lunas ya." : "") +
+    "\n" +
     (hasPaymentInfo ? "Rincian dan cara bayar ada di gambar ya. " : "Rincian ada di gambar; untuk cara bayar ketik *ADMIN* ya. ") +
     "\n\nSudah bayar? Balas *SUDAH BAYAR* ya, Kak. Terima kasih 🙏"
   );

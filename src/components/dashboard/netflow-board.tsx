@@ -280,6 +280,8 @@ function flowSides(f: NetflowRecord): FlowSides {
 }
 
 function classifySite(f: NetflowRecord, remoteIp: string, remotePort: number): { category: SiteCategory; basis: string } {
+  if (remoteIp === "0.0.0.0")
+    return { category: "Lainnya", basis: "sisa lawan di luar Top 10 per pelanggan (IP tidak dirinci)" };
   const app = (f.app || "").toLowerCase();
   const byApp: [string[], SiteCategory][] = [
     [["youtube", "googlevideo"], "YouTube"], [["tiktok", "musical.ly", "bytedance"], "TikTok"],
@@ -337,14 +339,14 @@ const HP_HIDDEN_COLS = new Set([
 // Lebar kolom HP: nama/IP dapat porsi terbesar, angka cukup untuk satu
 // baris (tidak wrap di tengah). Di web kolom nama menyempit, sisanya bebas.
 const HP_COL_W: Record<string, string> = {
-  Pelanggan: "w-[38%] sm:w-[24%]", Kategori: "w-[30%] sm:w-[16%]",
+  Pelanggan: "w-[30%] sm:w-[24%]", Kategori: "w-[34%] sm:w-[16%]",
   "Dasar Perkiraan Terbesar": "sm:w-[28%]", Sesi: "sm:w-[7%]",
   Terakhir: "sm:w-[12%]", "Terakhir Terlihat": "sm:w-[12%]",
   Protokol: "w-[30%] sm:w-[16%]", Router: "w-[36%] sm:w-[20%]",
   "IP Tujuan": "w-[38%] sm:w-[22%]", Alasan: "w-[30%] sm:w-[24%]",
-  Temuan: "w-[34%] sm:w-[30%]", "Situs/Aplikasi": "w-[24%] sm:w-[21%]",
-  Download: "w-[18%] sm:w-[11%]", Upload: "w-[18%] sm:w-[11%]",
-  Total: "w-[19%] sm:w-[11%]", Volume: "w-[19%] sm:w-[12%]",
+  Temuan: "w-[34%] sm:w-[30%]", "Situs/Aplikasi": "w-[26%] sm:w-[21%]",
+  Download: "w-[15%] sm:w-[11%]", Upload: "w-[15%] sm:w-[11%]",
+  Total: "w-[14%] sm:w-[11%]", Volume: "w-[19%] sm:w-[12%]",
   Throughput: "w-[22%] sm:w-[14%]",
 };
 // Judul pendek khusus HP supaya kepala kolom angka muat satu baris.
@@ -374,7 +376,7 @@ function SimpleTable({ head, rows, onRow, empty }: {
             <tr key={i} onClick={onRow ? () => onRow(i) : undefined}
               className={`align-top transition-colors hover:bg-muted/40 ${onRow ? "cursor-pointer" : ""}`}
               title={onRow ? "Klik untuk rincian" : undefined}>
-              {r.map((c, j) => <td key={j} className={`${colCls(head[j] ?? "")}min-w-0 py-1.5 pr-1.5 last:pr-0 sm:pr-3 ${j >= 2 ? `whitespace-nowrap text-right text-[12px] tabular-nums sm:text-[13px] ${toneCls(head[j] ?? "")}` : "break-words text-[13px] leading-snug"}`}>{c}</td>)}
+              {r.map((c, j) => <td key={j} className={`${colCls(head[j] ?? "")}min-w-0 py-1.5 pr-1.5 last:pr-0 sm:pr-3 ${j >= 2 ? `whitespace-nowrap text-right text-[11px] tabular-nums sm:text-[13px] ${toneCls(head[j] ?? "")}` : "break-words text-[13px] leading-snug"}`}>{c}</td>)}
             </tr>
           ))}
         </tbody>
@@ -2132,7 +2134,7 @@ export function NetflowBoard() {
             </TabsContent>
 
             {/* TAB BARU: SITUS/APLIKASI */}
-            <TabsContent value="situs" forceMount className="data-[state=inactive]:hidden grid min-h-0 flex-1 grid-rows-2 gap-2 overflow-hidden outline-none lg:grid-cols-2 lg:grid-rows-1">
+            <TabsContent value="situs" forceMount className="data-[state=inactive]:hidden flex min-h-0 flex-1 flex-col gap-2 overflow-hidden outline-none">
               <div className="min-h-0 flex-1"><SectionCard icon={Globe} title="Situs/Aplikasi (Perkiraan dari IP Tujuan)" desc="Klasifikasi perkiraan dari prefix IP publik yang dikenal + port + nama aplikasi flow; bukan isi trafik/DPI dan bisa meleset di CDN bersama. Klik kategori/pelanggan untuk rincian.">
                 <SimpleTable empty="Belum ada sesi untuk diklasifikasikan."
                   head={["Kategori", "Dasar Perkiraan Terbesar", "Sesi", "Download", "Upload", "Total", "Terakhir"]}

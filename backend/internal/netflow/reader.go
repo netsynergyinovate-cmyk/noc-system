@@ -445,7 +445,7 @@ type SessionFilter struct {
 // Sessions membaca sesi percakapan riil dari tabel netflow_samples.
 func (r *Reader) Sessions(ctx context.Context, filter SessionFilter) ([]SessionRecord, error) {
 	limit := filter.Limit
-	if limit <= 0 || limit > 500 {
+	if limit <= 0 || limit > 5000 {
 		limit = 50
 	}
 	d := parseRangeDuration(filter.RangeStr)

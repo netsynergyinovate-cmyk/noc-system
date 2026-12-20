@@ -460,14 +460,17 @@ interface RawBackendNetflowSession {
 export async function loadNetflow(
   now: number,
   isDemo = false,
+  range: FlowRange = "24h",
 ): Promise<NetflowRecord[]> {
   if (!isDemo) {
     try {
       const rawSessions = await backendGet<RawBackendNetflowSession[]>(
         "/api/v1/netflow/sessions",
         {
-          range: "7d",
-          limit: 500,
+          // Rentang mengikuti pilihan UI; baris adalah bucket agregat
+          // 5 menit per pelanggan/arah/lawan, bukan flow mentah.
+          range,
+          limit: 5000,
         },
       );
       if (Array.isArray(rawSessions)) {

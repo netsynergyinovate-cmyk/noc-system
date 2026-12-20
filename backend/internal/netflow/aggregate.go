@@ -241,7 +241,9 @@ func (a *Aggregator) Run(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			// Simpan sisa dengan konteks baru: ctx sudah dibatalkan.
-			done, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			// 20 detik: pool bisa antre di belakang query histori panjang;
+			// main menunggu Run selesai dan compose memberi stop grace 30s.
+			done, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			a.store(done, a.takeCompleted(1<<62))
 			cancel()
 			return

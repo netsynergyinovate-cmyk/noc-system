@@ -477,6 +477,11 @@ func run() error {
 		}()
 	}
 
+	// aggregatorDone ditutup saat agregator NetFlow selesai menyimpan sisa
+	// bucket pada shutdown; main menunggunya agar bucket terakhir tidak
+	// hilang saat deploy/restart (pool belum ditutup saat itu).
+	var aggregatorDone chan struct{}
+
 	// NetFlow terisolasi: antrian terbatas + goroutine sendiri. Gagal bind atau
 	// berhenti tidak menjatuhkan monitoring utama.
 	if cfg.NetflowEnabled {
@@ -504,7 +509,11 @@ func run() error {
 			// (NAT Docker/WireGuard) bila tepat satu router terdaftar.
 			netflowServer.SetResolver(netflowResolver(cfg.NetflowSources, manager.Routers))
 			if aggregator != nil {
-				go aggregator.Run(ctx)
+				aggregatorDone = make(chan struct{})
+				go func() {
+					defer close(aggregatorDone)
+					aggregator.Run(ctx)
+				}()
 			}
 			go buffered.Run(ctx)
 			go func() {
@@ -529,7 +538,17 @@ func run() error {
 		"rule_engine", true,
 		"websocket_hub", cfg.RealtimeSecret != "")
 	logger.Info("backend mendengarkan", "addr", listener.Addr().String(), "version", version)
-	return serve(ctx, srv, listener, shutdownGrace)
+	err = serve(ctx, srv, listener, shutdownGrace)
+	if aggregatorDone != nil {
+		// Beri agregator kesempatan menyimpan bucket berjalan sebelum
+		// pool ditutup (defer) dan proses keluar.
+		select {
+		case <-aggregatorDone:
+		case <-time.After(25 * time.Second):
+			logger.Warn("agregator NetFlow belum selesai menyimpan bucket saat berhenti")
+		}
+	}
+	return err
 }
 
 // netflowResolver memetakan alamat sumber UDP NetFlow ke ID router.

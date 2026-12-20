@@ -455,7 +455,11 @@ func NewHandler(opts Options) http.Handler {
 					badRequest(w, err)
 					return
 				}
-				limit, err := intParam(q, "limit", 50, 1, 500)
+				// Frontend memuat 5.000 baris bucket untuk 13 tab NetFlow
+				// (loadNetflow limit=5000, Reader mendukung maks 5000).
+				// Batas 500 membuat setiap polling sessions 400 dan semua
+				// tab kosong walau bucket ada di database.
+				limit, err := intParam(q, "limit", 50, 1, 5000)
 				if err != nil {
 					badRequest(w, err)
 					return

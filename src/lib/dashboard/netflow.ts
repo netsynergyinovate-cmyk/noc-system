@@ -856,6 +856,10 @@ export interface ReceiverHealth {
   totalBytes: number;
   unknownSources: number;
   unknownTemplates: number;
+  // Template exporter terdaftar di collector; unknownTemplates turun ke 0
+  // begitu template exporter tiba dan terdaftar.
+  registeredTemplates?: number;
+  unknownTemplatePackets?: number;
   lastReceivedAt?: string;
   exporters: GoExporterStatus[];
 }
@@ -867,6 +871,8 @@ export interface GoExporterStatus {
   packets: number;
   flows: number;
   samplingRate: number;
+  // Template v9/IPFIX exporter ini yang terdaftar di collector.
+  templates?: number;
   lastSeen: string;
 }
 

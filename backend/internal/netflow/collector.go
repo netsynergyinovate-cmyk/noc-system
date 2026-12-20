@@ -14,27 +14,38 @@ import (
 
 // ExporterStatus mencatat status router pengirim NetFlow.
 type ExporterStatus struct {
-	IP           string    `json:"ip"`
-	RouterID     string    `json:"routerId"`
-	Version      uint16    `json:"version"`
-	Packets      uint64    `json:"packets"`
-	Flows        uint64    `json:"flows"`
-	SamplingRate uint32    `json:"samplingRate"`
-	LastSeen     time.Time `json:"lastSeen"`
+	IP           string `json:"ip"`
+	RouterID     string `json:"routerId"`
+	Version      uint16 `json:"version"`
+	Packets      uint64 `json:"packets"`
+	Flows        uint64 `json:"flows"`
+	SamplingRate uint32 `json:"samplingRate"`
+	// Templates: template v9/IPFIX exporter ini yang sudah terdaftar di
+	// collector; 0 berarti datanya belum bisa didekode.
+	Templates int       `json:"templates"`
+	LastSeen  time.Time `json:"lastSeen"`
 }
 
 // ReceiverHealth mencatat metrik kesehatan penerima UDP NetFlow.
 type ReceiverHealth struct {
-	Active         bool             `json:"active"`
-	Addr           string           `json:"addr"`
-	UptimeSeconds  int64            `json:"uptimeSeconds"`
-	TotalPackets   uint64           `json:"totalPackets"`
-	TotalFlows     uint64           `json:"totalFlows"`
-	TotalBytes     uint64           `json:"totalBytes"`
-	UnknownSources   uint64           `json:"unknownSources"`
-	UnknownTemplates uint64           `json:"unknownTemplates"`
-	LastReceivedAt   *time.Time       `json:"lastReceivedAt,omitempty"`
-	Exporters        []ExporterStatus `json:"exporters"`
+	Active         bool   `json:"active"`
+	Addr           string `json:"addr"`
+	UptimeSeconds  int64  `json:"uptimeSeconds"`
+	TotalPackets   uint64 `json:"totalPackets"`
+	TotalFlows     uint64 `json:"totalFlows"`
+	TotalBytes     uint64 `json:"totalBytes"`
+	UnknownSources uint64 `json:"unknownSources"`
+	// UnknownTemplates: template exporter yang datanya sudah datang tetapi
+	// templatenya belum terdaftar SAAT INI. Turun ke 0 begitu template
+	// exporter tiba dan terdaftar; bukan penghitung kumulatif.
+	UnknownTemplates uint64 `json:"unknownTemplates"`
+	// RegisteredTemplates: template+options exporter yang terdaftar.
+	RegisteredTemplates uint64 `json:"registeredTemplates"`
+	// UnknownTemplatePackets: kumulatif flowset data yang dibuang karena
+	// templatenya belum terdaftar saat paket itu tiba (diagnostik saja).
+	UnknownTemplatePackets uint64           `json:"unknownTemplatePackets"`
+	LastReceivedAt         *time.Time       `json:"lastReceivedAt,omitempty"`
+	Exporters              []ExporterStatus `json:"exporters"`
 }
 
 type FlowSink interface {
@@ -48,18 +59,18 @@ type Server struct {
 	startedAt time.Time
 
 	// resolve memetakan alamat pengirim ke router; nil = terima semua.
-	resolve  func(netip.Addr) (string, bool)
+	resolve          func(netip.Addr) (string, bool)
 	warnedAt         map[netip.Addr]time.Time
 	unknown          atomic.Uint64
 	unknownTemplates atomic.Uint64
 	templateCache    *TemplateCache
-	mu             sync.RWMutex
-	samplingRates  map[string]uint32
-	exporters      map[netip.Addr]*ExporterStatus
-	totalPackets   uint64
-	totalFlows     uint64
-	totalBytes     uint64
-	lastReceivedAt time.Time
+	mu               sync.RWMutex
+	samplingRates    map[string]uint32
+	exporters        map[netip.Addr]*ExporterStatus
+	totalPackets     uint64
+	totalFlows       uint64
+	totalBytes       uint64
+	lastReceivedAt   time.Time
 }
 
 // SetResolver: hanya paket dari pengirim yang dikenali yang diterima, dan
@@ -136,8 +147,10 @@ func (s *Server) Exporters() []ExporterStatus {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	res := make([]ExporterStatus, 0, len(s.exporters))
-	for _, exp := range s.exporters {
-		res = append(res, *exp)
+	for addr, exp := range s.exporters {
+		e := *exp
+		e.Templates = s.templateCache.RegisteredTemplates(addr)
+		res = append(res, e)
 	}
 	sort.Slice(res, func(i, j int) bool {
 		return res[i].LastSeen.After(res[j].LastSeen)
@@ -150,8 +163,10 @@ func (s *Server) Health() ReceiverHealth {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	exps := make([]ExporterStatus, 0, len(s.exporters))
-	for _, exp := range s.exporters {
-		exps = append(exps, *exp)
+	for addr, exp := range s.exporters {
+		e := *exp
+		e.Templates = s.templateCache.RegisteredTemplates(addr)
+		exps = append(exps, e)
 	}
 	sort.Slice(exps, func(i, j int) bool {
 		return exps[i].LastSeen.After(exps[j].LastSeen)
@@ -177,16 +192,18 @@ func (s *Server) Health() ReceiverHealth {
 	}
 
 	return ReceiverHealth{
-		Active:         s.conn != nil,
-		Addr:           addr,
-		UptimeSeconds:  uptime,
-		TotalPackets:   s.totalPackets,
-		TotalFlows:     s.totalFlows,
-		TotalBytes:     s.totalBytes,
-		UnknownSources:   s.unknown.Load(),
-		UnknownTemplates: s.unknownTemplates.Load(),
-		LastReceivedAt:   lastAt,
-		Exporters:        exps,
+		Active:                 s.conn != nil,
+		Addr:                   addr,
+		UptimeSeconds:          uptime,
+		TotalPackets:           s.totalPackets,
+		TotalFlows:             s.totalFlows,
+		TotalBytes:             s.totalBytes,
+		UnknownSources:         s.unknown.Load(),
+		UnknownTemplates:       uint64(s.templateCache.PendingTemplates()),
+		RegisteredTemplates:    uint64(s.templateCache.RegisteredTemplates(netip.Addr{})),
+		UnknownTemplatePackets: s.unknownTemplates.Load(),
+		LastReceivedAt:         lastAt,
+		Exporters:              exps,
 	}
 }
 

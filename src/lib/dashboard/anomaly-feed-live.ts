@@ -99,92 +99,30 @@ export async function loadLiveAnomalies(
 
 export type AnomalyListener = (payload: unknown) => void;
 
-function getAnomalyWsUrl(): string {
-  if (typeof window === "undefined") {
-    return process.env.NEXT_PUBLIC_GO_WS_URL || "ws://localhost:8080/ws";
-  }
-
-  const isHttps = window.location.protocol === "https:";
-  const envUrl = process.env.NEXT_PUBLIC_GO_WS_URL;
-  if (envUrl) {
-    return isHttps ? envUrl.replace(/^ws:\/\//i, "wss://") : envUrl;
-  }
-
-  const protocol = isHttps ? "wss:" : "ws:";
-  const host =
-    process.env.NEXT_PUBLIC_GO_WS_HOST ||
-    (window.location.hostname
-      ? `${window.location.hostname}:8080`
-      : "localhost:8080");
-  return `${protocol}//${host}/ws`;
-}
-
 /**
- * Membuka koneksi WebSocket ke Go backend agar saat Go mendeteksi anomali,
- * UI langsung menerima event secara instan dengan auto-reconnect.
+ * Penyegaran instan halaman Anomali memakai sinyal hub WebSocket dashboard
+ * yang sudah tersambung (tiket /api/realtime/ticket, URL WS dari server —
+ * domain yang sama dengan aplikasi, mis. noc-server). Dulu halaman ini
+ * membuka WebSocket kedua langsung ke port backend tanpa tiket:
+ * port itu tidak terjangkau dari browser lewat proxy/tailnet, jadi gagal
+ * diam-diam dan reconnect selamanya. Sekarang satu koneksi hub saja;
+ * polling 30 detik tetap jadi cadangan.
  */
 export function subscribeAnomalyWs(onNewAnomaly: AnomalyListener): () => void {
   if (typeof window === "undefined") return () => {};
 
-  let timer: NodeJS.Timeout | number | undefined;
-  const trigger = (payload: unknown) => {
-    clearTimeout(timer);
-    timer = setTimeout(() => onNewAnomaly(payload), 150);
-  };
-
-  let socket: WebSocket | null = null;
-  let reconnectTimer: NodeJS.Timeout | number | undefined;
-  let isClosed = false;
-
-  const connect = () => {
-    if (isClosed) return;
-    try {
-      const url = getAnomalyWsUrl();
-      socket = new WebSocket(url);
-
-      socket.onmessage = (event) => {
-        try {
-          const data = JSON.parse(String(event.data));
-          if (
-            data.type === "anomaly_event" ||
-            data.event === "anomaly" ||
-            data.type === "events"
-          ) {
-            trigger(data.payload ?? data);
-          }
-        } catch {}
-      };
-
-      socket.onerror = () => {};
-
-      socket.onclose = () => {
-        if (!isClosed) {
-          clearTimeout(reconnectTimer);
-          reconnectTimer = setTimeout(connect, 3000);
-        }
-      };
-    } catch {
-      if (!isClosed) {
-        clearTimeout(reconnectTimer);
-        reconnectTimer = setTimeout(connect, 3000);
-      }
-    }
-  };
-
-  connect();
-
+  let timer: ReturnType<typeof setTimeout> | undefined;
   const onSignal = (event: Event) => {
-    trigger((event as CustomEvent).detail ?? null);
+    clearTimeout(timer);
+    timer = setTimeout(
+      () => onNewAnomaly((event as CustomEvent).detail ?? null),
+      150,
+    );
   };
   window.addEventListener(ALERT_EVENTS_SIGNAL, onSignal);
 
   return () => {
-    isClosed = true;
     clearTimeout(timer);
-    clearTimeout(reconnectTimer);
-    try {
-      socket?.close();
-    } catch {}
     window.removeEventListener(ALERT_EVENTS_SIGNAL, onSignal);
   };
 }

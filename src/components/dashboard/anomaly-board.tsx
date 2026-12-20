@@ -34,7 +34,7 @@ import {
   formatInteger,
   isoDuration,
 } from "@/lib/dashboard/format";
-import { incidentLabels } from "@/lib/dashboard/incidents";
+import { alertKindLabel } from "@/lib/dashboard/incidents";
 import {
   defaultAnomalyFilters,
   facetCounts,
@@ -260,7 +260,7 @@ function KindCards({
           Per jenis gangguan
         </h2>
         <span className="text-[11px] text-muted-foreground font-mono">
-          Evaluasi real-time threshold parameter
+          Ambang dievaluasi real-time
         </span>
       </div>
       <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-2">
@@ -509,7 +509,7 @@ function AnomalyTable({
                           kind={anomaly.kind}
                           className={cn("size-3.5", meta.accent)}
                         />
-                        <span>{incidentLabels[anomaly.kind]}</span>
+                        <span>{alertKindLabel(anomaly)}</span>
                       </div>
                       <div className="mt-0.5">
                         <SeverityBadge severity={anomaly.severity} />
@@ -578,27 +578,7 @@ function AnomalyTable({
           </span>{" "}
           anomali
         </div>
-        <div className="flex items-center gap-2 text-[11px]">
-          <span>Halaman 1 / 1</span>
-          <div className="inline-flex rounded border border-border shadow-2xs overflow-hidden">
-            <button
-              type="button"
-              className="px-2 py-0.5 bg-muted/40 text-muted-foreground text-[11px] disabled:opacity-40"
-              disabled
-              aria-label="Halaman sebelumnya"
-            >
-              &lt;
-            </button>
-            <button
-              type="button"
-              className="px-2 py-0.5 bg-muted/40 text-muted-foreground text-[11px] border-l border-border disabled:opacity-40"
-              disabled
-              aria-label="Halaman selanjutnya"
-            >
-              &gt;
-            </button>
-          </div>
-        </div>
+        <div className="text-[11px]">Gulir di dalam tabel untuk melihat semua baris</div>
       </div>
     </div>
   );
@@ -616,7 +596,7 @@ function RulesCard() {
           Aturan Deteksi
         </h3>
         <span className="font-mono text-[11px] text-muted-foreground bg-muted px-1.5 py-0.5 rounded border border-border">
-          {anomalyRules.length} Active
+          {anomalyRules.length} aktif
         </span>
       </div>
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2 w-full text-[11px]">
@@ -685,6 +665,9 @@ export function AnomalyBoard({
   > | null>(null);
   const reviewed = reviewedState ?? NO_REVIEWS;
   const [detailId, setDetailId] = useState<string | null>(null);
+  const [tab, setTab] = useState<
+    "ringkasan" | "diagnosa" | "insiden" | "daftar" | "aturan"
+  >("ringkasan");
 
   useEffect(() => {
     const id = requestAnimationFrame(() => setReviewed(getReviewedAnomalies()));
@@ -731,14 +714,16 @@ export function AnomalyBoard({
     loaded.resolvedTotal !== null &&
     loaded.anomalies.length - activeLoaded < loaded.resolvedTotal;
   const resetFilters = () => setFilters(defaultAnomalyFilters);
-  const toggleKind = (kind: IncidentKind) =>
+  const toggleKind = (kind: IncidentKind) => {
     setFilters((current) => ({
       ...current,
       kind: current.kind === kind ? "all" : kind,
     }));
+    setTab("daftar");
+  };
 
   return (
-    <div className="flex flex-col gap-4 font-sans" data-testid="anomaly-board">
+    <div className="flex h-[calc(100dvh-15.4rem)] w-full flex-col gap-3 overflow-hidden font-sans lg:h-[calc(100dvh-3rem)]" data-testid="anomaly-board">
       {/* 1. Header Ringkas (sesuai referensi screen.png dan code.html) */}
       <header className="rounded-lg border border-border bg-card/90 p-3 shadow-2xs backdrop-blur">
         <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-2.5">
@@ -800,28 +785,51 @@ export function AnomalyBoard({
         </div>
       </header>
 
+      {/* Tab satu bar: halaman muat satu layar, gulir hanya di dalam panel */}
+      <nav
+        aria-label="Tab Deteksi Anomali"
+        className="flex shrink-0 gap-1 overflow-x-auto rounded-lg border border-border bg-card/90 p-1 shadow-2xs"
+      >
+        {(
+          [
+            ["ringkasan", "Ringkasan"],
+            ["diagnosa", "Diagnosa"],
+            ["insiden", "Insiden"],
+            ["daftar", "Daftar anomali"],
+            ["aturan", "Aturan deteksi"],
+          ] as const
+        ).map(([value, label]) => (
+          <button
+            key={value}
+            type="button"
+            aria-pressed={tab === value}
+            data-testid={`anomaly-tab-${value}`}
+            onClick={() => setTab(value)}
+            className={cn(
+              "shrink-0 rounded-md px-3 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+              tab === value
+                ? "bg-primary text-primary-foreground"
+                : "text-muted-foreground hover:bg-muted hover:text-foreground",
+            )}
+          >
+            {label}
+          </button>
+        ))}
+      </nav>
+
+      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto">
+      {tab === "ringkasan" && (
+        <>
       {/* 2. KPI Stat Widgets */}
       {loaded ? (
         <SummaryCards {...loaded} range={rangeInfo} />
       ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
-          {[0, 1, 2, 3].map((index) => (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">
+          {[0, 1, 2, 3, 4].map((index) => (
             <Skeleton key={index} className="h-20" />
           ))}
         </div>
       )}
-
-      {/* 3. Slot Diagnosa Pelanggan */}
-      {diagnostic}
-
-      {/* Gangguan per pelanggan */}
-      <CustomerIncidentList />
-
-      {/* 4. Insiden Aktif (kartu insiden terkelompok dari store hub) */}
-      <IncidentCardList />
-
-      {/* 5. Slot Kesimpulan & Inferensi */}
-      {conclusion}
 
       {/* 6. Per Jenis Gangguan (5 kartu) */}
       {loaded ? (
@@ -839,7 +847,25 @@ export function AnomalyBoard({
         </div>
       )}
 
-      {/* 7. Log Riwayat / Daftar Anomali */}
+      {/* 5. Slot Kesimpulan & Inferensi */}
+      {conclusion}
+        </>
+      )}
+
+      {tab === "diagnosa" && (
+        <>
+          {/* 3. Slot Diagnosa Pelanggan */}
+          {diagnostic}
+
+          {/* Gangguan per pelanggan */}
+          <CustomerIncidentList />
+        </>
+      )}
+
+      {tab === "insiden" && <IncidentCardList />}
+
+      {tab === "daftar" && (
+      /* 7. Log Riwayat / Daftar Anomali */
       <Card className="min-w-0 gap-2 py-3 shadow-2xs">
         <CardHeader className="py-3 px-4">
           <div className="flex items-center justify-between">
@@ -917,8 +943,10 @@ export function AnomalyBoard({
         </CardContent>
       </Card>
 
-      {/* 8. Aturan Deteksi (Footer strip) */}
-      <RulesCard />
+      )}
+
+      {tab === "aturan" && <RulesCard />}
+      </div>
 
       {/* Dialog Detail Anomali */}
       <AnomalyDetailDialog

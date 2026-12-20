@@ -93,7 +93,7 @@ const variants: Record<IncidentVariantId, IncidentVariant> = {
     id: "noread",
     label: "Sinyal optik lemah",
     conclusion:
-      "Rx di bawah batas -25 dBm; nilai pastinya belum diterima dari backend.",
+      "Rx di bawah batas -26 dBm; nilai pastinya belum diterima dari backend.",
     action: "Cek nilai Rx dan status ONU di OLT, lalu redaman jalur kabel.",
   },
 };

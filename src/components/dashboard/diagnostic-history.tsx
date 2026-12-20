@@ -383,11 +383,11 @@ export function DiagnosticHistory({
                         }
                         className={
                           c.kind === "better"
-                            ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                            ? "border-success/40 bg-success/10 text-success dark:text-success"
                             : c.kind === "changed"
-                              ? "border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300"
+                              ? "border-warning/40 bg-warning/10 text-warning dark:text-warning"
                               : c.kind === "new"
-                                ? "border-sky-500/40 bg-sky-500/10 text-sky-700 dark:text-sky-300"
+                                ? "border-primary/40 bg-primary/10 text-primary dark:text-primary"
                                 : undefined
                         }
                       >
@@ -542,7 +542,7 @@ export function DiagnosticHistory({
                           <>
                             <Check
                               aria-hidden="true"
-                              className="size-3 text-emerald-600"
+                              className="size-3 text-success"
                             />
                             Tersalin
                           </>
@@ -657,7 +657,7 @@ export function DiagnosticHistory({
                             "text-xs font-medium",
                             attachMessage.type === "error"
                               ? "text-destructive"
-                              : "text-emerald-600 dark:text-emerald-400",
+                              : "text-success dark:text-success",
                           )}
                           role="status"
                         >

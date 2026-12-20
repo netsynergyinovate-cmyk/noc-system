@@ -41,8 +41,8 @@ export const kindMeta: Record<IncidentKind, KindMetaItem> = {
   queue: {
     label: incidentLabels.queue,
     Icon: Gauge,
-    accent: "text-chart-1",
-    chip: "bg-chart-1/10 text-chart-1 border-chart-1/30",
+    accent: "text-primary",
+    chip: "bg-primary/10 text-primary border-primary/30",
   },
   cpu: {
     label: incidentLabels.cpu,
@@ -148,7 +148,7 @@ export function KindInfoDisclosure({ kind }: { kind: IncidentKind }) {
                       s.system === "MikroTik"
                         ? "bg-primary/10 text-primary border-primary/30"
                         : s.system === "OLT"
-                          ? "bg-chart-1/10 text-chart-1 border-chart-1/30"
+                          ? "bg-primary/10 text-primary border-primary/30"
                           : "bg-muted text-foreground border-border",
                     )}
                   >
@@ -205,7 +205,7 @@ export function KindElement({ anomaly }: { anomaly: Anomaly }) {
           <div
             className={cn(
               "h-full rounded-full transition-all",
-              val >= thresh ? "bg-destructive" : "bg-chart-1",
+              val >= thresh ? "bg-destructive" : "bg-primary",
             )}
             style={{ width: `${pct}%` }}
           />
@@ -520,7 +520,7 @@ export function KindMiniVisual({
       );
     }
     if (kind === "optical") {
-      const thresh = rule?.threshold ?? -25;
+      const thresh = rule?.threshold ?? -26;
       const threshPct = Math.min(100, Math.max(0, ((thresh - -35) / 25) * 100));
       return (
         <div className="mt-1 pt-1 border-t border-border/70 space-y-1">

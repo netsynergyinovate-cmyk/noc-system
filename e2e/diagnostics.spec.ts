@@ -509,6 +509,7 @@ test.describe("Diagnosa Pelanggan - Fase 9", () => {
     // Panel /app/anomali: pilih pelanggan seperti operator, lalu riwayat tampil.
     // Daftar alert tidak dikirim ke panel, jadi tombol lampirkan harus tersembunyi.
     await page.goto("/app/anomali");
+  await page.getByTestId("anomaly-tab-diagnosa").click();
     await page.getByLabel(/Cari pelanggan/).fill("e2e_cust_clean");
     await page
       .getByRole("list", { name: "Hasil pencarian pelanggan" })

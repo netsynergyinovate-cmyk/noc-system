@@ -63,6 +63,7 @@ test("alert yang satu penyebab menjadi satu kartu, dan semua halaman sepakat ten
   await signUp(page);
   await page.clock.install({ time: t * 1000 });
   await page.goto("/app/anomali");
+  await page.getByTestId("anomaly-tab-insiden").click();
 
   // 1. Kartu: satu per kelompok, dengan jumlah anggota yang benar.
   const shown = page.getByTestId("incident-card");
@@ -155,6 +156,7 @@ test("setiap kartu gabungan menyebut satu akar, dan angkanya sama dengan alert a
   await signUp(page);
   await page.clock.install({ time: t * 1000 });
   await page.goto("/app/anomali");
+  await page.getByTestId("anomaly-tab-insiden").click();
   await expect(page.getByTestId("incident-card")).toHaveCount(cards.length);
 
   for (const card of cards.filter((c) => c.alertCount > 1)) {

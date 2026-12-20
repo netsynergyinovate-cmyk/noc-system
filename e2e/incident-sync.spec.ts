@@ -345,6 +345,7 @@ test("kartu tiba lewat pesan hub, tanpa menunggu penarikan berkala, dan kartu ya
   await signUp(page);
   await page.clock.install({ time: t1 * 1000 });
   await page.goto("/app/anomali");
+  await page.getByTestId("anomaly-tab-insiden").click();
 
   const cards = page.getByTestId("incident-card");
   const ids = () =>
@@ -419,6 +420,7 @@ test("daftar kosong dikirim sebagai pesan, dan insiden baru muncul kembali tanpa
   await signUp(page);
   await page.clock.install({ time: quiet * 1000 });
   await page.goto("/app/anomali");
+  await page.getByTestId("anomaly-tab-insiden").click();
   await expect(page.getByTestId("incident-summary")).toHaveText(
     "Tidak ada insiden aktif",
   );

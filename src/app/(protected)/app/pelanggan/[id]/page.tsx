@@ -12,11 +12,11 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { BillingBadge, HealthBadge } from "@/components/dashboard/status-badge";
-import { OpticalRx } from "@/components/dashboard/optical-badge";
 import { CustomerTrafficPanel } from "@/components/dashboard/customer-traffic-panel";
 import { CustomerEvidencePanel } from "@/components/dashboard/customer-evidence-panel";
 import { CustomerLiveCapturePanel } from "@/components/dashboard/customer-live-capture-panel";
 import { CustomerCpeSummary } from "@/components/dashboard/customer-cpe-summary";
+import { CustomerDetailCards } from "@/components/dashboard/customer-detail-cards";
 import { DiagnoseButton } from "@/components/dashboard/diagnose-button";
 import { DiagnosticHistory } from "@/components/dashboard/diagnostic-history";
 import { CustomerBotAccessCard } from "@/components/dashboard/customer-bot-access-card";
@@ -96,7 +96,6 @@ export default async function CustomerDetailPage({
     getRunsnetCustomerDetail(billingId),
     listCustomerAlerts(detail.id, 10),
   ]);
-  const onu = detail.onuDetails;
   const customer: DashboardCustomer = {
     id: detail.id,
     name: detail.name,
@@ -160,78 +159,25 @@ export default async function CustomerDetailPage({
         </div>
       </div>
 
-      <div className="grid gap-3 lg:grid-cols-3">
-        <Card className="gap-2 py-3 shadow-2xs">
-          <CardHeader className="px-3 pb-1 sm:px-4">
-            <CardTitle className="text-sm font-semibold">Layanan &amp; lokasi</CardTitle>
-          </CardHeader>
-          <CardContent className="px-3 sm:px-4">
-            <dl className="space-y-1 text-xs">
-              <Row label="Router" value={detail.routerName ?? "—"} />
-              <Row label="ODP" value={detail.odpName ?? "—"} />
-              <Row label="Alamat" value={detail.address ?? "—"} />
-              <Row
-                label="Koordinat"
-                value={
-                  detail.latitude !== null && detail.longitude !== null
-                    ? `${detail.latitude}, ${detail.longitude}`
-                    : "—"
-                }
-                mono
-              />
-              <Row
-                label="Status diperbarui"
-                value={when.format(new Date(detail.lastUpdatedAt))}
-              />
-            </dl>
-          </CardContent>
-        </Card>
-
-        <Card className="gap-2 py-3 shadow-2xs">
-          <CardHeader className="px-3 pb-1 sm:px-4">
-            <CardTitle className="text-sm font-semibold">ONU &amp; sinyal optik</CardTitle>
-            <CardDescription className="text-[11px]">Dari OLT. Rx makin dekat 0 makin bagus; di bawah −26 dBm lemah, −30 dBm kritis.</CardDescription>
-          </CardHeader>
-          <CardContent className="px-3 sm:px-4">
-            {onu ? (
-              <dl className="space-y-1 text-xs">
-                <Row label="Rx" value={<OpticalRx dbm={onu.opticalLevel} />} />
-                <Row
-                  label="Tx"
-                  value={onu.txPower != null ? `${onu.txPower} dBm` : "—"}
-                />
-                <Row
-                  label="Redaman"
-                  value={
-                    onu.attenuation != null ? `${onu.attenuation} dB` : "—"
-                  }
-                />
-                <Row label="Status ONU" value={onu.status ?? "—"} />
-                <Row
-                  label="OLT · PON/ONU"
-                  value={`${onu.oltName ?? "—"} · ${onu.ponIndex ?? "?"}/${onu.onuIndex ?? "?"}`}
-                />
-                <Row label="Model" value={onu.model ?? "—"} />
-                <Row
-                  label="Serial Number"
-                  value={onu.serialNumber ?? "—"}
-                  mono
-                />
-              </dl>
-            ) : (
-              <p className="text-xs text-muted-foreground">
-                Belum ada ONU yang dipetakan ke pelanggan ini. Petakan di
-                halaman OLT &amp; Optik.
-              </p>
-            )}
-          </CardContent>
-        </Card>
-
-        <CustomerCpeSummary customer={customer} />
-        <Can permissions={{ cpe: ["manage"] }}>
-          <CustomerBotAccessCard customerId={detail.id} billingId={billingId} />
-        </Can>
-      </div>
+      <CustomerDetailCards
+        customerId={detail.id}
+        initial={{
+          routerName: detail.routerName,
+          odpName: detail.odpName,
+          address: detail.address,
+          latitude: detail.latitude,
+          longitude: detail.longitude,
+          isOnline: detail.isOnline,
+          lastUpdatedAt: new Date(detail.lastUpdatedAt).toISOString(),
+          onuDetails: detail.onuDetails,
+        }}
+        modem={<CustomerCpeSummary customer={customer} />}
+        bot={
+          <Can permissions={{ cpe: ["manage"] }}>
+            <CustomerBotAccessCard customerId={detail.id} billingId={billingId} />
+          </Can>
+        }
+      />
 
       <CustomerTrafficPanel customerId={detail.id} />
       <CustomerEvidencePanel

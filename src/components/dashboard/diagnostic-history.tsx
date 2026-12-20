@@ -438,7 +438,7 @@ export function DiagnosticHistory({
           </p>
         ) : runs.length === 0 ? (
           <p className="text-sm text-muted-foreground">
-            Belum ada riwayat diagnosa untuk pelanggan ini.
+            Belum ada riwayat diagnosa. Tekan tombol Diagnosa di atas untuk memeriksa pelanggan ini; hasilnya tersimpan dan bisa dibandingkan di sini.
           </p>
         ) : (
           <ul className="flex flex-col divide-y">

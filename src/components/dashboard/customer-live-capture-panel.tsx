@@ -457,7 +457,7 @@ export function CustomerLiveCapturePanel({
             </p>
           ) : history.length === 0 ? (
             <p className="text-xs text-muted-foreground py-2 italic">
-              Belum ada riwayat rekaman inspeksi langsung untuk pelanggan ini.
+              Belum ada rekaman. Pilih durasi lalu tekan Mulai Rekam Akses untuk merekam domain yang dibuka pelanggan langsung dari router; hasilnya tersimpan di sini.
             </p>
           ) : (
             <div className="max-h-48 overflow-auto rounded-md border">

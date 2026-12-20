@@ -171,6 +171,13 @@ export default async function CustomerDetailPage({
           lastUpdatedAt: new Date(detail.lastUpdatedAt).toISOString(),
           onuDetails: detail.onuDetails,
         }}
+        billing={{
+          paket: billing.customer?.serviceProfile ?? null,
+          jenis: billing.customer?.type ?? null,
+          koneksi: billing.customer?.connectivity ?? null,
+          aktifSejak: billing.customer?.activeDate || null,
+          berlakuSampai: billing.customer?.expiredDate || null,
+        }}
         modem={<CustomerCpeSummary customer={customer} />}
         bot={
           <Can permissions={{ cpe: ["manage"] }}>
@@ -205,32 +212,28 @@ export default async function CustomerDetailPage({
             {billing.customer ? (
               <dl className="space-y-1.5">
                 <Row label="Nama di billing" value={billing.customer.name} />
-                <Row
-                  label="Paket"
-                  value={billing.customer.serviceProfile ?? "—"}
-                />
-                <Row label="Jenis" value={billing.customer.type ?? "—"} />
+                {billing.customer.serviceProfile && (
+                  <Row label="Paket" value={billing.customer.serviceProfile} />
+                )}
+                {billing.customer.type && (
+                  <Row label="Jenis" value={billing.customer.type} />
+                )}
                 <Row label="Status" value={billing.customer.status} />
-                <Row
-                  label="Koneksi"
-                  value={billing.customer.connectivity ?? "—"}
-                />
-                <Row
-                  label="Aktif sejak"
-                  value={billing.customer.activeDate || "—"}
-                />
-                <Row
-                  label="Berlaku sampai"
-                  value={billing.customer.expiredDate || "—"}
-                />
-                <Row
-                  label="Bayar terakhir"
-                  value={
-                    lastPayment
-                      ? `${rupiah.format(lastPayment.amount)} · ${lastPayment.payDate ?? "—"} · ${lastPayment.method ?? "—"}`
-                      : "—"
-                  }
-                />
+                {billing.customer.connectivity && (
+                  <Row label="Koneksi" value={billing.customer.connectivity} />
+                )}
+                {billing.customer.activeDate && (
+                  <Row label="Aktif sejak" value={billing.customer.activeDate} />
+                )}
+                {billing.customer.expiredDate && (
+                  <Row label="Berlaku sampai" value={billing.customer.expiredDate} />
+                )}
+                {lastPayment && (
+                  <Row
+                    label="Bayar terakhir"
+                    value={`${rupiah.format(lastPayment.amount)}${lastPayment.payDate ? ` · ${lastPayment.payDate}` : ""}${lastPayment.method ? ` · ${lastPayment.method}` : ""}`}
+                  />
+                )}
               </dl>
             ) : (
               <p className="text-muted-foreground">
@@ -299,8 +302,10 @@ export default async function CustomerDetailPage({
           </CardHeader>
           <CardContent className="px-3 sm:px-4">
             {alerts.length === 0 ? (
-              <p className="text-xs text-muted-foreground">
-                Belum ada alert untuk pelanggan ini.
+              <p className="text-xs leading-snug text-muted-foreground">
+                Belum ada alert tercatat untuk pelanggan ini. Alert baru
+                muncul di sini otomatis bila terdeteksi gangguan, misalnya
+                offline atau sinyal optik lemah.
               </p>
             ) : (
               <ul className="max-h-64 divide-y overflow-auto text-xs">

@@ -3,12 +3,19 @@ import { withApiSession } from "@/lib/api";
 import { getGenieacsConfig, sanitizeGenieacsUrl } from "@/lib/genieacs/config";
 import { getOntWebSettings } from "@/services/ont-web-settings.service";
 
+import { goFlag, proxyGo } from "@/lib/go-proxy";
+
 export const runtime = "nodejs";
 
 // Konfigurasi GenieACS yang benar-benar berlaku, untuk tab Konfigurasi: alamat NBI yang dipakai aplikasi (tanpa
 // kredensial; sanitizeGenieacsUrl sudah membuangnya) dan ACS URL + periodic inform yang HARUS dituju modem
 // (Pengaturan "Pasang GenieACS"). Tidak ada sandi di sini, jadi cukup login biasa.
-export function GET(request: Request) {
+export async function GET(request: Request) {
+  // Batch 16: flag menyala = Go Jalur A; gagal = 502
+  // eksplisit tanpa fallback legacy.
+  if (goFlag("cpe-read")) {
+    return proxyGo(request, "cpe-read", "/api/cpe/config");
+  }
   return withApiSession(request, async () => {
     const nbi = getGenieacsConfig();
     const settings = await getOntWebSettings();

@@ -629,8 +629,10 @@ export async function loadPppSessions() {
       });
       sessions.push(...(await client.getPppActive()));
     } catch (err) {
+      // Log-saja: routerId tidak dicatat (redaksi Batch 16,
+      // temuan drill gerbang); respons/perilaku tidak berubah.
       console.error(
-        `Baca sesi PPPoE router ${id} gagal, pencocokan lewat MAC dilewati:`,
+        "Baca sesi PPPoE router gagal, pencocokan lewat MAC dilewati:",
         err,
       );
       return null;
@@ -657,7 +659,8 @@ export async function autoMatchAllOnus() {
     try {
       await autoMatchOnus(id, null, { skipOperatorUnmapped: true });
     } catch (err) {
-      console.error(`Pencocokan ONU otomatis gagal untuk OLT ${id}:`, err);
+      // Log-saja: id OLT tidak dicatat (redaksi Batch 16).
+      console.error("Pencocokan ONU otomatis gagal untuk OLT:", err);
     }
   }
 }

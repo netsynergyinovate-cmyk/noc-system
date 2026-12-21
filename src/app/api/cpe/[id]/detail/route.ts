@@ -5,12 +5,25 @@ import {
   refreshCpeRealtime,
 } from "@/services/cpe-detail.service";
 
+import { encodeGoTextPathSegment } from "@/lib/go-proxy-core";
+import { goFlag, proxyGo } from "@/lib/go-proxy";
+
 export const runtime = "nodejs";
 type Context = { params: Promise<{ id: string }> };
 
 // Rincian lengkap satu modem (tanpa sandi). Semua pengguna yang login boleh membaca,
 // sama seperti daftar CPE. Sandi ada di ../secrets dengan izin dan jejak audit sendiri.
-export function GET(request: Request, context: Context) {
+export async function GET(request: Request, context: Context) {
+  // Batch 16: flag menyala = Go Jalur A; gagal = 502
+  // eksplisit tanpa fallback legacy.
+  if (goFlag("cpe-detail-read")) {
+    const { id } = await context.params;
+    return proxyGo(
+      request,
+      "cpe-detail-read",
+      `/api/cpe/${encodeGoTextPathSegment(id)}/detail`,
+    );
+  }
   return withApiSession(request, async () => {
     const { id } = await context.params;
     const url = new URL(request.url);

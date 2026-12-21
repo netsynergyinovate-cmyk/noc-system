@@ -35,6 +35,14 @@ export type GoGroup =
   | "diagnostics-run"
   | "diagnostics-attach"
   | "diagnostics-policy"
+  | "onus-read"
+  | "olts-db-read"
+  | "routers-read"
+  | "ont-web-settings-read"
+  | "cpe-read"
+  | "routers-live-read"
+  | "olts-live-read"
+  | "cpe-detail-read"
   | "billing-wa";
 
 // Nama flag env per grup (di Next; pengecualian Batch 14
@@ -69,6 +77,18 @@ export const GO_GROUPS: Record<GoGroup, string> = {
   "diagnostics-run": "GO_DIAGNOSTICS_RUN",
   "diagnostics-attach": "GO_DIAGNOSTICS_ATTACH",
   "diagnostics-policy": "GO_DIAGNOSTICS_POLICY",
+  // Batch 16 jaringan baca 24 GET pecah 8 grup app-saja,
+  // urutan nyala ini (sisa 207->183); cpe-read Q1 payload
+  // sandi Wi-Fi pending + cpe-detail-read Q2 GET-menulis
+  // refresh ditahan penegasan, detail terakhir.
+  "onus-read": "GO_ONUS_READ",
+  "olts-db-read": "GO_OLTS_DB_READ",
+  "routers-read": "GO_ROUTERS_READ",
+  "ont-web-settings-read": "GO_ONT_WEB_SETTINGS_READ",
+  "cpe-read": "GO_CPE_READ",
+  "routers-live-read": "GO_ROUTERS_LIVE_READ",
+  "olts-live-read": "GO_OLTS_LIVE_READ",
+  "cpe-detail-read": "GO_CPE_DETAIL_READ",
   "map-read": "GO_MAP_READ",
   "peta-read": "GO_PETA_READ",
   "billing-wa": "GO_BILLING_WA",
@@ -119,6 +139,16 @@ export const GO_BODY_CAPS: Record<GoGroup, number> = {
   "diagnostics-run": 16 * 1024,
   "diagnostics-attach": 16 * 1024,
   "diagnostics-policy": 16 * 1024,
+  // Batch 16 GET tanpa body (body dibuang proxy; handler Go
+  // cap 16 KiB 413 tercatat): cap nominal pelengkap peta.
+  "onus-read": 16 * 1024,
+  "olts-db-read": 16 * 1024,
+  "routers-read": 16 * 1024,
+  "ont-web-settings-read": 16 * 1024,
+  "cpe-read": 16 * 1024,
+  "routers-live-read": 16 * 1024,
+  "olts-live-read": 16 * 1024,
+  "cpe-detail-read": 16 * 1024,
   // Batch 8 GET tanpa body (body dibuang proxy): cap nominal.
   "map-read": 16 * 1024,
   "peta-read": 16 * 1024,
@@ -189,6 +219,18 @@ export const GO_PROXY_TIMEOUTS_MS: Record<GoGroup, number> = {
   "diagnostics-run": 12_000,
   "diagnostics-attach": 12_000,
   "diagnostics-policy": 12_000,
+  // Batch 16 grup DB/config proxy 12 detik/handler Go ctx
+  // 10 detik; grup hidup (MikroTik/HSGQ/GenieACS/refresh)
+  // proxy 30 detik/ctx 25 detik pola map-read (Q5: legacy
+  // tanpa batas aplikasi, onu-changes/resources bisa lama).
+  "onus-read": 12_000,
+  "olts-db-read": 12_000,
+  "routers-read": 12_000,
+  "ont-web-settings-read": 12_000,
+  "cpe-read": 30_000,
+  "routers-live-read": 30_000,
+  "olts-live-read": 30_000,
+  "cpe-detail-read": 30_000,
   // Batch 8 payload full-scan besar + GenieACS/MikroTik/seed VLAN:
   // proxy 30 detik, handler Go ctx 25 detik (Q tercatat).
   "map-read": 30_000,

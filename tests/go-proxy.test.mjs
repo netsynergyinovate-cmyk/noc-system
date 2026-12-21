@@ -39,6 +39,14 @@ test("peta grup -> nama flag env + cap body", () => {
     "diagnostics-run": "GO_DIAGNOSTICS_RUN",
     "diagnostics-attach": "GO_DIAGNOSTICS_ATTACH",
     "diagnostics-policy": "GO_DIAGNOSTICS_POLICY",
+    "onus-read": "GO_ONUS_READ",
+    "olts-db-read": "GO_OLTS_DB_READ",
+    "routers-read": "GO_ROUTERS_READ",
+    "ont-web-settings-read": "GO_ONT_WEB_SETTINGS_READ",
+    "cpe-read": "GO_CPE_READ",
+    "routers-live-read": "GO_ROUTERS_LIVE_READ",
+    "olts-live-read": "GO_OLTS_LIVE_READ",
+    "cpe-detail-read": "GO_CPE_DETAIL_READ",
     "map-read": "GO_MAP_READ",
     "peta-read": "GO_PETA_READ",
     "billing-wa": "GO_BILLING_WA",
@@ -1316,4 +1324,192 @@ test("route Batch 15 diagnostics: 4 grup proxy sisipan", () => {
       assert.ok(src.indexOf(`${name}:`) < backendAt, `${compose} ${name} app-saja`);
     }
   }
+});
+
+test("route Batch 16 jaringan baca: 8 grup proxy GET saja", () => {
+  const groups = {
+    "onus-read": ["GO_ONUS_READ", 12_000],
+    "olts-db-read": ["GO_OLTS_DB_READ", 12_000],
+    "routers-read": ["GO_ROUTERS_READ", 12_000],
+    "ont-web-settings-read": ["GO_ONT_WEB_SETTINGS_READ", 12_000],
+    "cpe-read": ["GO_CPE_READ", 30_000],
+    "routers-live-read": ["GO_ROUTERS_LIVE_READ", 30_000],
+    "olts-live-read": ["GO_OLTS_LIVE_READ", 30_000],
+    "cpe-detail-read": ["GO_CPE_DETAIL_READ", 30_000],
+  };
+  for (const [group, [, timeout]] of Object.entries(groups)) {
+    assert.equal(core.GO_BODY_CAPS[group], 16 * 1024, group);
+    assert.equal(core.GO_PROXY_TIMEOUTS_MS[group], timeout, group);
+    assert.equal(core.GO_DELETE_BODY_GROUPS.has(group), false, group);
+    assert.deepEqual(core.goPayloadTooLargeBody(group), {
+      error: {
+        code: "PAYLOAD_TOO_LARGE",
+        message: "Body permintaan terlalu besar.",
+      },
+    });
+  }
+  // 24 route GET sisipan tepat 1 per file sebelum guard legacy;
+  // mutasi file campuran tetap legacy (Batch 17/18/20).
+  const routes = [
+    ["../src/app/api/routers/route.ts", "routers-read", '"/api/routers"'],
+    [
+      "../src/app/api/routers/[id]/route.ts",
+      "routers-read",
+      "/api/routers/${encodeGoPathSegment(id)}",
+    ],
+    [
+      "../src/app/api/routers/[id]/pppoe/route.ts",
+      "routers-live-read",
+      "/pppoe",
+    ],
+    [
+      "../src/app/api/routers/[id]/queues/route.ts",
+      "routers-live-read",
+      "/queues",
+    ],
+    [
+      "../src/app/api/routers/[id]/service/route.ts",
+      "routers-live-read",
+      "/service",
+    ],
+    [
+      "../src/app/api/routers/resources/route.ts",
+      "routers-live-read",
+      '"/api/routers/resources"',
+    ],
+    ["../src/app/api/olts/route.ts", "olts-db-read", '"/api/olts"'],
+    [
+      "../src/app/api/olts/[id]/route.ts",
+      "olts-db-read",
+      "/api/olts/${encodeGoPathSegment(id)}",
+    ],
+    ["../src/app/api/olts/[id]/onus/route.ts", "olts-live-read", "/onus"],
+    ["../src/app/api/olts/[id]/optical/route.ts", "olts-live-read", "/optical"],
+    ["../src/app/api/olts/[id]/pon/route.ts", "olts-db-read", "/pon"],
+    [
+      "../src/app/api/olts/[id]/pon/[ponIndex]/route.ts",
+      "olts-db-read",
+      "encodeGoPathSegment(ponIndex)",
+    ],
+    [
+      "../src/app/api/olts/[id]/onu-changes/route.ts",
+      "olts-live-read",
+      "/onu-changes",
+    ],
+    [
+      "../src/app/api/olts/critical-optics/route.ts",
+      "olts-db-read",
+      '"/api/olts/critical-optics"',
+    ],
+    ["../src/app/api/onus/route.ts", "onus-read", '"/api/onus"'],
+    [
+      "../src/app/api/onus/[id]/route.ts",
+      "onus-read",
+      "/api/onus/${encodeGoPathSegment(id)}",
+    ],
+    ["../src/app/api/onus/[id]/map/route.ts", "onus-read", "/map"],
+    ["../src/app/api/onus/stale/route.ts", "onus-read", '"/api/onus/stale"'],
+    ["../src/app/api/cpe/route.ts", "cpe-read", '"/api/cpe"'],
+    [
+      "../src/app/api/cpe/[id]/route.ts",
+      "cpe-read",
+      "/api/cpe/${encodeGoTextPathSegment(id)}",
+    ],
+    ["../src/app/api/cpe/[id]/detail/route.ts", "cpe-detail-read", "/detail"],
+    ["../src/app/api/cpe/config/route.ts", "cpe-read", '"/api/cpe/config"'],
+    ["../src/app/api/cpe/tasks/route.ts", "cpe-read", '"/api/cpe/tasks"'],
+    [
+      "../src/app/api/ont-web/settings/route.ts",
+      "ont-web-settings-read",
+      '"/api/ont-web/settings"',
+    ],
+  ];
+  assert.equal(routes.length, 24);
+  for (const [file, group, needle] of routes) {
+    const src = read(file);
+    assert.equal(
+      src.match(new RegExp(`goFlag\\("${group}"\\)`, "g")).length,
+      1,
+      `${file} ${group}`,
+    );
+    assert.equal(src.match(/goFlag\(/g).length, 1, `${file} satu sisipan`);
+    assert.ok(src.includes(needle), `${file} path ${needle}`);
+    const getAt = src.indexOf("export async function GET");
+    const guardAt = Math.min(
+      ...["return withApiSession", "return withApiPermission"]
+        .map((g) => src.indexOf(g, getAt))
+        .filter((i) => i >= 0),
+    );
+    assert.ok(
+      src.indexOf("goFlag(") < guardAt,
+      `${file} sisipan sebelum guard`,
+    );
+  }
+  const proxy = read("../src/lib/go-proxy.ts");
+  for (const [name] of Object.values(groups))
+    assert.match(proxy, new RegExp(`process\\.env\\.${name}`), name);
+  // Redaksi log segmen id, literal tetap.
+  for (const needle of [
+    "/api/routers/{id}",
+    "/api/olts/{id}",
+    "/api/onus/{id}",
+    "/api/cpe/{id}",
+    "critical-optics",
+    "stale",
+    "config",
+    "tasks",
+  ])
+    assert.ok(proxy.includes(needle), needle);
+  // Compose: 8 flag tepat 1 kemunculan kosong app-saja per
+  // file; GENIEACS_UI_URL/TUNNEL app+backend.
+  for (const compose of ["../compose.yaml", "../compose.coolify.yaml"]) {
+    const src = read(compose);
+    const backendAt = src.indexOf("\n  backend:");
+    for (const [name] of Object.values(groups)) {
+      assert.equal(
+        src.match(new RegExp(`${name}: \\$\\{${name}:-\\}`, "g")).length,
+        1,
+        `${compose} ${name}`,
+      );
+      assert.ok(
+        src.indexOf(`${name}:`) < backendAt,
+        `${compose} ${name} app-saja`,
+      );
+    }
+    for (const name of ["GENIEACS_UI_URL", "GENIEACS_TUNNEL_TARGET"]) {
+      assert.equal(
+        src.match(new RegExp(`${name}: \\$\\{${name}:-\\}`, "g")).length,
+        2,
+        `${compose} ${name} app+backend`,
+      );
+      assert.ok(
+        src.lastIndexOf(`${name}:`) > backendAt,
+        `${compose} ${name} backend`,
+      );
+    }
+  }
+});
+
+test("redaksi log legacy Batch 16: routerId/OLT id tidak dicatat", () => {
+  // Temuan drill gerbang: loadPppSessions mencatat routerId
+  // mentah. Log-saja, respons/paritas tidak berubah.
+  const devices = read("../src/services/devices.service.ts");
+  assert.ok(
+    devices.includes(
+      '"Baca sesi PPPoE router gagal, pencocokan lewat MAC dilewati:"',
+    ),
+  );
+  assert.ok(
+    devices.includes('"Pencocokan ONU otomatis gagal untuk OLT:"'),
+  );
+  const nameSync = read("../src/services/onu-name-sync.service.ts");
+  assert.ok(
+    nameSync.includes('"Sinkron nama ONU otomatis gagal untuk OLT:"'),
+  );
+  for (const src of [devices, nameSync])
+    assert.equal(
+      /console\.error\([^)]*\$\{id\}/.test(src),
+      false,
+      "console.error tidak boleh menginterpolasi id perangkat",
+    );
 });

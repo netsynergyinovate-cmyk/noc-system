@@ -14,13 +14,26 @@ import {
 } from "@/services/devices.service";
 import { oltIdSchema, updateOltSchema } from "@/validators/devices";
 
+import { encodeGoPathSegment } from "@/lib/go-proxy-core";
+import { goFlag, proxyGo } from "@/lib/go-proxy";
+
 export const runtime = "nodejs";
 type Context = { params: Promise<{ id: string }> };
 
 const notFound = () => new ApiError(404, "NOT_FOUND", "OLT tidak ditemukan.");
 const target = (id: string) => `/api/olts/${id}`;
 
-export function GET(request: Request, context: Context) {
+export async function GET(request: Request, context: Context) {
+  // Batch 16: flag menyala = Go Jalur A; gagal = 502
+  // eksplisit tanpa fallback legacy.
+  if (goFlag("olts-db-read")) {
+    const { id } = await context.params;
+    return proxyGo(
+      request,
+      "olts-db-read",
+      `/api/olts/${encodeGoPathSegment(id)}`,
+    );
+  }
   return withApiSession(request, async () => {
     const olt = await getOlt(oltIdSchema.parse((await context.params).id));
     if (!olt) throw notFound();

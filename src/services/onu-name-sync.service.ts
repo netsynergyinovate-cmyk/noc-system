@@ -234,7 +234,8 @@ export async function autoSyncAllOnuNames(now = Date.now()) {
         },
       });
     } catch (err) {
-      console.error(`Sinkron nama ONU otomatis gagal untuk OLT ${id}:`, err);
+      // Log-saja: id OLT tidak dicatat (redaksi Batch 16).
+      console.error("Sinkron nama ONU otomatis gagal untuk OLT:", err);
     }
   }
 }

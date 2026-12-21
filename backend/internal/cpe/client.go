@@ -20,6 +20,16 @@ var (
 	ErrUnauthorized   = errors.New("kredensial NBI ditolak")
 )
 
+// StatusError: NBI menjawab status non-200 pada baca daftar
+// perangkat. Batch 16 membutuhkannya untuk membedakan 404
+// (legacy fetchArray -> null) dari kegagalan lain tanpa
+// mengurai pesan error.
+type StatusError struct{ Status int }
+
+func (e *StatusError) Error() string {
+	return fmt.Sprintf("nbi list devices status %d", e.Status)
+}
+
 type Config struct {
 	BaseURL  string
 	Username string
@@ -97,7 +107,9 @@ func (c *Client) ListDevicesProjected(ctx context.Context, queryJSON string, pro
 		params.Set("projection", projection)
 	}
 	if encoded := params.Encode(); encoded != "" {
-		p += "?" + encoded
+		// Legacy encodeURIComponent: spasi %20, bukan +
+		// url.Values.Encode.
+		p += "?" + strings.ReplaceAll(encoded, "+", "%20")
 	}
 	res, err := c.req(ctx, http.MethodGet, p, nil)
 	if err != nil {
@@ -106,7 +118,7 @@ func (c *Client) ListDevicesProjected(ctx context.Context, queryJSON string, pro
 	defer res.Body.Close()
 
 	if res.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("nbi list devices status %d", res.StatusCode)
+		return nil, &StatusError{Status: res.StatusCode}
 	}
 
 	var devices []map[string]any
@@ -118,7 +130,13 @@ func (c *Client) ListDevicesProjected(ctx context.Context, queryJSON string, pro
 
 // GetDevice mengambil satu dokumen perangkat lengkap dari GenieACS NBI.
 func (c *Client) GetDevice(ctx context.Context, deviceID string) (map[string]any, error) {
-	q := fmt.Sprintf(`{"_id":"%s"}`, deviceID)
+	// Batch 16: query JSON di-marshal (legacy JSON.stringify);
+	// Sprintf lama menyimpang untuk id ber-" atau \.
+	raw, err := json.Marshal(map[string]string{"_id": deviceID})
+	if err != nil {
+		return nil, err
+	}
+	q := string(raw)
 	devices, err := c.ListDevices(ctx, q)
 	if err != nil {
 		return nil, err

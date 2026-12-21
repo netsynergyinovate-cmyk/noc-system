@@ -11,9 +11,16 @@ import {
   listCpeTasksParamsSchema,
 } from "@/validators/cpe";
 
+import { goFlag, proxyGo } from "@/lib/go-proxy";
+
 export const runtime = "nodejs";
 
-export function GET(request: Request) {
+export async function GET(request: Request) {
+  // Batch 16: flag menyala = Go Jalur A; gagal = 502
+  // eksplisit tanpa fallback legacy.
+  if (goFlag("cpe-read")) {
+    return proxyGo(request, "cpe-read", "/api/cpe/tasks");
+  }
   return withApiSession(request, async () => {
     const url = new URL(request.url);
     const parsed = listCpeTasksParamsSchema.parse(
@@ -46,7 +53,10 @@ export function POST(request: Request) {
           taskName: string;
           parameterValues?: [string, unknown, string?][];
         };
-        const nbiUrl = process.env.GENIEACS_NBI_URL || process.env.GENIEACS_URL || "http://localhost:7557";
+        const nbiUrl =
+          process.env.GENIEACS_NBI_URL ||
+          process.env.GENIEACS_URL ||
+          "http://localhost:7557";
         const res = await fetch(
           `${nbiUrl}/devices/${encodeURIComponent(deviceId)}/tasks?timeout=5000&connection_request`,
           {

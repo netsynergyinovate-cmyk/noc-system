@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -17,6 +18,10 @@ type ReaderDB interface {
 
 type Reader struct {
 	db ReaderDB
+
+	sitesMu       sync.Mutex
+	sitesCache    map[string]*sitesCacheEntry
+	sitesInflight map[string]*sitesCall
 }
 
 func NewReader(db ReaderDB) *Reader {
@@ -25,32 +30,32 @@ func NewReader(db ReaderDB) *Reader {
 
 // SummaryData mewakili agregat trafik masuk/keluar.
 type SummaryData struct {
-	RxBytes            int64   `json:"rxBytes"`
-	TxBytes            int64   `json:"txBytes"`
-	TotalBytes         int64   `json:"totalBytes"`
-	RxBps              float64 `json:"rxBps"`
-	TxBps              float64 `json:"txBps"`
-	TotalBps           float64 `json:"totalBps"`
-	Packets            int64   `json:"packets"`
-	Flows              int64   `json:"flows"`
-	UplinkCapacityBps  *int64  `json:"uplinkCapacityBps"`  // nil bila tidak terdefinisi ("tidak dapat dibaca")
+	RxBytes            int64    `json:"rxBytes"`
+	TxBytes            int64    `json:"txBytes"`
+	TotalBytes         int64    `json:"totalBytes"`
+	RxBps              float64  `json:"rxBps"`
+	TxBps              float64  `json:"txBps"`
+	TotalBps           float64  `json:"totalBps"`
+	Packets            int64    `json:"packets"`
+	Flows              int64    `json:"flows"`
+	UplinkCapacityBps  *int64   `json:"uplinkCapacityBps"`  // nil bila tidak terdefinisi ("tidak dapat dibaca")
 	UplinkUsagePercent *float64 `json:"uplinkUsagePercent"` // nil bila tidak terdefinisi ("tidak dapat dibaca")
-	UplinkRemainingBps *int64  `json:"uplinkRemainingBps"` // nil bila tidak terdefinisi
-	BusyInterfaceName  *string `json:"busyInterfaceName"`  // nil bila tidak diketahui
-	BusyRouterName     *string `json:"busyRouterName"`     // nil bila tidak diketahui
-	BusyThroughputBps  *float64 `json:"busyThroughputBps"` // nil bila tidak diketahui
+	UplinkRemainingBps *int64   `json:"uplinkRemainingBps"` // nil bila tidak terdefinisi
+	BusyInterfaceName  *string  `json:"busyInterfaceName"`  // nil bila tidak diketahui
+	BusyRouterName     *string  `json:"busyRouterName"`     // nil bila tidak diketahui
+	BusyThroughputBps  *float64 `json:"busyThroughputBps"`  // nil bila tidak diketahui
 	// Upgrade Ringkasan: laju bucket 5 menit terakhir (paling dekat real-time
 	// dari data tersimpan), total hari ini (WIB), puncak & rata-rata rentang.
-	CurrentRxBps       float64 `json:"currentRxBps"`
-	CurrentTxBps       float64 `json:"currentTxBps"`
-	CurrentAt          int64   `json:"currentAt"` // epoch bucket terakhir, 0 bila kosong
-	TodayRxBytes       int64   `json:"todayRxBytes"`
-	TodayTxBytes       int64   `json:"todayTxBytes"`
-	TodayTotalBytes    int64   `json:"todayTotalBytes"`
-	PeakBps            float64 `json:"peakBps"`
-	PeakAt             int64   `json:"peakAt"`
-	AvgBps             float64 `json:"avgBps"`
-	MappedCustomers    int64   `json:"mappedCustomers"`
+	CurrentRxBps    float64 `json:"currentRxBps"`
+	CurrentTxBps    float64 `json:"currentTxBps"`
+	CurrentAt       int64   `json:"currentAt"` // epoch bucket terakhir, 0 bila kosong
+	TodayRxBytes    int64   `json:"todayRxBytes"`
+	TodayTxBytes    int64   `json:"todayTxBytes"`
+	TodayTotalBytes int64   `json:"todayTotalBytes"`
+	PeakBps         float64 `json:"peakBps"`
+	PeakAt          int64   `json:"peakAt"`
+	AvgBps          float64 `json:"avgBps"`
+	MappedCustomers int64   `json:"mappedCustomers"`
 	// Series: laju per bucket 5 menit pada rentang (grafik garis); bucket
 	// berjalan memakai waktu berlalu, bukan 300 detik penuh.
 	Series []SummaryPoint `json:"series"`
@@ -65,20 +70,20 @@ type SummaryPoint struct {
 
 // TopTalkerRecord mewakili pelanggan/IP pemakai terbesar.
 type TopTalkerRecord struct {
-	IP            string   `json:"ip"`
-	CustomerID    *string  `json:"customerId"`
-	CustomerName  *string  `json:"customerName"`
-	PppoeUsername *string  `json:"pppoeUsername"`
-	PlanMbps      *int     `json:"planMbps"`
-	OdpName       *string  `json:"odpName"`
-	RxBytes       int64    `json:"rxBytes"`
-	TxBytes       int64    `json:"txBytes"`
-	TotalBytes    int64    `json:"totalBytes"`
-	Packets       int64    `json:"packets"`
-	Flows         int64    `json:"flows"`
-	ThroughputBps float64  `json:"throughputBps"`
-	TopProtocol   string   `json:"topProtocol"`
-	IsMapped      bool     `json:"isMapped"`
+	IP            string  `json:"ip"`
+	CustomerID    *string `json:"customerId"`
+	CustomerName  *string `json:"customerName"`
+	PppoeUsername *string `json:"pppoeUsername"`
+	PlanMbps      *int    `json:"planMbps"`
+	OdpName       *string `json:"odpName"`
+	RxBytes       int64   `json:"rxBytes"`
+	TxBytes       int64   `json:"txBytes"`
+	TotalBytes    int64   `json:"totalBytes"`
+	Packets       int64   `json:"packets"`
+	Flows         int64   `json:"flows"`
+	ThroughputBps float64 `json:"throughputBps"`
+	TopProtocol   string  `json:"topProtocol"`
+	IsMapped      bool    `json:"isMapped"`
 }
 
 // CustomerUsageRecord mewakili pemakaian per pelanggan sebagai bahan FUP.
@@ -102,25 +107,25 @@ type CustomerUsageRecord struct {
 
 // SessionRecord mewakili detail satu sesi NetFlow.
 type SessionRecord struct {
-	ID         string `json:"id"`
-	RouterID   string `json:"routerId"`
-	RouterName string `json:"routerName"`
-	CustomerID *string `json:"customerId"`
-	CustomerName *string `json:"customerName"`
+	ID            string  `json:"id"`
+	RouterID      string  `json:"routerId"`
+	RouterName    string  `json:"routerName"`
+	CustomerID    *string `json:"customerId"`
+	CustomerName  *string `json:"customerName"`
 	PppoeUsername *string `json:"pppoeUsername"`
-	App string `json:"app"`
-	Domain string `json:"domain"`
-	Direction  string `json:"direction"`
-	SrcIP      string `json:"srcIp"`
-	SrcPort    int    `json:"srcPort"`
-	DstIP      string `json:"dstIp"`
-	DstPort    int    `json:"dstPort"`
-	Protocol   string `json:"protocol"`
-	Bytes      int64  `json:"bytes"`
-	Packets    int    `json:"packets"`
-	Flows      int    `json:"flows"`
-	CapturedAt int64  `json:"capturedAt"`
-	PonPort    *string `json:"ponPort"`
+	App           string  `json:"app"`
+	Domain        string  `json:"domain"`
+	Direction     string  `json:"direction"`
+	SrcIP         string  `json:"srcIp"`
+	SrcPort       int     `json:"srcPort"`
+	DstIP         string  `json:"dstIp"`
+	DstPort       int     `json:"dstPort"`
+	Protocol      string  `json:"protocol"`
+	Bytes         int64   `json:"bytes"`
+	Packets       int     `json:"packets"`
+	Flows         int     `json:"flows"`
+	CapturedAt    int64   `json:"capturedAt"`
+	PonPort       *string `json:"ponPort"`
 }
 
 func parseRangeDuration(rangeStr string) time.Duration {

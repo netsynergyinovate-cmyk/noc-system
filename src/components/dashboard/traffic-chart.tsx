@@ -35,7 +35,7 @@ function readLiveData(): uPlot.AlignedData {
 
 // Jam 24 format Indonesia (uPlot bawaannya AM/PM Inggris).
 const fmt = (options: Intl.DateTimeFormatOptions) =>
-  new Intl.DateTimeFormat("id-ID", { hour12: false, ...options });
+  new Intl.DateTimeFormat("id-ID", { hour12: false, timeZone: "Asia/Jakarta", ...options });
 const secondsFormat = fmt({
   hour: "2-digit",
   minute: "2-digit",

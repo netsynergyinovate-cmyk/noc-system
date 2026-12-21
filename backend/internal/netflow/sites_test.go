@@ -4,7 +4,9 @@ import (
 	"context"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -46,9 +48,13 @@ type fakeReaderDB struct {
 	execs *[]string
 }
 
+var fakeExecMu sync.Mutex
+
 func (f fakeReaderDB) Exec(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
 	if f.execs != nil {
+		fakeExecMu.Lock()
 		*f.execs = append(*f.execs, sql)
+		fakeExecMu.Unlock()
 	}
 	return pgconn.NewCommandTag("OK"), nil
 }
@@ -160,7 +166,9 @@ func TestClassifySitePeer(t *testing.T) {
 		{"142.251.1.1", "HTTPS", 443, "YouTube"},
 		{"71.18.1.1", "QUIC", 443, "TikTok"},
 		{"57.144.1.1", "QUIC", 443, "WhatsApp"},
-		{"120.89.91.82", "HTTPS", 443, "CDN Cache"},
+		{"120.89.91.82", "HTTPS", 443, "Facebook"},
+		{"203.29.27.108", "HTTPS", 443, "YouTube"},
+		{"203.161.21.203", "HTTPS", 443, "CDN Cache"},
 		{"157.240.1.1", "HTTPS", 443, "Facebook"},
 		{"203.0.113.9", "HTTPS", 443, "Lainnya"},
 		{"0.0.0.0", "Lainnya", 0, "Lainnya"},
@@ -189,11 +197,19 @@ func TestSitesPerCustomerFullHistoryAndLive(t *testing.T) {
 	if out != nil && out.Range != "7d" {
 		t.Errorf("range=%s, mau 7d", out.Range)
 	}
-	// Domain hasil resolusi wajib tersimpan ke database.
+	// Domain hasil resolusi wajib tersimpan ke database (PTR kini
+	// latar belakang supaya endpoint tidak memblokir; tunggu).
 	savedDomain := false
-	for _, q := range execs {
-		if strings.Contains(q, "INSERT INTO netflow_peer_domains") {
-			savedDomain = true
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline) && !savedDomain; {
+		fakeExecMu.Lock()
+		for _, q := range execs {
+			if strings.Contains(q, "INSERT INTO netflow_peer_domains") {
+				savedDomain = true
+			}
+		}
+		fakeExecMu.Unlock()
+		if !savedDomain {
+			time.Sleep(10 * time.Millisecond)
 		}
 	}
 	if !savedDomain {

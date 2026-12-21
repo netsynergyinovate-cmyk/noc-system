@@ -215,7 +215,7 @@ export type SiteCategory =
   | "Gaming" | "Streaming" | "CDN Cache" | "Google Cloud" | "Situs 18+" | "Lainnya";
 
 const SITE_PREFIXES: { category: SiteCategory; prefixes: string[] }[] = [
-  { category: "YouTube", prefixes: ["142.250.", "142.251.", "172.217.", "216.58.", "74.125.", "108.177.", "209.85.", "64.233.", "66.102.", "72.14.", "173.194.", "216.239.", "64.18.", "35.191.", "130.211.", "172.253."] },
+  { category: "YouTube", prefixes: ["142.250.", "142.251.", "172.217.", "216.58.", "74.125.", "108.177.", "209.85.", "64.233.", "66.102.", "72.14.", "173.194.", "216.239.", "64.18.", "35.191.", "130.211.", "172.253.", "203.29.27."] },
   // ByteDance (71.18. AS396986) + Alibaba CDN yang dipakai TikTok.
   { category: "TikTok", prefixes: ["71.18.", "161.117.", "110.242.", "111.225.", "183.232.", "103.136."] },
   // WhatsApp edge Meta (57.144.0.0/14, PTR edgeray-wa-*): dicek sebelum
@@ -226,7 +226,7 @@ const SITE_PREFIXES: { category: SiteCategory; prefixes: string[] }[] = [
   // Jala Lintas Media (203.161.21.), Edgenext (103.137.169./148.222.160./
   // 156.251.75.), Zenlayer (64.205.204.), Akamai (23.49./23.54./23.55./
   // 23.58./2.17.). Isi CDN bersama tidak bisa dibuktikan dari flow.
-  { category: "CDN Cache", prefixes: ["120.89.91.", "203.29.27.", "203.161.21.", "103.137.169.", "148.222.160.", "156.251.75.", "64.205.204.", "23.49.", "23.54.", "23.55.", "23.58.", "2.17."] },
+  { category: "CDN Cache", prefixes: ["203.161.21.", "103.137.169.", "148.222.160.", "156.251.75.", "64.205.204.", "23.49.", "23.54.", "23.55.", "23.58.", "2.17."] },
   { category: "Google Cloud", prefixes: ["34.101.", "34.160.", "35.190.", "35.191."] },
   // ACE/Tencent (43.159./43.146. AS139341) = infrastruktur game Tencent;
   // Roblox (128.116. AS22697).
@@ -237,7 +237,7 @@ const SITE_PREFIXES: { category: SiteCategory; prefixes: string[] }[] = [
   { category: "Streaming", prefixes: ["45.57.", "198.38.", "198.45.", "185.2.220.", "23.246.", "52.89.", "54.239."] },
   // Meta (Facebook/Instagram/WhatsApp/Threads berbagi rentang): tanpa nama
   // aplikasi dari flow, perkiraan awal Facebook; nama aplikasi menang.
-  { category: "Facebook", prefixes: ["31.13.", "157.240.", "179.60.", "185.60.", "69.63.", "69.171.", "173.252.", "204.15.20.", "129.134.", "102.132.", "45.64.40.", "163.70."] },
+  { category: "Facebook", prefixes: ["31.13.", "157.240.", "179.60.", "185.60.", "69.63.", "69.171.", "173.252.", "204.15.20.", "129.134.", "102.132.", "45.64.40.", "163.70.", "120.89.91."] },
 ];
 
 const GAMING_PORTS = new Set([3074, 3724, 5055, 5056, 5057, 5058, 6112, 7777, 25565, 27015, 27016, 27017, 27018, 27019, 27020]);
@@ -393,7 +393,7 @@ interface GoSitesData { range: string; totalBytes: number; download: number; upl
 // IP:port lawan (belum terpetakan untuk Lainnya), sisa lama jujur.
 function sitePeerLabel(c: GoCustomerSite): string {
   if (c.peerIp === "0.0.0.0") return "Sisa lawan lama di luar Top 10 (IP tidak dirinci)";
-  if (c.domain) return `PTR ${c.domain} · ${c.peerIp}:${c.peerPort}`;
+  if (c.domain) return c.basis?.startsWith("domain PTR") ? `PTR ${c.domain} · ${c.peerIp}:${c.peerPort}` : `${c.domain} · ${c.peerIp}:${c.peerPort}`;
   if (c.category === "Lainnya") return `Belum terbaca · ${c.peerIp}:${c.peerPort} · ${c.app}`;
   if (c.category === "CDN Cache") return `CDN belum terbaca · ${c.peerIp}:${c.peerPort}`;
   return `${c.peerIp}:${c.peerPort}`;
@@ -758,7 +758,7 @@ export function NetflowBoard() {
     const protocolAgg = aggregate((e) => [e.f.protocol, String(e.f.protocol) === "lainnya" ? "Sisa di luar Top 10 lawan" : e.f.protocol, String(e.f.protocol) === "lainnya" ? "gabungan lawan kecil per pelanggan, bukan protokol" : e.f.app]);
     const ponAgg = aggregate((e) => [e.f.ponPort || "", e.f.ponPort || "Belum ada data PON", "jalur PON"]);
     const hourAgg = aggregate((e) => {
-      const h = new Date(e.f.endedAt * 1000).getHours();
+      const h = (new Date(e.f.endedAt * 1000).getUTCHours() + 7) % 24; // WIB
       const label = `${String(h).padStart(2, "0")}.00–${String((h + 1) % 24).padStart(2, "0")}.00`;
       return [label, label, "jam sibuk"];
     });
@@ -1092,9 +1092,7 @@ export function NetflowBoard() {
               {linkedFrom && (
                 <span className="text-muted-foreground">
                   · Sekitar{" "}
-                  {new Date(Number(linkedFrom) * 1000).toLocaleTimeString(
-                    "id-ID",
-                  )}
+                  {new Date(Number(linkedFrom) * 1000).toLocaleTimeString("id-ID", { timeZone: "Asia/Jakarta" })}
                 </span>
               )}
             </div>
@@ -1121,7 +1119,7 @@ export function NetflowBoard() {
           >
             <span className="min-w-0 break-words">
               Pembaruan terakhir belum masuk; data terakhir dipertahankan
-              {lastUpdated ? ` (update ${lastUpdated.toLocaleTimeString("id-ID")})` : ""}.
+              {lastUpdated ? ` (update ${lastUpdated.toLocaleTimeString("id-ID", { timeZone: "Asia/Jakarta" })})` : ""}.
             </span>
             <button
               type="button"
@@ -1179,7 +1177,7 @@ export function NetflowBoard() {
                 <span className="absolute inline-flex size-full animate-ping rounded-full bg-success opacity-60" />
                 <span className="relative inline-flex size-2 rounded-full bg-success" />
               </span>
-              {lastUpdated ? (<><span className="max-sm:hidden">Update </span>{lastUpdated.toLocaleTimeString("id-ID")}<span className="max-sm:hidden"> · 4 dtk</span></>) : "Menghubungkan…"}
+              {lastUpdated ? (<><span className="max-sm:hidden">Update </span>{lastUpdated.toLocaleTimeString("id-ID", { timeZone: "Asia/Jakarta" })}<span className="max-sm:hidden"> · 4 dtk</span></>) : "Menghubungkan…"}
             </span>
             </div>
 

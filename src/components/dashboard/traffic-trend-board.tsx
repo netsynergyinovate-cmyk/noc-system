@@ -272,8 +272,8 @@ export function TrafficTrendBoard({ nowSec }: { nowSec?: number }) {
   }, [interfaces, query]);
 
   return (
-    <section data-testid="traffic-trend-board" className="flex flex-col gap-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <section data-testid="traffic-trend-board" className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-y-auto">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-3">
         <p
           data-testid="traffic-live-badge"
           data-state={
@@ -319,7 +319,7 @@ export function TrafficTrendBoard({ nowSec }: { nowSec?: number }) {
         </div>
       </div>
 
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid shrink-0 gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <Kpi
           testId="traffic-kpi-rx"
           title="Trafik Unduh (RX)"
@@ -365,13 +365,13 @@ export function TrafficTrendBoard({ nowSec }: { nowSec?: number }) {
         </CardContent>
       </Card>
 
-      <Card>
-        <CardHeader>
+      <Card className="flex min-h-[16rem] flex-1 flex-col overflow-hidden">
+        <CardHeader className="shrink-0">
           <CardTitle className="text-base">
             Sampel Trafik per Interface
           </CardTitle>
         </CardHeader>
-        <CardContent>
+        <CardContent className="flex min-h-0 flex-1 flex-col">
           <label className="mb-3 flex flex-col gap-1 text-sm">
             Cari router atau interface
             <input
@@ -395,12 +395,12 @@ export function TrafficTrendBoard({ nowSec }: { nowSec?: number }) {
               onResetFilter={() => setQuery("")}
             />
           ) : (
-            <div className="overflow-x-auto">
+            <div className="noc-table-scroll">
               <table
                 data-testid="traffic-interface-table"
                 className="w-full text-sm"
               >
-                <thead>
+                <thead className="bg-card">
                   <tr className="border-b text-left text-muted-foreground">
                     <th className="py-2 pr-4 font-medium">Router</th>
                     <th className="py-2 pr-4 font-medium">Interface</th>

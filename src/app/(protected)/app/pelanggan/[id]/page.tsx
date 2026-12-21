@@ -114,7 +114,7 @@ export default async function CustomerDetailPage({
   const lastPayment = billing.payments[0];
 
   return (
-    <div className="flex w-full flex-col gap-3">
+    <div className="flex w-full min-w-0 flex-col gap-3">
       <div className="flex flex-col gap-2">
         <Link
           href="/app/pelanggan"
@@ -199,7 +199,7 @@ export default async function CustomerDetailPage({
       />
 
       <DiagnosticHistory customerId={detail.id} alerts={alerts} />
-      <div className="grid gap-3 lg:grid-cols-2">
+      <div className="grid min-w-0 gap-3 lg:grid-cols-2 [&>*]:min-w-0">
         <Card className="gap-2 py-3 shadow-2xs">
           <CardHeader className="px-3 pb-1 sm:px-4">
             <CardTitle className="text-sm font-semibold">Billing</CardTitle>

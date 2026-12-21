@@ -970,7 +970,7 @@ export function RouterTable() {
         )}
 
         {/* Data Table */}
-        <div className="w-full overflow-x-auto">
+        <div className="noc-table-scroll max-h-[70dvh] w-full">
           <table className="w-full text-left whitespace-nowrap">
             <thead className="bg-background/90 text-muted-foreground font-mono text-[11px] uppercase tracking-wider border-b border-border">
               <tr>

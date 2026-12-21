@@ -191,7 +191,7 @@ export function NocDenseDashboard() {
   const kpi = (value: number) => (hasData ? formatInteger(value) : "—");
 
   return (
-    <div className="w-full space-y-2 font-sans text-[11px] selection:bg-primary/20 selection:text-foreground">
+    <div className="w-full min-w-0 space-y-2 overflow-x-clip font-sans text-[11px] selection:bg-primary/20 selection:text-foreground">
       {/* 1. KPI PELANGGAN + TELEMETRI HARDWARE MIKROTIK & OLT */}
       <section className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-2">
         <div
@@ -384,7 +384,7 @@ export function NocDenseDashboard() {
       </section>
 
       {/* 2. KONTEN UTAMA (8 kolom kiri, 4 kolom kanan) */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-2">
+      <div className="grid min-w-0 grid-cols-1 gap-2 lg:grid-cols-12 [&>*]:min-w-0">
         <section className="lg:col-span-8 space-y-2">
           <div className={card}>
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 mb-2">

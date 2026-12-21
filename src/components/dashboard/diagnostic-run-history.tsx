@@ -106,7 +106,7 @@ function RunList({
           </p>
         ) : (
           <ul
-            className="flex flex-col divide-y divide-border/40 max-h-[70vh] overflow-y-auto"
+            className="flex min-h-0 flex-1 flex-col divide-y divide-border/40 overflow-y-auto"
             data-testid="diagnostic-recent-runs"
           >
             {runs.map((r) => {
@@ -195,9 +195,9 @@ export function DiagnosticRunHistory() {
   return (
     <section
       aria-labelledby="diagnostic-history-heading"
-      className="flex flex-col gap-3"
+      className="flex min-h-0 flex-1 flex-col gap-3"
     >
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex shrink-0 items-center justify-between gap-2">
         <h1
           id="diagnostic-history-heading"
           className="text-sm font-semibold uppercase tracking-wider text-foreground"
@@ -211,7 +211,7 @@ export function DiagnosticRunHistory() {
           </Link>
         </Button>
       </div>
-      <div className="grid gap-3 lg:grid-cols-[26rem_minmax(0,1fr)]">
+      <div className="grid min-h-0 flex-1 gap-3 overflow-y-auto lg:grid-cols-[26rem_minmax(0,1fr)] lg:overflow-hidden">
         <RunList activeId={runId} onOpen={setRunId} />
         <Card className="border-border">
           <CardContent className="p-3">

@@ -71,7 +71,7 @@ import { SeverityBadge } from "./status-badge";
 // kelas dipasang pada pembungkus, jadi sel dan kepala tabel tidak diulang satu
 // per satu. Dipakai juga oleh riwayat alert selesai.
 export const alertPanelClass =
-  "gap-2 rounded py-3 shadow-none [&_[data-slot=card-header]]:px-3 [&_[data-slot=card-content]]:px-3 [&_[data-slot=card-title]]:text-sm [&_[data-slot=card-description]]:text-xs";
+  "flex min-h-0 flex-1 flex-col gap-2 overflow-hidden rounded py-3 shadow-none [&_[data-slot=card-header]]:px-3 [&_[data-slot=card-content]]:px-3 [&_[data-slot=card-title]]:text-sm [&_[data-slot=card-description]]:text-xs";
 
 export const alertTableClass = (minWidth: string) =>
   `w-full ${minWidth} text-left text-xs [&_th]:px-3 [&_th]:py-1.5 [&_th]:font-mono [&_th]:text-[10px] [&_th]:font-semibold [&_th]:uppercase [&_th]:tracking-wider [&_td]:px-3 [&_td]:py-2`;
@@ -87,7 +87,7 @@ export function AlertCardList({
   now,
   label = "Daftar alert aktif",
   caption = "Alert yang masih berjalan, dari yang paling genting dan paling baru; waktu mulai ditulis sampai detik beserta sumber waktunya",
-  maxHeight = "lg:max-h-[calc(100vh-18rem)]",
+  maxHeight = "min-h-0 flex-1",
   onHandle,
   onRespond,
   tickets,
@@ -366,7 +366,7 @@ export function ActiveAlertList({
         </div>
         {summary && <SeverityChips summary={summary} />}
       </CardHeader>
-      <CardContent className="flex flex-col gap-3">
+      <CardContent className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden">
         {alerts && alerts.length > 0 && categoryCounts && (
           <div
             role="tablist"

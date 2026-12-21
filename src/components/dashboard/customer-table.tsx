@@ -313,8 +313,8 @@ export function CustomerTable() {
   }
 
   return (
-    <Card>
-      <CardHeader className="py-3 px-4">
+    <Card className="flex min-h-0 flex-1 flex-col gap-0 overflow-hidden py-0">
+      <CardHeader className="shrink-0 py-3 px-4">
         <CardTitle className="text-base font-semibold">
           Status pelanggan
         </CardTitle>
@@ -324,7 +324,7 @@ export function CustomerTable() {
             : `${formatInteger(customers.length)} pelanggan PPPoE`}
         </CardDescription>
       </CardHeader>
-      <CardContent className="p-4 pt-0 flex flex-col gap-3.5">
+      <CardContent className="flex min-h-0 flex-1 flex-col gap-3.5 p-4 pt-0">
         <div className="grid gap-3 sm:grid-cols-[1fr_11rem_11rem_auto] sm:items-end">
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="customer-search">Cari pelanggan</Label>
@@ -444,7 +444,7 @@ export function CustomerTable() {
         <div
           // relative: teks sr-only di dalam sel bersifat absolute; tanpa penampung
           // berposisi ia lolos dari overflow dan melebarkan seluruh halaman.
-          className="relative max-h-[32rem] overflow-auto rounded-lg border"
+          className="noc-table-scroll min-h-[12rem] rounded-lg border"
           tabIndex={0}
           role="region"
           aria-label="Daftar status pelanggan"

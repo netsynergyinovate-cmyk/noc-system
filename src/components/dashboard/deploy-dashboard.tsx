@@ -2509,8 +2509,8 @@ export function DeployDashboard({
             </div>
 
             {/* Tabel Riwayat */}
-            <div className="rounded-lg border overflow-hidden">
-              <table className="w-full text-left text-xs">
+            <div className="noc-table-scroll max-h-[70dvh] rounded-lg border">
+              <table className="w-full min-w-[42rem] text-left text-xs">
                 <thead className="bg-muted/50 border-b text-muted-foreground">
                   <tr>
                     <th className="p-3 font-semibold">Waktu Mulai</th>
@@ -2698,7 +2698,7 @@ export function DeployDashboard({
               netflow, audit log) sengaja dikecualikan.
             </p>
 
-            <div className="rounded-lg border overflow-hidden mt-4">
+            <div className="noc-table-scroll max-h-[70dvh] rounded-lg border mt-4">
               <table className="w-full text-left text-xs">
                 <thead className="bg-muted/50 border-b text-muted-foreground">
                   <tr>
@@ -2850,8 +2850,8 @@ export function DeployDashboard({
                 )}
               </div>
 
-              <div className="rounded-lg border overflow-hidden">
-                <table className="w-full text-left text-xs">
+              <div className="noc-table-scroll max-h-[70dvh] rounded-lg border">
+                <table className="w-full min-w-[42rem] text-left text-xs">
                   <thead className="bg-muted/50 border-b text-muted-foreground">
                     <tr>
                       <th className="p-3 font-semibold">Waktu Ditolak</th>

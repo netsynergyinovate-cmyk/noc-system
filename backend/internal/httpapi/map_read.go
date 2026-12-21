@@ -53,9 +53,9 @@ func mapContext(r *http.Request) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(r.Context(), 25*time.Second)
 }
 
-// drawingWriteRegistered (Batch 9): stub drawing collection/{id}
-// Allow gabungan GET baca + mutasi tulis.
-func registerMapRead(mux *http.ServeMux, opts Options, drawingWriteRegistered bool) {
+// drawingWriteRegistered (Batch 9) + locationWriteRegistered
+// (Batch 10): stub path sama Allow gabungan GET baca + mutasi tulis.
+func registerMapRead(mux *http.ServeMux, opts Options, drawingWriteRegistered, locationWriteRegistered bool) {
 	api := &mapReadAPI{store: opts.MapRead, logger: batch2Logger(opts)}
 	guard := opts.Guard
 	session := func(h http.HandlerFunc) http.Handler {
@@ -96,8 +96,8 @@ func registerMapRead(mux *http.ServeMux, opts Options, drawingWriteRegistered bo
 	}
 	for _, path := range []string{
 		"/api/map/cables", "/api/map/cables/zoom", "/api/map/config",
-		"/api/map/customers", "/api/map/customers/{id}/location",
-		"/api/map/data-source", "/api/map/hierarchy",
+		"/api/map/customers",
+		"/api/map/data-source",
 		"/api/map/infrastructure", "/api/map/infrastructure/{id}",
 		"/api/map/infrastructure/{id}/location", "/api/map/layers",
 		"/api/map/legend", "/api/map/markers", "/api/map/network",
@@ -106,6 +106,17 @@ func registerMapRead(mux *http.ServeMux, opts Options, drawingWriteRegistered bo
 	} {
 		mux.Handle(path, methodNotAllowed("GET, HEAD"))
 	}
+	allowLocation := "GET, HEAD"
+	allowHierarchy := "GET, HEAD"
+	if locationWriteRegistered {
+		allowLocation = "GET, HEAD, PATCH, PUT, POST"
+		allowHierarchy = "GET, HEAD, POST"
+		mux.Handle("/api/map/hierarchy/reassign",
+			methodNotAllowed("POST"))
+	}
+	mux.Handle("/api/map/customers/{id}/location",
+		methodNotAllowed(allowLocation))
+	mux.Handle("/api/map/hierarchy", methodNotAllowed(allowHierarchy))
 	allowDrawing := "GET, HEAD"
 	allowDrawingID := "GET, HEAD"
 	if drawingWriteRegistered {

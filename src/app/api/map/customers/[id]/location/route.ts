@@ -51,6 +51,12 @@ export async function PATCH(
   request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
+  if (goFlag("map-location-write"))
+    return proxyGo(
+      request,
+      "map-location-write",
+      `/api/map/customers/${encodeGoTextPathSegment((await params).id)}/location`,
+    );
   return withApiSession(request, async (session) => {
     try {
       const { id } = await params;

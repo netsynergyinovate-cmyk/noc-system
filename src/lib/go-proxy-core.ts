@@ -20,6 +20,8 @@ export type GoGroup =
   | "peta-layers-write"
   | "map-read"
   | "peta-read"
+  | "map-location-write"
+  | "peta-location-write"
   | "billing-wa";
 
 // Nama flag env per grup (di Next saja; Go tidak membaca flag).
@@ -35,6 +37,8 @@ export const GO_GROUPS: Record<GoGroup, string> = {
   "customers-write": "GO_CUSTOMERS_WRITE",
   "map-drawing-write": "GO_MAP_DRAWING_WRITE",
   "peta-layers-write": "GO_PETA_LAYERS_WRITE",
+  "map-location-write": "GO_MAP_LOCATION_WRITE",
+  "peta-location-write": "GO_PETA_LOCATION_WRITE",
   "map-read": "GO_MAP_READ",
   "peta-read": "GO_PETA_READ",
   "billing-wa": "GO_BILLING_WA",
@@ -58,6 +62,10 @@ export const GO_BODY_CAPS: Record<GoGroup, number> = {
   // (Q2), DELETE body dibuang proxy kedua grup.
   "map-drawing-write": 1024 * 1024,
   "peta-layers-write": 1024 * 1024,
+  // Batch 10 body koordinat/port/hierarchy kecil; cap 16 KiB
+  // tercatat (Q3).
+  "map-location-write": 16 * 1024,
+  "peta-location-write": 16 * 1024,
   // Batch 8 GET tanpa body (body dibuang proxy): cap nominal.
   "map-read": 16 * 1024,
   "peta-read": 16 * 1024,
@@ -98,6 +106,10 @@ export const GO_PROXY_TIMEOUTS_MS: Record<GoGroup, number> = {
   // drawing tercatat, peta rollback utuh).
   "map-drawing-write": 30_000,
   "peta-layers-write": 30_000,
+  // Batch 10 peta getMapData full-scan per mutasi: proxy 30
+  // detik, handler Go ctx 25 detik (Q3/Q7).
+  "map-location-write": 30_000,
+  "peta-location-write": 30_000,
   // Batch 8 payload full-scan besar + GenieACS/MikroTik/seed VLAN:
   // proxy 30 detik, handler Go ctx 25 detik (Q tercatat).
   "map-read": 30_000,
@@ -281,7 +293,8 @@ export function goBackendUnreachableBody(): {
 }
 
 // Body 413 per grup sesuai bentuk error domainnya: tutorial
-// datar {error}, drawing datar {ok:false,error} (Q2 Batch 9),
+// datar {error}, drawing/map-location datar {ok:false,error}
+// (Q2 Batch 9 / Q3 Batch 10),
 // grup lain (termasuk infrastructure/peta) bersarang.
 export function goPayloadTooLargeBody(
   group: GoGroup,
@@ -290,7 +303,7 @@ export function goPayloadTooLargeBody(
   | { error: string }
   | { ok: false; error: string } {
   if (group === "tutorial") return { error: "Payload terlalu besar" };
-  if (group === "map-drawing-write")
+  if (group === "map-drawing-write" || group === "map-location-write")
     return { ok: false, error: "Body permintaan terlalu besar." };
   return {
     error: {

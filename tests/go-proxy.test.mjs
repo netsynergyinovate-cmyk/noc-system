@@ -24,6 +24,8 @@ test("peta grup -> nama flag env + cap body", () => {
     "customers-write": "GO_CUSTOMERS_WRITE",
     "map-drawing-write": "GO_MAP_DRAWING_WRITE",
     "peta-layers-write": "GO_PETA_LAYERS_WRITE",
+    "map-location-write": "GO_MAP_LOCATION_WRITE",
+    "peta-location-write": "GO_PETA_LOCATION_WRITE",
     "map-read": "GO_MAP_READ",
     "peta-read": "GO_PETA_READ",
     "billing-wa": "GO_BILLING_WA",
@@ -40,6 +42,9 @@ test("peta grup -> nama flag env + cap body", () => {
   // Batch 9 cap 1 MiB kedua grup tulis (Q2).
   assert.equal(core.GO_BODY_CAPS["map-drawing-write"], 1024 * 1024);
   assert.equal(core.GO_BODY_CAPS["peta-layers-write"], 1024 * 1024);
+  // Batch 10 cap 16 KiB kedua grup lokasi (Q3).
+  assert.equal(core.GO_BODY_CAPS["map-location-write"], 16 * 1024);
+  assert.equal(core.GO_BODY_CAPS["peta-location-write"], 16 * 1024);
   assert.equal(core.GO_BODY_CAPS["map-read"], 16 * 1024);
   assert.equal(core.GO_BODY_CAPS["peta-read"], 16 * 1024);
   assert.equal(core.GO_BODY_CAPS["billing-wa"], 16 * 1024);
@@ -51,6 +56,9 @@ test("peta grup -> nama flag env + cap body", () => {
   // Batch 9 proxy 30 detik kedua grup tulis (Q3).
   assert.equal(core.GO_PROXY_TIMEOUTS_MS["map-drawing-write"], 30_000);
   assert.equal(core.GO_PROXY_TIMEOUTS_MS["peta-layers-write"], 30_000);
+  // Batch 10 proxy 30 detik kedua grup lokasi (Q3).
+  assert.equal(core.GO_PROXY_TIMEOUTS_MS["map-location-write"], 30_000);
+  assert.equal(core.GO_PROXY_TIMEOUTS_MS["peta-location-write"], 30_000);
   assert.equal(core.GO_PROXY_TIMEOUTS_MS["map-read"], 30_000);
   assert.equal(core.GO_PROXY_TIMEOUTS_MS["peta-read"], 30_000);
   for (const group of [
@@ -169,6 +177,7 @@ test("413 per grup sesuai bentuk error domain", () => {
     "customers-read",
     "customers-write",
     "peta-layers-write",
+    "peta-location-write",
   ])
     assert.deepEqual(core.goPayloadTooLargeBody(group), {
       error: {
@@ -782,4 +791,74 @@ test("billing-wa: flag literal, route proxy sebelum guard, compose passthrough",
   assert.match(route, /proxyGo\(request, "billing-wa", "\/api\/billing\/invoice-wa"\)/);
   for (const compose of ["../compose.yaml", "../compose.coolify.yaml"])
     assert.match(read(compose), /GO_BILLING_WA: \$\{GO_BILLING_WA:-\}/);
+});
+
+test("route Batch 10 location/hierarchy write: sisipan mutasi saja, GET Batch 8 utuh", () => {
+  // 413 map-location datar {ok:false,error} (Q3), peta bersarang di atas.
+  assert.deepEqual(core.goPayloadTooLargeBody("map-location-write"), {
+    ok: false,
+    error: "Body permintaan terlalu besar.",
+  });
+  assert.equal(core.GO_DELETE_BODY_GROUPS.has("map-location-write"), false);
+  assert.equal(core.GO_DELETE_BODY_GROUPS.has("peta-location-write"), false);
+
+  // PATCH map location satu sisipan; PUT/POST delegasi PATCH.
+  const mapLoc = read("../src/app/api/map/customers/[id]/location/route.ts");
+  assert.equal(
+    mapLoc.match(/goFlag\("map-location-write"\)/g).length,
+    1,
+  );
+  const patchAt = mapLoc.indexOf("function PATCH");
+  const patchBlock = mapLoc.slice(patchAt, mapLoc.indexOf("export", patchAt + 10));
+  assert.ok(
+    patchBlock.indexOf('goFlag("map-location-write")') <
+      patchBlock.indexOf("return withApiSession"),
+  );
+  const getAt = mapLoc.indexOf("function GET");
+  const getBlock = mapLoc.slice(getAt, mapLoc.indexOf("export", getAt + 10));
+  assert.equal(getBlock.includes('goFlag("map-location-write")'), false);
+  assert.equal(getBlock.includes('goFlag("map-read")'), true);
+  assert.match(mapLoc, /encodeGoTextPathSegment\(\(await params\)\.id\)/);
+
+  const hier = read("../src/app/api/map/hierarchy/reassign/route.ts");
+  assert.ok(
+    hier.indexOf('goFlag("map-location-write")') <
+      hier.indexOf("return withApiSession"),
+  );
+  assert.match(hier, /"\/api\/map\/hierarchy\/reassign"/);
+
+  for (const [path, suffix] of [
+    ["../src/app/api/peta/customers/[id]/location/route.ts", "location"],
+    ["../src/app/api/peta/customers/[id]/port/route.ts", "port"],
+  ]) {
+    const src = read(path);
+    assert.equal(src.match(/goFlag\("peta-location-write"\)/g).length, 1, path);
+    assert.ok(
+      src.indexOf('goFlag("peta-location-write")') <
+        src.indexOf("return withApiPermission"),
+      path,
+    );
+    assert.match(
+      src,
+      /encodeGoTextPathSegment\(\(await props\.params\)\.id\)/,
+      path,
+    );
+    assert.ok(src.includes(`/${suffix}`), path);
+  }
+  // Flag literal + redaksi log 502 id pelanggan kedua grup.
+  const proxy = read("../src/lib/go-proxy.ts");
+  assert.match(proxy, /process\.env\.GO_MAP_LOCATION_WRITE/);
+  assert.match(proxy, /process\.env\.GO_PETA_LOCATION_WRITE/);
+  assert.match(proxy, /\/api\/map\/customers\/\{id\}/);
+  assert.match(proxy, /\/api\/peta\/customers\/\{id\}/);
+  // Compose: dua flag kosong app saja (satu kemunculan per file).
+  for (const compose of ["../compose.yaml", "../compose.coolify.yaml"]) {
+    const src = read(compose);
+    for (const name of ["GO_MAP_LOCATION_WRITE", "GO_PETA_LOCATION_WRITE"])
+      assert.equal(
+        src.match(new RegExp(`${name}: \\$\\{${name}:-\\}`, "g")).length,
+        1,
+        `${compose} ${name}`,
+      );
+  }
 });

@@ -233,7 +233,7 @@ func (f *fakeNetflowQuery) CustomerUsage(_ context.Context, _ string, _ int) ([]
 func (f *fakeNetflowQuery) Sessions(_ context.Context, _ netflow.SessionFilter) ([]netflow.SessionRecord, error) {
 	return []netflow.SessionRecord{}, nil
 }
-func (f *fakeNetflowQuery) Sites(_ context.Context, _, _ string) (*netflow.SitesData, error) {
+func (f *fakeNetflowQuery) Sites(_ context.Context, _, _, _, _ string) (*netflow.SitesData, error) {
 	return &netflow.SitesData{}, nil
 }
 
@@ -269,6 +269,12 @@ func TestNetflowQueryEndpointsAcceptAllowedParams(t *testing.T) {
 		{"/api/v1/netflow/sessions?range=24h&limit=5000", http.StatusOK},
 		{"/api/v1/netflow/sessions?range=24h&limit=5001", http.StatusBadRequest},
 		{"/api/v1/netflow/sessions?unknown_param=foo", http.StatusBadRequest},
+		{"/api/v1/netflow/sites?range=24h", http.StatusOK},
+		{"/api/v1/netflow/sites?range=24h&customer_id=cust-1", http.StatusOK},
+		{"/api/v1/netflow/sites?range=24h&customer_name=PELANGGAN%20SATU", http.StatusOK},
+		{"/api/v1/netflow/sites?range=1h", http.StatusOK},
+		{"/api/v1/netflow/sites?range=6h", http.StatusOK},
+		{"/api/v1/netflow/sites?range=7d&customer_id=cust-1", http.StatusOK},
 	}
 
 	for _, tc := range cases {

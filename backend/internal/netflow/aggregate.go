@@ -27,9 +27,11 @@ type Execer interface {
 const (
 	// BucketSize: lebar bucket agregat; sama dengan arsip trafik pelanggan.
 	BucketSize = 5 * time.Minute
-	// TopPeers: lawan terbesar per pelanggan per arah per bucket yang disimpan;
-	// sisanya digabung ke satu baris "lainnya" (IP 0.0.0.0).
-	TopPeers = 10
+	// Semua lawan per pelanggan per arah per bucket disimpan apa adanya.
+	// Batas lama Top 10 + satu baris gabungan 0.0.0.0/"lainnya" membuang
+	// IP/port lawan kecil, sehingga tab Situs/Aplikasi tidak pernah bisa
+	// merinci "Lainnya" per domain/IP dan kategori lawan kecil hilang.
+	// Baris 0.0.0.0 lama tetap terbaca sebagai sisa tak-terinci (jujur).
 )
 
 type flowKey struct {
@@ -207,8 +209,8 @@ func protoName(p uint8) string {
 	return strconv.Itoa(int(p))
 }
 
-// takeCompleted mengeluarkan bucket yang sudah selesai menjadi baris: 10 lawan
-// terbesar per pelanggan per arah, sisanya satu baris "lainnya".
+// takeCompleted mengeluarkan bucket yang sudah selesai menjadi baris:
+// semua lawan per pelanggan per arah, tanpa pemotongan Top-N.
 func (a *Aggregator) takeCompleted(before int64) []Row {
 	a.mu.Lock()
 	type group struct {
@@ -233,19 +235,8 @@ func (a *Aggregator) takeCompleted(before int64) []Row {
 	var rows []Row
 	for g, items := range groups {
 		sort.Slice(items, func(i, j int) bool { return items[i].acc.bytes > items[j].acc.bytes })
-		var rest flowAcc
-		for i, it := range items {
-			if i >= TopPeers {
-				rest.customerIP = it.acc.customerIP
-				rest.bytes += it.acc.bytes
-				rest.packets += it.acc.packets
-				rest.flows += it.acc.flows
-				continue
-			}
+		for _, it := range items {
 			rows = append(rows, makeRow(g.bucket, g.routerID, g.customerID, g.direction, it.key.peer.String(), it.key.port, protoName(it.key.proto), it.acc))
-		}
-		if rest.flows > 0 {
-			rows = append(rows, makeRow(g.bucket, g.routerID, g.customerID, g.direction, "0.0.0.0", 0, "lainnya", &rest))
 		}
 	}
 	return rows
@@ -286,20 +277,9 @@ func (a *Aggregator) snapshotBucket(bucket int64) []Row {
 	var rows []Row
 	for g, items := range groups {
 		sort.Slice(items, func(i, j int) bool { return items[i].acc.bytes > items[j].acc.bytes })
-		var rest flowAcc
-		for i, it := range items {
+		for _, it := range items {
 			acc := it.acc
-			if i >= TopPeers {
-				rest.customerIP = acc.customerIP
-				rest.bytes += acc.bytes
-				rest.packets += acc.packets
-				rest.flows += acc.flows
-				continue
-			}
 			rows = append(rows, makeRow(bucket, g.routerID, g.customerID, g.direction, it.key.peer.String(), it.key.port, protoName(it.key.proto), &acc))
-		}
-		if rest.flows > 0 {
-			rows = append(rows, makeRow(bucket, g.routerID, g.customerID, g.direction, "0.0.0.0", 0, "lainnya", &rest))
 		}
 	}
 	return rows

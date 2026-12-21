@@ -43,7 +43,7 @@ type NetflowQuerySource interface {
 	TopTalkers(ctx context.Context, rangeStr string, routerID string, limit int) ([]netflow.TopTalkerRecord, error)
 	CustomerUsage(ctx context.Context, rangeStr string, limit int) ([]netflow.CustomerUsageRecord, error)
 	Sessions(ctx context.Context, filter netflow.SessionFilter) ([]netflow.SessionRecord, error)
-	Sites(ctx context.Context, rangeStr string, routerID string) (*netflow.SitesData, error)
+	Sites(ctx context.Context, rangeStr string, routerID string, customerID string, customerName string) (*netflow.SitesData, error)
 }
 
 // TorchSource menjalankan perekaman torch RouterOS secara aman.
@@ -488,12 +488,12 @@ func NewHandler(opts Options) http.Handler {
 				writeJSON(w, http.StatusOK, dataResponse[[]netflow.SessionRecord]{Data: res})
 			}))
 			api.Handle("/api/v1/netflow/sites", readOnly(func(w http.ResponseWriter, r *http.Request) {
-				q, err := parseQuery(r, "range", "router_id")
+				q, err := parseQuery(r, "range", "router_id", "customer_id", "customer_name")
 				if err != nil {
 					badRequest(w, err)
 					return
 				}
-				res, err := opts.NetflowQuery.Sites(r.Context(), q.Get("range"), q.Get("router_id"))
+				res, err := opts.NetflowQuery.Sites(r.Context(), q.Get("range"), q.Get("router_id"), q.Get("customer_id"), q.Get("customer_name"))
 				if err != nil {
 					writeJSON(w, http.StatusInternalServerError, errorResponse{Error: "internal_error"})
 					return

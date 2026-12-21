@@ -199,6 +199,14 @@ type Options struct {
 	// menentukan trafik publik, independen flag baca/drawing.
 	MapLocationWrite  MapLocationWriteStore
 	PetaLocationWrite PetaLocationWriteStore
+	// MapInfrastructureWrite melayani map infrastructure mutasi
+	// 10 (Batch 11), PetaDevicesWrite peta devices mutasi 6
+	// (Batch 11). Kosong berarti rute grup itu tidak terdaftar;
+	// flag Next GO_MAP_INFRASTRUCTURE_WRITE /
+	// GO_PETA_DEVICES_WRITE menentukan trafik publik, independen
+	// flag baca Batch 8.
+	MapInfrastructureWrite MapInfrastructureWriteStore
+	PetaDevicesWrite       PetaDevicesWriteStore
 	// MapRead melayani map baca 21 GET (Batch 8), PetaRead peta
 	// baca 6 GET (Batch 8). Kosong berarti rute grup itu tidak
 	// terdaftar; dua grup independen, flag Next GO_MAP_READ /
@@ -354,6 +362,7 @@ func NewHandler(opts Options) http.Handler {
 	petaReadRegistered := opts.PetaRead != nil && opts.Guard != nil
 	petaWriteRegistered := opts.PetaLayersWrite != nil && opts.Guard != nil
 	locationWriteRegistered := opts.MapLocationWrite != nil && opts.Guard != nil
+	infraWriteRegistered := opts.MapInfrastructureWrite != nil && opts.Guard != nil
 	if opts.MapDrawingWrite != nil {
 		if opts.Guard != nil {
 			registerMapDrawingWrite(mux, opts, mapReadRegistered)
@@ -371,7 +380,7 @@ func NewHandler(opts Options) http.Handler {
 
 	if opts.MapRead != nil {
 		if opts.Guard != nil {
-			registerMapRead(mux, opts, drawingWriteRegistered, locationWriteRegistered)
+			registerMapRead(mux, opts, drawingWriteRegistered, locationWriteRegistered, infraWriteRegistered)
 		} else if opts.Logger != nil {
 			opts.Logger.Warn("rute map-read Batch 8 tidak didaftarkan: guard kosong")
 		}
@@ -402,6 +411,20 @@ func NewHandler(opts Options) http.Handler {
 			registerPetaLocationWrite(mux, opts)
 		} else if opts.Logger != nil {
 			opts.Logger.Warn("rute peta-location-write Batch 10 tidak didaftarkan: guard kosong")
+		}
+	}
+	if opts.MapInfrastructureWrite != nil {
+		if opts.Guard != nil {
+			registerMapInfrastructureWrite(mux, opts, mapReadRegistered)
+		} else if opts.Logger != nil {
+			opts.Logger.Warn("rute map-infrastructure-write Batch 11 tidak didaftarkan: guard kosong")
+		}
+	}
+	if opts.PetaDevicesWrite != nil {
+		if opts.Guard != nil {
+			registerPetaDevicesWrite(mux, opts)
+		} else if opts.Logger != nil {
+			opts.Logger.Warn("rute peta-devices-write Batch 11 tidak didaftarkan: guard kosong")
 		}
 	}
 

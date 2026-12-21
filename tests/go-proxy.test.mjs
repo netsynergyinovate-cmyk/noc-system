@@ -26,6 +26,8 @@ test("peta grup -> nama flag env + cap body", () => {
     "peta-layers-write": "GO_PETA_LAYERS_WRITE",
     "map-location-write": "GO_MAP_LOCATION_WRITE",
     "peta-location-write": "GO_PETA_LOCATION_WRITE",
+    "map-infrastructure-write": "GO_MAP_INFRASTRUCTURE_WRITE",
+    "peta-devices-write": "GO_PETA_DEVICES_WRITE",
     "map-read": "GO_MAP_READ",
     "peta-read": "GO_PETA_READ",
     "billing-wa": "GO_BILLING_WA",
@@ -45,6 +47,9 @@ test("peta grup -> nama flag env + cap body", () => {
   // Batch 10 cap 16 KiB kedua grup lokasi (Q3).
   assert.equal(core.GO_BODY_CAPS["map-location-write"], 16 * 1024);
   assert.equal(core.GO_BODY_CAPS["peta-location-write"], 16 * 1024);
+  // Batch 11 cap 256 KiB kedua grup (details/geometry).
+  assert.equal(core.GO_BODY_CAPS["map-infrastructure-write"], 256 * 1024);
+  assert.equal(core.GO_BODY_CAPS["peta-devices-write"], 256 * 1024);
   assert.equal(core.GO_BODY_CAPS["map-read"], 16 * 1024);
   assert.equal(core.GO_BODY_CAPS["peta-read"], 16 * 1024);
   assert.equal(core.GO_BODY_CAPS["billing-wa"], 16 * 1024);
@@ -59,6 +64,9 @@ test("peta grup -> nama flag env + cap body", () => {
   // Batch 10 proxy 30 detik kedua grup lokasi (Q3).
   assert.equal(core.GO_PROXY_TIMEOUTS_MS["map-location-write"], 30_000);
   assert.equal(core.GO_PROXY_TIMEOUTS_MS["peta-location-write"], 30_000);
+  // Batch 11 map 12 detik pola infrastructure, peta 30 detik.
+  assert.equal(core.GO_PROXY_TIMEOUTS_MS["map-infrastructure-write"], 12_000);
+  assert.equal(core.GO_PROXY_TIMEOUTS_MS["peta-devices-write"], 30_000);
   assert.equal(core.GO_PROXY_TIMEOUTS_MS["map-read"], 30_000);
   assert.equal(core.GO_PROXY_TIMEOUTS_MS["peta-read"], 30_000);
   for (const group of [
@@ -201,7 +209,10 @@ test("proxy membaca flag literal per grup dan timeout per grup", () => {
   // Body PUT diteruskan (thresholds); DELETE hanya grup opt-in
   // infrastructure (Batch 5), grup lama tetap dibuang.
   assert.match(src, /GO_DELETE_BODY_GROUPS\.has\(group\)/);
-  assert.deepEqual([...core.GO_DELETE_BODY_GROUPS], ["infrastructure"]);
+  assert.deepEqual([...core.GO_DELETE_BODY_GROUPS], [
+    "infrastructure",
+    "map-infrastructure-write",
+  ]);
   assert.match(src, /request\.method === "PUT"/);
   assert.match(src, /AbortSignal\.timeout\(GO_PROXY_TIMEOUTS_MS\[group\]\)/);
   // Baca body tetap 12 detik semua grup (alignment fetch 30 detik
@@ -579,7 +590,10 @@ test("route Batch 7 customers-write: 8 sisipan mutasi saja, GET utuh", () => {
   }
   // DELETE body tetap dibuang: grup write tidak opt-in delete-body
   // (phone di query diteruskan buildGoUrl), log 502 meredaksi id.
-  assert.deepEqual([...core.GO_DELETE_BODY_GROUPS], ["infrastructure"]);
+  assert.deepEqual([...core.GO_DELETE_BODY_GROUPS], [
+    "infrastructure",
+    "map-infrastructure-write",
+  ]);
   const proxy = read("../src/lib/go-proxy.ts");
   assert.match(
     proxy,
@@ -860,5 +874,91 @@ test("route Batch 10 location/hierarchy write: sisipan mutasi saja, GET Batch 8 
         1,
         `${compose} ${name}`,
       );
+  }
+});
+
+test("route Batch 11 map infrastructure + peta devices write: sisipan mutasi saja, GET utuh", () => {
+  // 413 kedua grup bersarang pola infrastructure/peta.
+  for (const group of ["map-infrastructure-write", "peta-devices-write"])
+    assert.deepEqual(core.goPayloadTooLargeBody(group), {
+      error: {
+        code: "PAYLOAD_TOO_LARGE",
+        message: "Body permintaan terlalu besar.",
+      },
+    });
+  // DELETE koleksi map membaca body {id}; peta tidak.
+  assert.equal(core.GO_DELETE_BODY_GROUPS.has("map-infrastructure-write"), true);
+  assert.equal(core.GO_DELETE_BODY_GROUPS.has("peta-devices-write"), false);
+
+  const mapRoutes = [
+    ["../src/app/api/map/infrastructure/route.ts", ["POST", "PATCH", "DELETE"]],
+    // PUT [id] alias delegasi PATCH: satu sisipan di PATCH.
+    ["../src/app/api/map/infrastructure/[id]/route.ts", ["PATCH", "DELETE"]],
+    // PUT/POST location delegasi PATCH: satu sisipan.
+    ["../src/app/api/map/infrastructure/[id]/location/route.ts", ["PATCH"]],
+    ["../src/app/api/map/infrastructure/[id]/parent/route.ts", ["PATCH"]],
+  ];
+  const petaRoutes = [
+    ["../src/app/api/peta/devices/route.ts", ["POST"]],
+    ["../src/app/api/peta/devices/[id]/route.ts", ["PATCH", "DELETE"]],
+    ["../src/app/api/peta/devices/[id]/location/route.ts", ["PUT"]],
+    ["../src/app/api/peta/devices/[id]/parent/route.ts", ["PUT"]],
+    ["../src/app/api/peta/devices/[id]/port/route.ts", ["PUT"]],
+  ];
+  for (const [routes, group, guard] of [
+    [mapRoutes, "map-infrastructure-write", "return withApiSession"],
+    [petaRoutes, "peta-devices-write", "return withApiPermission"],
+  ]) {
+    for (const [path, methods] of routes) {
+      const src = read(path);
+      assert.equal(
+        src.match(new RegExp(`goFlag\\("${group}"\\)`, "g")).length,
+        methods.length,
+        path,
+      );
+      for (const method of methods) {
+        const at = src.indexOf(`function ${method}`);
+        assert.ok(at >= 0, `${path} ${method}`);
+        const next = src.indexOf("export", at + 10);
+        const block = src.slice(at, next === -1 ? undefined : next);
+        const flagAt = block.indexOf(`goFlag("${group}")`);
+        assert.ok(flagAt >= 0, `${path} ${method} sisipan`);
+        assert.ok(flagAt < block.indexOf(guard), `${path} ${method} sebelum guard`);
+      }
+      // GET file sama tetap jalur baca Batch 8, bukan flag tulis.
+      const getAt = src.indexOf("function GET");
+      if (getAt >= 0) {
+        const next = src.indexOf("export", getAt + 10);
+        const block = src.slice(getAt, next === -1 ? undefined : next);
+        assert.equal(block.includes(`goFlag("${group}")`), false, path);
+        assert.equal(block.includes('goFlag("map-read")'), true, path);
+      }
+      if (path.includes("[id]"))
+        assert.match(
+          src,
+          /encodeGoTextPathSegment\(\(await (params|props\.params)\)\.id\)/,
+          path,
+        );
+    }
+  }
+  // GET olt peta tidak tersentuh flag devices-write.
+  const olt = read("../src/app/api/peta/devices/[id]/olt/route.ts");
+  assert.equal(olt.includes('goFlag("peta-devices-write")'), false);
+  // Flag literal + redaksi log 502 id kedua grup.
+  const proxy = read("../src/lib/go-proxy.ts");
+  assert.match(proxy, /process\.env\.GO_MAP_INFRASTRUCTURE_WRITE/);
+  assert.match(proxy, /process\.env\.GO_PETA_DEVICES_WRITE/);
+  assert.match(proxy, /\/api\/map\/infrastructure\/\{id\}/);
+  assert.match(proxy, /\/api\/peta\/devices\/\{id\}/);
+  // Compose: dua flag kosong app saja; OSRM app+backend.
+  for (const compose of ["../compose.yaml", "../compose.coolify.yaml"]) {
+    const src = read(compose);
+    for (const name of ["GO_MAP_INFRASTRUCTURE_WRITE", "GO_PETA_DEVICES_WRITE"])
+      assert.equal(
+        src.match(new RegExp(`${name}: \\$\\{${name}:-\\}`, "g")).length,
+        1,
+        `${compose} ${name}`,
+      );
+    assert.equal(src.match(/^\s+OSRM_BASE_URL:/gm).length, 2, compose);
   }
 });

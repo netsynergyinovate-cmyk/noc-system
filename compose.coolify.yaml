@@ -70,6 +70,8 @@ services:
       GO_PETA_LAYERS_WRITE: ${GO_PETA_LAYERS_WRITE:-}
       GO_MAP_LOCATION_WRITE: ${GO_MAP_LOCATION_WRITE:-}
       GO_PETA_LOCATION_WRITE: ${GO_PETA_LOCATION_WRITE:-}
+      GO_MAP_INFRASTRUCTURE_WRITE: ${GO_MAP_INFRASTRUCTURE_WRITE:-}
+      GO_PETA_DEVICES_WRITE: ${GO_PETA_DEVICES_WRITE:-}
       GO_MAP_READ: ${GO_MAP_READ:-}
       GO_PETA_READ: ${GO_PETA_READ:-}
       GO_BILLING_WA: ${GO_BILLING_WA:-}
@@ -181,6 +183,8 @@ services:
       GENIEACS_NBI_USER: ${GENIEACS_NBI_USER:-}
       GENIEACS_NBI_PASSWORD: ${GENIEACS_NBI_PASSWORD:-}
       GENIEACS_TIMEOUT_MS: ${GENIEACS_TIMEOUT_MS:-}
+      # Batch 11 snap segmen peta devices Go: OSRM self-host yang sama.
+      OSRM_BASE_URL: http://osrm:5000
       # Ikat profil TR-069 ke SEMUA ONU online yang belum terikat (backend MENULIS ke OLT),
       # supaya semua modem terdaftar di GenieACS. Profil OLT_TR069_PROFILE_ID harus sudah
       # ada di OLT; bila belum, backend hanya mencatat peringatan. Isi off untuk mematikan.

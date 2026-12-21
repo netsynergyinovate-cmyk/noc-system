@@ -3,6 +3,9 @@ import { MapDataAdapter } from "@/services/map/adapter";
 import { ClassifiedCentralApiError } from "@/services/map/types";
 import { z } from "zod";
 
+import { goFlag, proxyGo } from "@/lib/go-proxy";
+import { encodeGoTextPathSegment } from "@/lib/go-proxy-core";
+
 export const runtime = "nodejs";
 
 const idSchema = z.string().min(1, "ID perangkat wajib diisi");
@@ -20,10 +23,16 @@ const updateDeviceSchema = z.union([
   z.object({ centralOltId: z.string().min(1).nullable() }).strict(),
 ]);
 
-export function PATCH(
+export async function PATCH(
   request: Request,
   props: { params: Promise<{ id: string }> },
 ) {
+  if (goFlag("peta-devices-write"))
+    return proxyGo(
+      request,
+      "peta-devices-write",
+      `/api/peta/devices/${encodeGoTextPathSegment((await props.params).id)}`,
+    );
   return withApiPermission(request, { map: ["manage"] }, async () => {
     const params = await props.params;
     const id = idSchema.parse(params.id);
@@ -53,10 +62,16 @@ export function PATCH(
   });
 }
 
-export function DELETE(
+export async function DELETE(
   request: Request,
   props: { params: Promise<{ id: string }> },
 ) {
+  if (goFlag("peta-devices-write"))
+    return proxyGo(
+      request,
+      "peta-devices-write",
+      `/api/peta/devices/${encodeGoTextPathSegment((await props.params).id)}`,
+    );
   return withApiPermission(request, { map: ["manage"] }, async () => {
     const params = await props.params;
     const id = idSchema.parse(params.id);

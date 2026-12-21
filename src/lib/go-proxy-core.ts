@@ -22,6 +22,8 @@ export type GoGroup =
   | "peta-read"
   | "map-location-write"
   | "peta-location-write"
+  | "map-infrastructure-write"
+  | "peta-devices-write"
   | "billing-wa";
 
 // Nama flag env per grup (di Next saja; Go tidak membaca flag).
@@ -39,6 +41,8 @@ export const GO_GROUPS: Record<GoGroup, string> = {
   "peta-layers-write": "GO_PETA_LAYERS_WRITE",
   "map-location-write": "GO_MAP_LOCATION_WRITE",
   "peta-location-write": "GO_PETA_LOCATION_WRITE",
+  "map-infrastructure-write": "GO_MAP_INFRASTRUCTURE_WRITE",
+  "peta-devices-write": "GO_PETA_DEVICES_WRITE",
   "map-read": "GO_MAP_READ",
   "peta-read": "GO_PETA_READ",
   "billing-wa": "GO_BILLING_WA",
@@ -66,6 +70,11 @@ export const GO_BODY_CAPS: Record<GoGroup, number> = {
   // tercatat (Q3).
   "map-location-write": 16 * 1024,
   "peta-location-write": 16 * 1024,
+  // Batch 11 map details record tanpa batas legacy; cap 256 KiB
+  // pola infrastructure. Peta geometry maks 2000 tuple; cap
+  // 256 KiB tercatat.
+  "map-infrastructure-write": 256 * 1024,
+  "peta-devices-write": 256 * 1024,
   // Batch 8 GET tanpa body (body dibuang proxy): cap nominal.
   "map-read": 16 * 1024,
   "peta-read": 16 * 1024,
@@ -110,6 +119,11 @@ export const GO_PROXY_TIMEOUTS_MS: Record<GoGroup, number> = {
   // detik, handler Go ctx 25 detik (Q3/Q7).
   "map-location-write": 30_000,
   "peta-location-write": 30_000,
+  // Batch 11 map pola infrastructure 12 detik; peta
+  // getMapData full-scan + snap OSRM: proxy 30 detik, handler
+  // Go ctx 25 detik.
+  "map-infrastructure-write": 12_000,
+  "peta-devices-write": 30_000,
   // Batch 8 payload full-scan besar + GenieACS/MikroTik/seed VLAN:
   // proxy 30 detik, handler Go ctx 25 detik (Q tercatat).
   "map-read": 30_000,
@@ -122,6 +136,8 @@ export const GO_PROXY_TIMEOUTS_MS: Record<GoGroup, number> = {
 // persis perilaku lama; opt-in per grup, jangan digeneralisasi.
 export const GO_DELETE_BODY_GROUPS: ReadonlySet<GoGroup> = new Set([
   "infrastructure",
+  // Batch 11 DELETE koleksi map membaca {id} sama.
+  "map-infrastructure-write",
 ]);
 
 // Content-Length terdeklarasi > cap: tolak dini 413 tanpa membaca body.

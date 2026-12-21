@@ -54,8 +54,9 @@ func mapContext(r *http.Request) (context.Context, context.CancelFunc) {
 }
 
 // drawingWriteRegistered (Batch 9) + locationWriteRegistered
-// (Batch 10): stub path sama Allow gabungan GET baca + mutasi tulis.
-func registerMapRead(mux *http.ServeMux, opts Options, drawingWriteRegistered, locationWriteRegistered bool) {
+// (Batch 10) + infraWriteRegistered (Batch 11): stub path sama
+// Allow gabungan GET baca + mutasi tulis.
+func registerMapRead(mux *http.ServeMux, opts Options, drawingWriteRegistered, locationWriteRegistered, infraWriteRegistered bool) {
 	api := &mapReadAPI{store: opts.MapRead, logger: batch2Logger(opts)}
 	guard := opts.Guard
 	session := func(h http.HandlerFunc) http.Handler {
@@ -98,14 +99,26 @@ func registerMapRead(mux *http.ServeMux, opts Options, drawingWriteRegistered, l
 		"/api/map/cables", "/api/map/cables/zoom", "/api/map/config",
 		"/api/map/customers",
 		"/api/map/data-source",
-		"/api/map/infrastructure", "/api/map/infrastructure/{id}",
-		"/api/map/infrastructure/{id}/location", "/api/map/layers",
+		"/api/map/layers",
 		"/api/map/legend", "/api/map/markers", "/api/map/network",
 		"/api/map/routes", "/api/map/routes/{id}/tail",
 		"/api/map/unified",
 	} {
 		mux.Handle(path, methodNotAllowed("GET, HEAD"))
 	}
+	allowInfra := "GET, HEAD"
+	allowInfraID := "GET, HEAD"
+	allowInfraLocation := "GET, HEAD"
+	if infraWriteRegistered {
+		allowInfra = "GET, HEAD, POST, PATCH, DELETE"
+		allowInfraID = "GET, HEAD, PATCH, PUT, DELETE"
+		allowInfraLocation = "GET, HEAD, PATCH, PUT, POST"
+	}
+	mux.Handle("/api/map/infrastructure", methodNotAllowed(allowInfra))
+	mux.Handle("/api/map/infrastructure/{id}",
+		methodNotAllowed(allowInfraID))
+	mux.Handle("/api/map/infrastructure/{id}/location",
+		methodNotAllowed(allowInfraLocation))
 	allowLocation := "GET, HEAD"
 	allowHierarchy := "GET, HEAD"
 	if locationWriteRegistered {

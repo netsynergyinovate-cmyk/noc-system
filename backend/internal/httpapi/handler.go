@@ -185,6 +185,13 @@ type Options struct {
 	// berarti rute itu tidak terdaftar. Capture memakai Torch
 	// existing in-process; torch kosong = 409 pesan legacy.
 	CustomersWrite CustomersWriteStore
+	// MapDrawingWrite melayani drawing-layers mutasi 7 (Batch 9),
+	// PetaLayersWrite peta layers mutasi 3 (Batch 9). Kosong
+	// berarti rute grup itu tidak terdaftar; flag Next
+	// GO_MAP_DRAWING_WRITE / GO_PETA_LAYERS_WRITE menentukan
+	// trafik publik, independen flag baca Batch 8.
+	MapDrawingWrite MapDrawingWriteStore
+	PetaLayersWrite PetaLayersWriteStore
 	// MapRead melayani map baca 21 GET (Batch 8), PetaRead peta
 	// baca 6 GET (Batch 8). Kosong berarti rute grup itu tidak
 	// terdaftar; dua grup independen, flag Next GO_MAP_READ /
@@ -333,16 +340,37 @@ func NewHandler(opts Options) http.Handler {
 		}
 	}
 
+	// Batch 8+9: stub 405 path sama dikoordinasikan antar grup
+	// baca/tulis (Allow gabungan, pola customers Batch 6+7).
+	mapReadRegistered := opts.MapRead != nil && opts.Guard != nil
+	drawingWriteRegistered := opts.MapDrawingWrite != nil && opts.Guard != nil
+	petaReadRegistered := opts.PetaRead != nil && opts.Guard != nil
+	petaWriteRegistered := opts.PetaLayersWrite != nil && opts.Guard != nil
+	if opts.MapDrawingWrite != nil {
+		if opts.Guard != nil {
+			registerMapDrawingWrite(mux, opts, mapReadRegistered)
+		} else if opts.Logger != nil {
+			opts.Logger.Warn("rute map-drawing-write Batch 9 tidak didaftarkan: guard kosong")
+		}
+	}
+	if opts.PetaLayersWrite != nil {
+		if opts.Guard != nil {
+			registerPetaLayersWrite(mux, opts, petaReadRegistered)
+		} else if opts.Logger != nil {
+			opts.Logger.Warn("rute peta-layers-write Batch 9 tidak didaftarkan: guard kosong")
+		}
+	}
+
 	if opts.MapRead != nil {
 		if opts.Guard != nil {
-			registerMapRead(mux, opts)
+			registerMapRead(mux, opts, drawingWriteRegistered)
 		} else if opts.Logger != nil {
 			opts.Logger.Warn("rute map-read Batch 8 tidak didaftarkan: guard kosong")
 		}
 	}
 	if opts.PetaRead != nil {
 		if opts.Guard != nil {
-			registerPetaRead(mux, opts)
+			registerPetaRead(mux, opts, petaWriteRegistered)
 		} else if opts.Logger != nil {
 			opts.Logger.Warn("rute peta-read Batch 8 tidak didaftarkan: guard kosong")
 		}

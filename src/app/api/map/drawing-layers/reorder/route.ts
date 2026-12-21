@@ -3,6 +3,7 @@ import { withApiSession } from "@/lib/api";
 import { reorderDrawingLayersSchema } from "@/validators/map-drawing-layers";
 import { reorderMapDrawingLayers } from "@/services/map-drawing-layers.service";
 
+import { goFlag, proxyGo } from "@/lib/go-proxy";
 export const runtime = "nodejs";
 
 /**
@@ -10,6 +11,12 @@ export const runtime = "nodejs";
  * Memperbarui urutan tumpukan (z-index) banyak lapisan gambar sekaligus.
  */
 export async function POST(request: Request) {
+  if (goFlag("map-drawing-write"))
+    return proxyGo(
+      request,
+      "map-drawing-write",
+      "/api/map/drawing-layers/reorder",
+    );
   return withApiSession(request, async () => {
     try {
       const body = await request.json().catch(() => null);

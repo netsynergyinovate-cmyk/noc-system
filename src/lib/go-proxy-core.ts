@@ -16,6 +16,8 @@ export type GoGroup =
   | "infrastructure"
   | "customers-read"
   | "customers-write"
+  | "map-drawing-write"
+  | "peta-layers-write"
   | "map-read"
   | "peta-read"
   | "billing-wa";
@@ -31,6 +33,8 @@ export const GO_GROUPS: Record<GoGroup, string> = {
   infrastructure: "GO_INFRASTRUCTURE",
   "customers-read": "GO_CUSTOMERS_READ",
   "customers-write": "GO_CUSTOMERS_WRITE",
+  "map-drawing-write": "GO_MAP_DRAWING_WRITE",
+  "peta-layers-write": "GO_PETA_LAYERS_WRITE",
   "map-read": "GO_MAP_READ",
   "peta-read": "GO_PETA_READ",
   "billing-wa": "GO_BILLING_WA",
@@ -50,6 +54,10 @@ export const GO_BODY_CAPS: Record<GoGroup, number> = {
   "customers-read": 16 * 1024,
   // Mutasi customers body kecil semua (koordinat/durasi/pullFresh).
   "customers-write": 16 * 1024,
+  // Batch 9 shapes/batch tanpa batas legacy; cap 1 MiB tercatat
+  // (Q2), DELETE body dibuang proxy kedua grup.
+  "map-drawing-write": 1024 * 1024,
+  "peta-layers-write": 1024 * 1024,
   // Batch 8 GET tanpa body (body dibuang proxy): cap nominal.
   "map-read": 16 * 1024,
   "peta-read": 16 * 1024,
@@ -85,6 +93,11 @@ export const GO_PROXY_TIMEOUTS_MS: Record<GoGroup, number> = {
   infrastructure: 12_000,
   "customers-read": 12_000,
   "customers-write": 180_000,
+  // Batch 9 loop batch/reorder + transaksi undo: proxy 30 detik,
+  // handler Go ctx 25 detik (Q3; timeout tengah = commit parsial
+  // drawing tercatat, peta rollback utuh).
+  "map-drawing-write": 30_000,
+  "peta-layers-write": 30_000,
   // Batch 8 payload full-scan besar + GenieACS/MikroTik/seed VLAN:
   // proxy 30 detik, handler Go ctx 25 detik (Q tercatat).
   "map-read": 30_000,
@@ -267,12 +280,18 @@ export function goBackendUnreachableBody(): {
   };
 }
 
-// Body 413 per grup sesuai bentuk error domainnya: hanya tutorial
-// datar; grup lain (termasuk infrastructure) bersarang.
+// Body 413 per grup sesuai bentuk error domainnya: tutorial
+// datar {error}, drawing datar {ok:false,error} (Q2 Batch 9),
+// grup lain (termasuk infrastructure/peta) bersarang.
 export function goPayloadTooLargeBody(
   group: GoGroup,
-): { error: { code: string; message: string } } | { error: string } {
+):
+  | { error: { code: string; message: string } }
+  | { error: string }
+  | { ok: false; error: string } {
   if (group === "tutorial") return { error: "Payload terlalu besar" };
+  if (group === "map-drawing-write")
+    return { ok: false, error: "Body permintaan terlalu besar." };
   return {
     error: {
       code: "PAYLOAD_TOO_LARGE",

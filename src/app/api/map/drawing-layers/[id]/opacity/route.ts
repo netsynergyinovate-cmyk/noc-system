@@ -6,6 +6,8 @@ import {
   getMapDrawingLayerById,
 } from "@/services/map-drawing-layers.service";
 
+import { goFlag, proxyGo } from "@/lib/go-proxy";
+import { encodeGoTextPathSegment } from "@/lib/go-proxy-core";
 export const runtime = "nodejs";
 
 /**
@@ -16,6 +18,12 @@ export async function PATCH(
   request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
+  if (goFlag("map-drawing-write"))
+    return proxyGo(
+      request,
+      "map-drawing-write",
+      `/api/map/drawing-layers/${encodeGoTextPathSegment((await params).id)}/opacity`,
+    );
   return withApiSession(request, async () => {
     try {
       const { id } = await params;

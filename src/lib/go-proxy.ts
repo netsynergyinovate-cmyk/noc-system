@@ -46,6 +46,10 @@ export function goFlag(group: GoGroup): boolean {
       return goFlagEnabled(process.env.GO_CUSTOMERS_READ);
     case "customers-write":
       return goFlagEnabled(process.env.GO_CUSTOMERS_WRITE);
+    case "map-drawing-write":
+      return goFlagEnabled(process.env.GO_MAP_DRAWING_WRITE);
+    case "peta-layers-write":
+      return goFlagEnabled(process.env.GO_PETA_LAYERS_WRITE);
     case "map-read":
       return goFlagEnabled(process.env.GO_MAP_READ);
     case "peta-read":
@@ -80,6 +84,18 @@ function backendUnreachable(
     logPath = path.replace(
       /^\/api\/peta\/(customers|devices)\/[^/]+/,
       "/api/peta/$1/{id}",
+    );
+  } else if (group === "map-drawing-write") {
+    // Id drawing teks bebas diredaksi; literal reorder tetap
+    // informatif (pola pengecualian viewport customers).
+    logPath = path.replace(
+      /^\/api\/map\/drawing-layers\/(?!reorder(?:\/|$))[^/]+/,
+      "/api/map/drawing-layers/{id}",
+    );
+  } else if (group === "peta-layers-write") {
+    logPath = path.replace(
+      /^\/api\/peta\/layers\/[^/]+/,
+      "/api/peta/layers/{id}",
     );
   }
   console.error(goProxyFailureLogLine(group, logPath, failure));

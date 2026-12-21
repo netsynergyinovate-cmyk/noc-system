@@ -235,6 +235,12 @@ func run() error {
 		// sama ke app+backend); secret tidak dicatat di log.
 		// Peta memakai routerproxy existing (router aktif saja,
 		// selisih Q tercatat vs legacy router-ada).
+		// Batch 9 drawing/peta layers mutasi: flag Next
+		// GO_MAP_DRAWING_WRITE/GO_PETA_LAYERS_WRITE bawaan mati
+		// yang menentukan; isi shapes tidak dicatat di log.
+		apiOptions.MapDrawingWrite = store.NewMapDrawingWriteStore(pool)
+		apiOptions.PetaLayersWrite = store.NewPetaLayersWriteStore(pool)
+		logger.Info("rute Batch 9 map-drawing-write/peta-layers-write terdaftar, flag Next GO_MAP_DRAWING_WRITE/GO_PETA_LAYERS_WRITE yang menentukan")
 		apiOptions.MapRead = store.NewMapReadStore(pool)
 		apiOptions.PetaRead = store.NewPetaReadStore(pool, apiOptions.Routers)
 		// Antrean Kirim Billing baca-saja; flag Next GO_BILLING_WA

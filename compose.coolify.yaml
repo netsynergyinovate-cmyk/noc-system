@@ -74,9 +74,38 @@ services:
       GO_PETA_DEVICES_WRITE: ${GO_PETA_DEVICES_WRITE:-}
       GO_MAP_CABLES_ROUTES_WRITE: ${GO_MAP_CABLES_ROUTES_WRITE:-}
       GO_PETA_ROUTES_WRITE: ${GO_PETA_ROUTES_WRITE:-}
+      GO_EXPORT_REPORTS: ${GO_EXPORT_REPORTS:-}
+      GO_V1_AUDIT: ${GO_V1_AUDIT:-}
+      GO_V1_DATA: ${GO_V1_DATA:-}
+      GO_CONFIG_STATUS: ${GO_CONFIG_STATUS:-}
       GO_MAP_READ: ${GO_MAP_READ:-}
       GO_PETA_READ: ${GO_PETA_READ:-}
       GO_BILLING_WA: ${GO_BILLING_WA:-}
+      # Batch 13 config/status: env yang sama ke app+backend
+      # agar config teredaksi/validasi Go identik legacy;
+      # kosong = bawaan legacy, secret tidak dicatat log.
+      # Catatan: BILLING_*/MIKROTIK_REST_*/OLT_HSGQ_* kini
+      # juga terbaca backend (sinkron billing/validasi
+      # perangkat existing) bila operator mengisinya.
+      MIGRATION_DATABASE_URL: ${MIGRATION_DATABASE_URL:-}
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
+      DEVICE_MODE: ${DEVICE_MODE:-}
+      MIKROTIK_REST_HOST: ${MIKROTIK_REST_HOST:-}
+      MIKROTIK_REST_PORT: ${MIKROTIK_REST_PORT:-}
+      MIKROTIK_REST_USER: ${MIKROTIK_REST_USER:-}
+      MIKROTIK_REST_PASSWORD: ${MIKROTIK_REST_PASSWORD:-}
+      MIKROTIK_MODE: ${MIKROTIK_MODE:-}
+      OLT_HSGQ_HOST: ${OLT_HSGQ_HOST:-}
+      OLT_HSGQ_PORT: ${OLT_HSGQ_PORT:-}
+      OLT_HSGQ_USER: ${OLT_HSGQ_USER:-}
+      OLT_HSGQ_PASSWORD: ${OLT_HSGQ_PASSWORD:-}
+      OLT_MODE: ${OLT_MODE:-}
+      GENIEACS_MODE: ${GENIEACS_MODE:-}
+      BILLING_URL: ${BILLING_URL:-}
+      BILLING_PORTAL_URL: ${BILLING_PORTAL_URL:-}
+      BILLING_USERNAME: ${BILLING_USERNAME:-}
+      BILLING_PASSWORD: ${BILLING_PASSWORD:-}
+      BILLING_MODE: ${BILLING_MODE:-}
       # Batch 8 map/peta: env yang sama ke app+backend agar
       # config/tile/GenieACS Go identik legacy; kosong = bawaan
       # legacy. URL tile dapat memuat kunci: jangan dicatat log.
@@ -187,6 +216,33 @@ services:
       GENIEACS_TIMEOUT_MS: ${GENIEACS_TIMEOUT_MS:-}
       # Batch 11 snap segmen peta devices Go: OSRM self-host yang sama.
       OSRM_BASE_URL: http://osrm:5000
+      # Batch 13 config/status: env yang sama ke app+backend
+      # agar config teredaksi/validasi Go identik legacy;
+      # kosong = bawaan legacy, secret tidak dicatat log.
+      # Catatan: BILLING_*/MIKROTIK_REST_*/OLT_HSGQ_* kini
+      # juga terbaca backend (sinkron billing/validasi
+      # perangkat existing) bila operator mengisinya.
+      MIGRATION_DATABASE_URL: ${MIGRATION_DATABASE_URL:-}
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
+      DEVICE_MODE: ${DEVICE_MODE:-}
+      MIKROTIK_REST_HOST: ${MIKROTIK_REST_HOST:-}
+      MIKROTIK_REST_PORT: ${MIKROTIK_REST_PORT:-}
+      MIKROTIK_REST_USER: ${MIKROTIK_REST_USER:-}
+      MIKROTIK_REST_PASSWORD: ${MIKROTIK_REST_PASSWORD:-}
+      MIKROTIK_MODE: ${MIKROTIK_MODE:-}
+      OLT_HSGQ_HOST: ${OLT_HSGQ_HOST:-}
+      OLT_HSGQ_PORT: ${OLT_HSGQ_PORT:-}
+      OLT_HSGQ_USER: ${OLT_HSGQ_USER:-}
+      OLT_HSGQ_PASSWORD: ${OLT_HSGQ_PASSWORD:-}
+      OLT_MODE: ${OLT_MODE:-}
+      GENIEACS_MODE: ${GENIEACS_MODE:-}
+      BILLING_URL: ${BILLING_URL:-}
+      BILLING_PORTAL_URL: ${BILLING_PORTAL_URL:-}
+      BILLING_USERNAME: ${BILLING_USERNAME:-}
+      BILLING_PASSWORD: ${BILLING_PASSWORD:-}
+      BILLING_MODE: ${BILLING_MODE:-}
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?Wajib isi BETTER_AUTH_SECRET min 32 karakter}
+      BACKEND_URL: ${BACKEND_URL:-}
       # Ikat profil TR-069 ke SEMUA ONU online yang belum terikat (backend MENULIS ke OLT),
       # supaya semua modem terdaftar di GenieACS. Profil OLT_TR069_PROFILE_ID harus sudah
       # ada di OLT; bila belum, backend hanya mencatat peringatan. Isi off untuk mematikan.

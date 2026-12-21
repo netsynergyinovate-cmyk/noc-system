@@ -5,6 +5,7 @@ import type {
   ExportTimeRange,
 } from "@/lib/dashboard/export";
 import { generateRealExportData } from "@/services/export.service";
+import { goFlag, proxyGo } from "@/lib/go-proxy";
 
 export const runtime = "nodejs";
 
@@ -23,6 +24,8 @@ const VALID_DATASETS: Record<string, ExportDataset> = {
 };
 
 export async function GET(request: Request) {
+  if (goFlag("export-reports"))
+    return proxyGo(request, "export-reports", "/api/export");
   return withApiSession(request, async () => {
     const url = new URL(request.url);
     const rawDataset =
@@ -118,6 +121,8 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
+  if (goFlag("export-reports"))
+    return proxyGo(request, "export-reports", "/api/export");
   return withApiSession(request, async () => {
     let body: Record<string, unknown> = {};
     try {

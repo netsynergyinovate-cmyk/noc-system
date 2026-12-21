@@ -215,6 +215,19 @@ type Options struct {
 	// independen flag baca Batch 8.
 	MapCablesRoutesWrite MapCablesRoutesWriteStore
 	PetaRoutesWrite      PetaRoutesWriteStore
+	// ExportReports melayani export/reports/v1-export 6 +
+	// v1/data 1 (Batch 13). Kosong berarti rute itu tidak
+	// terdaftar; flag Next GO_EXPORT_REPORTS / GO_V1_DATA
+	// menentukan trafik publik, independen satu sama lain.
+	// v1/audit memakai Fase1 existing (flag GO_V1_AUDIT).
+	ExportReports ExportReportsStore
+	// ConfigStatus mengaktifkan GET /api/config/status
+	// (Batch 13, flag GO_CONFIG_STATUS). Tanpa DB: membaca
+	// env proses backend (compose whitelist app+backend).
+	ConfigStatus bool
+	// ConfigStatusEnv sumber env config/status; kosong =
+	// os.Getenv. Tes mengisinya agar canary redaksi tetap.
+	ConfigStatusEnv func(string) string
 	// MapRead melayani map baca 21 GET (Batch 8), PetaRead peta
 	// baca 6 GET (Batch 8). Kosong berarti rute grup itu tidak
 	// terdaftar; dua grup independen, flag Next GO_MAP_READ /
@@ -448,6 +461,31 @@ func NewHandler(opts Options) http.Handler {
 			registerPetaRoutesWrite(mux, opts)
 		} else if opts.Logger != nil {
 			opts.Logger.Warn("rute peta-routes-write Batch 12 tidak didaftarkan: guard kosong")
+		}
+	}
+	// Batch 13 Jalur A di mux induk: pola spesifik
+	// /api/v1/export|audit|data menang subtree dashboard
+	// bertiket /api/v1/ di bawah, auth guard sesi/api-key.
+	if opts.ExportReports != nil {
+		if opts.Guard != nil {
+			registerExportReports(mux, opts)
+			registerV1Data(mux, opts)
+		} else if opts.Logger != nil {
+			opts.Logger.Warn("rute export-reports/v1-data Batch 13 tidak didaftarkan: guard kosong")
+		}
+	}
+	if opts.Fase1 != nil {
+		if opts.Guard != nil {
+			registerV1Audit(mux, opts)
+		} else if opts.Logger != nil {
+			opts.Logger.Warn("rute v1-audit Batch 13 tidak didaftarkan: guard kosong")
+		}
+	}
+	if opts.ConfigStatus {
+		if opts.Guard != nil {
+			registerConfigStatus(mux, opts)
+		} else if opts.Logger != nil {
+			opts.Logger.Warn("rute config-status Batch 13 tidak didaftarkan: guard kosong")
 		}
 	}
 

@@ -26,6 +26,10 @@ export type GoGroup =
   | "peta-devices-write"
   | "map-cables-routes-write"
   | "peta-routes-write"
+  | "export-reports"
+  | "v1-audit"
+  | "v1-data"
+  | "config-status"
   | "billing-wa";
 
 // Nama flag env per grup (di Next saja; Go tidak membaca flag).
@@ -47,6 +51,10 @@ export const GO_GROUPS: Record<GoGroup, string> = {
   "peta-devices-write": "GO_PETA_DEVICES_WRITE",
   "map-cables-routes-write": "GO_MAP_CABLES_ROUTES_WRITE",
   "peta-routes-write": "GO_PETA_ROUTES_WRITE",
+  "export-reports": "GO_EXPORT_REPORTS",
+  "v1-audit": "GO_V1_AUDIT",
+  "v1-data": "GO_V1_DATA",
+  "config-status": "GO_CONFIG_STATUS",
   "map-read": "GO_MAP_READ",
   "peta-read": "GO_PETA_READ",
   "billing-wa": "GO_BILLING_WA",
@@ -84,6 +92,12 @@ export const GO_BODY_CAPS: Record<GoGroup, number> = {
   // tuple; cap 256 KiB tercatat (berlaku juga undo).
   "map-cables-routes-write": 1024 * 1024,
   "peta-routes-write": 256 * 1024,
+  // Batch 13 body POST export kecil (dataset/format/range);
+  // grup GET cap nominal pelengkap peta.
+  "export-reports": 16 * 1024,
+  "v1-audit": 16 * 1024,
+  "v1-data": 16 * 1024,
+  "config-status": 16 * 1024,
   // Batch 8 GET tanpa body (body dibuang proxy): cap nominal.
   "map-read": 16 * 1024,
   "peta-read": 16 * 1024,
@@ -138,6 +152,13 @@ export const GO_PROXY_TIMEOUTS_MS: Record<GoGroup, number> = {
   // Go ctx 25 detik.
   "map-cables-routes-write": 12_000,
   "peta-routes-write": 30_000,
+  // Batch 13 export full-scan proxy 30 detik/handler Go ctx
+  // 25 detik pola map-read; v1-audit/v1-data/config-status
+  // 12 detik pola infrastructure.
+  "export-reports": 30_000,
+  "v1-audit": 12_000,
+  "v1-data": 12_000,
+  "config-status": 12_000,
   // Batch 8 payload full-scan besar + GenieACS/MikroTik/seed VLAN:
   // proxy 30 detik, handler Go ctx 25 detik (Q tercatat).
   "map-read": 30_000,
@@ -272,6 +293,10 @@ export const GO_RESPONSE_HEADERS: readonly string[] = [
   "retry-after",
   "x-content-type-options",
   "content-disposition",
+  // Batch 13 unduhan export: tanpa ini header hilang
+  // diam-diam saat flag menyala.
+  "x-row-count",
+  "x-is-empty",
 ];
 
 function filterHeaders(

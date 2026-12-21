@@ -62,6 +62,14 @@ export function goFlag(group: GoGroup): boolean {
       return goFlagEnabled(process.env.GO_MAP_CABLES_ROUTES_WRITE);
     case "peta-routes-write":
       return goFlagEnabled(process.env.GO_PETA_ROUTES_WRITE);
+    case "export-reports":
+      return goFlagEnabled(process.env.GO_EXPORT_REPORTS);
+    case "v1-audit":
+      return goFlagEnabled(process.env.GO_V1_AUDIT);
+    case "v1-data":
+      return goFlagEnabled(process.env.GO_V1_DATA);
+    case "config-status":
+      return goFlagEnabled(process.env.GO_CONFIG_STATUS);
     case "map-read":
       return goFlagEnabled(process.env.GO_MAP_READ);
     case "peta-read":

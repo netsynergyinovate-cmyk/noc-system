@@ -5,6 +5,7 @@ import {
   readExternalDataset,
 } from "@/services/external-data.service";
 import { readExternalDataSchema } from "@/validators/api-keys";
+import { goFlag, proxyGo } from "@/lib/go-proxy";
 
 export const runtime = "nodejs";
 
@@ -12,6 +13,8 @@ export const runtime = "nodejs";
 // GET /api/v1/data                         -> daftar dataset
 // GET /api/v1/data?dataset=customers&limit=500&offset=0
 export function GET(request: Request) {
+  if (goFlag("v1-data"))
+    return proxyGo(request, "v1-data", "/api/v1/data");
   return withApiSession(request, async () => {
     const { dataset, limit, offset } = readExternalDataSchema.parse(
       Object.fromEntries(new URL(request.url).searchParams),

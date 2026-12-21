@@ -142,8 +142,14 @@ func (s *Service) AuditEntries(ctx context.Context, q AuditListQuery) []AuditEnt
 		beforeSec = *q.BeforeSec
 	}
 	// new Date(beforeSec*1000) tidak valid di luar ±8,64e15 ms; query
-	// legacy lalu gagal dan ditelan menjadi [].
-	if math.IsNaN(beforeSec) || math.Abs(beforeSec*1000) > 8.64e15 {
+	// legacy lalu gagal dan ditelan menjadi []. Tahun >= 10000 juga
+	// gagal di driver pg legacy (ISO bertahun 6 digit ditolak
+	// PostgreSQL) dan ditelan sama: before milidetik yang dikirim
+	// klien sebagai detik menghasilkan [] di legacy, bukan semua
+	// entri. Batas 253402300800 = 10000-01-01T00:00:00Z (gerbang
+	// korpus Batch 13).
+	if math.IsNaN(beforeSec) || math.Abs(beforeSec*1000) > 8.64e15 ||
+		beforeSec >= 253402300800 {
 		return []AuditEntry{}
 	}
 	before := time.UnixMilli(int64(beforeSec * 1000)).UTC()

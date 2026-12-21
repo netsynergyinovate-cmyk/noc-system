@@ -1,2 +1,19 @@
+import { GET as legacyGET, POST as legacyPOST } from "../export/route";
+import { goFlag, proxyGo } from "@/lib/go-proxy";
+
 export const runtime = "nodejs";
-export { GET, POST } from "../export/route";
+
+// Alias export: wrapper per file agar proxy Batch 13 memakai
+// path konstanta /api/reports sendiri (bukan /api/export);
+// flag mati = handler legacy bersama utuh.
+export async function GET(request: Request) {
+  if (goFlag("export-reports"))
+    return proxyGo(request, "export-reports", "/api/reports");
+  return legacyGET(request);
+}
+
+export async function POST(request: Request) {
+  if (goFlag("export-reports"))
+    return proxyGo(request, "export-reports", "/api/reports");
+  return legacyPOST(request);
+}

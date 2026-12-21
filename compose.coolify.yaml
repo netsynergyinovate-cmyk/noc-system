@@ -82,6 +82,12 @@ services:
       # wajib app+backend (app: proxy + collector Next mati;
       # backend: collector Go hidup). Jangan jadikan app-saja.
       GO_TRAFFIC_VLANS: ${GO_TRAFFIC_VLANS:-}
+      # Batch 15 diagnostics 4 flag app-saja kosong bawaan
+      # (backend tidak menerima flag; mesin Go existing).
+      GO_DIAGNOSTICS_READ: ${GO_DIAGNOSTICS_READ:-}
+      GO_DIAGNOSTICS_RUN: ${GO_DIAGNOSTICS_RUN:-}
+      GO_DIAGNOSTICS_ATTACH: ${GO_DIAGNOSTICS_ATTACH:-}
+      GO_DIAGNOSTICS_POLICY: ${GO_DIAGNOSTICS_POLICY:-}
       GO_MAP_READ: ${GO_MAP_READ:-}
       GO_PETA_READ: ${GO_PETA_READ:-}
       GO_BILLING_WA: ${GO_BILLING_WA:-}

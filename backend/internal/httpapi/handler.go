@@ -31,6 +31,7 @@ type DiagnosticsService interface {
 	Policy(ctx context.Context) (diagnostics.Policy, error)
 	UpdatePolicy(ctx context.Context, p diagnostics.Policy, updatedBy string) (diagnostics.Policy, error)
 	Attach(ctx context.Context, runID, alertID, userName string) (string, error)
+	FirewallRules(ctx context.Context, runID string) ([]diagnostics.FirewallRule, error)
 }
 
 // NetflowStatusSource adalah status kesehatan penerima NetFlow.
@@ -491,6 +492,17 @@ func NewHandler(opts Options) http.Handler {
 			registerTrafficVlans(mux, opts)
 		} else if opts.Logger != nil {
 			opts.Logger.Warn("rute traffic-vlans Batch 14 tidak didaftarkan: guard kosong")
+		}
+	}
+	// Batch 15 Jalur A diagnostics 6 di mux induk; mesin v1
+	// bertiket + auto di bawah tidak berubah. Diagnostics
+	// terisi tapi guard kosong = rute absen + warn (flag
+	// menyala = proxy 502 eksplisit, tanpa fallback).
+	if opts.Diagnostics != nil {
+		if opts.Guard != nil {
+			registerAnomaliesDiagnostics(mux, opts)
+		} else if opts.Logger != nil {
+			opts.Logger.Warn("rute diagnostics Batch 15 tidak didaftarkan: guard kosong")
 		}
 	}
 	if opts.ConfigStatus {

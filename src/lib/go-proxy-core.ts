@@ -31,6 +31,10 @@ export type GoGroup =
   | "v1-data"
   | "config-status"
   | "traffic-vlans"
+  | "diagnostics-read"
+  | "diagnostics-run"
+  | "diagnostics-attach"
+  | "diagnostics-policy"
   | "billing-wa";
 
 // Nama flag env per grup (di Next; pengecualian Batch 14
@@ -59,6 +63,12 @@ export const GO_GROUPS: Record<GoGroup, string> = {
   "config-status": "GO_CONFIG_STATUS",
   // Batch 14: flag juga dibaca backend (pemilik collector).
   "traffic-vlans": "GO_TRAFFIC_VLANS",
+  // Batch 15 diagnostics pecah 4 grup app-saja (Go tidak
+  // membaca flag; mesin existing sama di kedua keadaan).
+  "diagnostics-read": "GO_DIAGNOSTICS_READ",
+  "diagnostics-run": "GO_DIAGNOSTICS_RUN",
+  "diagnostics-attach": "GO_DIAGNOSTICS_ATTACH",
+  "diagnostics-policy": "GO_DIAGNOSTICS_POLICY",
   "map-read": "GO_MAP_READ",
   "peta-read": "GO_PETA_READ",
   "billing-wa": "GO_BILLING_WA",
@@ -104,6 +114,11 @@ export const GO_BODY_CAPS: Record<GoGroup, number> = {
   "config-status": 16 * 1024,
   // Batch 14 GET tanpa body: cap nominal pelengkap peta.
   "traffic-vlans": 16 * 1024,
+  // Batch 15 body sah <1 KiB; cap 16 KiB pola thresholds.
+  "diagnostics-read": 16 * 1024,
+  "diagnostics-run": 16 * 1024,
+  "diagnostics-attach": 16 * 1024,
+  "diagnostics-policy": 16 * 1024,
   // Batch 8 GET tanpa body (body dibuang proxy): cap nominal.
   "map-read": 16 * 1024,
   "peta-read": 16 * 1024,
@@ -168,6 +183,12 @@ export const GO_PROXY_TIMEOUTS_MS: Record<GoGroup, number> = {
   // Batch 14 handler menunggu MikroTik + tulis DB: proxy 30
   // detik/handler Go ctx 25 detik pola map-read.
   "traffic-vlans": 30_000,
+  // Batch 15 handler hanya DB + enqueue (run asinkron):
+  // proxy 12 detik/handler Go ctx 10 detik pola infrastructure.
+  "diagnostics-read": 12_000,
+  "diagnostics-run": 12_000,
+  "diagnostics-attach": 12_000,
+  "diagnostics-policy": 12_000,
   // Batch 8 payload full-scan besar + GenieACS/MikroTik/seed VLAN:
   // proxy 30 detik, handler Go ctx 25 detik (Q tercatat).
   "map-read": 30_000,

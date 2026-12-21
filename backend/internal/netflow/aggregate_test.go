@@ -107,10 +107,10 @@ func TestAggregatorStoreSendsOneBatch(t *testing.T) {
 	a := NewAggregator(fakeIndex{netip.MustParseAddr("172.16.0.9"): "c"}, db, time.Hour, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	a.store(context.Background(), []Row{{RouterID: "r1", CustomerID: "c", Direction: "up", SrcIP: "172.16.0.9", DstIP: "1.1.1.1", Port: 53, Proto: "UDP", Bytes: 9, Packets: 1, Flows: 1, Bucket: time.Now()}})
 	// DELETE bucket lama + INSERT snapshot: 2 panggilan.
-	if len(db.calls) != 2 || len(db.calls[1]) != 11 {
+	if len(db.calls) != 2 || len(db.calls[1]) != 12 {
 		t.Fatalf("Exec = %d panggilan", len(db.calls))
 	}
-	if got := db.calls[1][6].([]string)[0]; got != "UDP" {
+	if got := db.calls[1][7].([]string)[0]; got != "UDP" {
 		t.Errorf("protokol = %q", got)
 	}
 }

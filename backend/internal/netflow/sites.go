@@ -24,19 +24,19 @@ import (
 
 // SiteCategoryRecord total satu kategori situs/aplikasi.
 type SiteCategoryRecord struct {
-	Category  string `json:"category"`
-	Basis     string `json:"basis"`
-	Download  int64  `json:"download"`
-	Upload    int64  `json:"upload"`
-	Bytes     int64  `json:"bytes"`
+	Category string `json:"category"`
+	Basis    string `json:"basis"`
+	Download int64  `json:"download"`
+	Upload   int64  `json:"upload"`
+	Bytes    int64  `json:"bytes"`
 	// Sessions = jumlah flow (SUM flows sampel), bukan baris agregat;
 	// Flows alias eksplisitnya supaya label UI tidak menebak.
-	Sessions  int64  `json:"sessions"`
-	Flows     int64  `json:"flows"`
-	Packets   int64  `json:"packets"`
-	Customers int    `json:"customers"`
-	Peers     int    `json:"peers"`
-	LastSeen  int64  `json:"lastSeen"`
+	Sessions  int64 `json:"sessions"`
+	Flows     int64 `json:"flows"`
+	Packets   int64 `json:"packets"`
+	Customers int   `json:"customers"`
+	Peers     int   `json:"peers"`
+	LastSeen  int64 `json:"lastSeen"`
 }
 
 // CustomerSiteRecord satu baris pelanggan x kategori x IP lawan.
@@ -63,16 +63,16 @@ type CustomerSiteRecord struct {
 
 // SitesData hasil agregasi penuh satu rentang.
 type SitesData struct {
-	Range         string               `json:"range"`
-	TotalBytes    int64                `json:"totalBytes"`
-	Download      int64                `json:"download"`
-	Upload        int64                `json:"upload"`
-	TotalSessions int64                `json:"totalSessions"`
-	TotalFlows    int64                `json:"totalFlows"`
-	From          int64                `json:"from"`        // epoch awal rentang SQL
-	GeneratedAt   int64                `json:"generatedAt"` // epoch query dijalankan
-	Customers     int                  `json:"customers"`
-	GroupedRows   int                  `json:"groupedRows"`
+	Range         string `json:"range"`
+	TotalBytes    int64  `json:"totalBytes"`
+	Download      int64  `json:"download"`
+	Upload        int64  `json:"upload"`
+	TotalSessions int64  `json:"totalSessions"`
+	TotalFlows    int64  `json:"totalFlows"`
+	From          int64  `json:"from"`        // epoch awal rentang SQL
+	GeneratedAt   int64  `json:"generatedAt"` // epoch query dijalankan
+	Customers     int    `json:"customers"`
+	GroupedRows   int    `json:"groupedRows"`
 	// Mode per pelanggan (customer_id/customer_name terisi):
 	// CustomerSites = SEMUA baris peer pelanggan itu pada rentang
 	// (riwayat), LiveSites = semua baris peer pada bucket 5 menit
@@ -271,7 +271,7 @@ func (r *Reader) resolvePeerDomains(ctx context.Context, peers []string) map[str
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			d := lookupDomain(ctx, ip)
+			d := lookupDomainFn(ctx, ip)
 			mu.Lock()
 			domains[ip] = d
 			mu.Unlock()
@@ -335,6 +335,9 @@ var (
 		at     time.Time
 	}{}
 )
+
+// lookupDomainFn dapat diganti tes supaya deterministik tanpa DNS live.
+var lookupDomainFn = lookupDomain
 
 func lookupDomain(ctx context.Context, ip string) string {
 	ptrMu.Lock()
@@ -576,7 +579,6 @@ func (r *Reader) Sites(ctx context.Context, rangeStr string, routerID string, cu
 	sort.Slice(out.Categories, func(i, j int) bool {
 		return out.Categories[i].Bytes > out.Categories[j].Bytes
 	})
-
 
 	if perCustomer {
 		// Lengkap: semua baris peer riwayat + live, tanpa agregasi

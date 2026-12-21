@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 // fakeRows: pgx.Rows tiruan untuk Sites() tanpa database.
@@ -21,6 +22,7 @@ func (f *fakeRows) Err() error                                   { return nil }
 func (f *fakeRows) CommandTag() pgconn.CommandTag                { return pgconn.NewCommandTag("SELECT 1") }
 func (f *fakeRows) FieldDescriptions() []pgconn.FieldDescription { return nil }
 func (f *fakeRows) Conn() *pgx.Conn                              { return nil }
+func (f *fakeRows) TypeMap() *pgtype.Map                         { return nil }
 func (f *fakeRows) Values() ([]any, error)                       { return f.data[f.i-1], nil }
 func (f *fakeRows) RawValues() [][]byte                          { return nil }
 func (f *fakeRows) Next() bool {
@@ -63,17 +65,28 @@ func (f fakeReaderDB) Query(_ context.Context, sql string, _ ...any) (pgx.Rows, 
 }
 
 func containsLive(sql string) bool {
-	for i := 0; i+5 <= len(sql); i++ {
-		if sql[i:i+5] == "MAX(n" {
-			return true
+	return strings.Contains(sql, "MAX(ns2.captured_at)")
+}
+
+// stubPTR: domain deterministik tanpa DNS live.
+func stubPTR(t *testing.T) {
+	t.Helper()
+	orig := lookupDomainFn
+	lookupDomainFn = func(_ context.Context, ip string) string {
+		switch ip {
+		case "142.251.175.95", "142.251.175.96":
+			return "rr1.googlevideo.com"
+		case "57.144.9.54":
+			return "mmg.whatsapp.net"
 		}
+		return ""
 	}
-	return false
+	t.Cleanup(func() { lookupDomainFn = orig })
 }
 func (f fakeReaderDB) QueryRow(_ context.Context, _ string, _ ...any) pgx.Row { return nil }
 
-
 func TestSitesTotalsCustomersAndLainnyaDetail(t *testing.T) {
+	stubPTR(t)
 	// Baris hasil GROUP BY SQL: id, nama, pppoe, clientIP, peerIP,
 	// peerPort, protokol, download, upload, flows, packets, lastSeen.
 	rows := &fakeRows{data: [][]any{
@@ -161,8 +174,8 @@ func TestClassifySitePeer(t *testing.T) {
 	}
 }
 
-
 func TestSitesPerCustomerFullHistoryAndLive(t *testing.T) {
+	stubPTR(t)
 	history := [][]any{
 		{"cust-1", "PELANGGAN SATU", "satu", "172.16.0.2", "142.251.175.95", 443, "TCP", int64(900), int64(100), int64(9), int64(90), int64(2000)},
 		{"cust-1", "PELANGGAN SATU", "satu", "172.16.0.2", "142.251.175.96", 443, "TCP", int64(10), int64(1), int64(1), int64(2), int64(1000)},
@@ -213,7 +226,6 @@ func TestSitesPerCustomerFullHistoryAndLive(t *testing.T) {
 		t.Errorf("kategori=%d, mau 3 (YouTube/Lainnya/WhatsApp)", len(out.Categories))
 	}
 }
-
 
 func TestClassifySiteDomain(t *testing.T) {
 	cases := []struct {

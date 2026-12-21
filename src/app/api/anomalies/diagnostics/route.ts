@@ -5,11 +5,16 @@ import {
   type GoRun,
 } from "@/lib/diagnostics/go-backend";
 import { startDiagnosticSchema } from "@/validators/diagnostics";
+import { goFlag, proxyGo } from "@/lib/go-proxy";
 
 export const runtime = "nodejs";
 
 // UI hanya memanggil Go. Tidak ada analisis/DB diagnosa di Next.
 export function GET(request: Request) {
+  // Batch 15: flag menyala = Go Jalur A; gagal Go = 502
+  // eksplisit tanpa fallback legacy.
+  if (goFlag("diagnostics-read"))
+    return proxyGo(request, "diagnostics-read", "/api/anomalies/diagnostics");
   return withApiSession(request, async (session) => {
     const params = new URL(request.url).searchParams;
     const query = new URLSearchParams();
@@ -26,6 +31,8 @@ export function GET(request: Request) {
 }
 
 export function POST(request: Request) {
+  if (goFlag("diagnostics-run"))
+    return proxyGo(request, "diagnostics-run", "/api/anomalies/diagnostics");
   return withApiSession(request, async (session) => {
     const { customerId, complaintAt } = startDiagnosticSchema.parse(
       await readJson(request),

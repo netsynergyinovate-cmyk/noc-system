@@ -124,6 +124,11 @@ func (s *Service) List(ctx context.Context, customerID string, limit int) ([]Run
 
 func (s *Service) Policy(ctx context.Context) (Policy, error) { return s.store.Policy(ctx) }
 
+// FirewallRules passthrough query detail Batch 15 (store Go).
+func (s *Service) FirewallRules(ctx context.Context, runID string) ([]FirewallRule, error) {
+	return s.store.FirewallRules(ctx, runID)
+}
+
 func (s *Service) UpdatePolicy(ctx context.Context, p Policy, updatedBy string) (Policy, error) {
 	if p.DedupeMinutes < 1 || p.DedupeMinutes > 1440 {
 		return Policy{}, errors.New("dedupeMinutes harus 1–1440")

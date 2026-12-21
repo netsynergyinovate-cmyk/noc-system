@@ -258,6 +258,51 @@ func (s *Store) UpdatePolicy(ctx context.Context, p Policy, updatedBy string) (P
 	return s.Policy(ctx)
 }
 
+// FirewallRule adalah satu baris firewallRules detail diagnosa
+// (Batch 15: query join yang dulu di Next pindah ke store Go).
+// Tag JSON persis kolom legacy; matchedPackets int64 eksak
+// menggantikan number JS (selisih hanya >2^53, Q6 pola).
+type FirewallRule struct {
+	Table          string `json:"table"`
+	Chain          string `json:"chain"`
+	RuleIndex      int    `json:"ruleIndex"`
+	Action         string `json:"action"`
+	Scope          string `json:"scope"`
+	Summary        string `json:"summary"`
+	Comment        string `json:"comment"`
+	Disabled       bool   `json:"disabled"`
+	MatchedPackets int64  `json:"matchedPackets"`
+	IsStale        bool   `json:"isStale"`
+}
+
+// FirewallRules membaca rule hits semua snapshot run itu (join
+// persis Drizzle legacy). ORDER BY deterministik taken_at,
+// rule_index, id menggantikan urutan tak tentu legacy (Q6).
+func (s *Store) FirewallRules(ctx context.Context, runID string) ([]FirewallRule, error) {
+	rows, err := s.db.Query(ctx, `SELECT h."table", h.chain, h.rule_index,
+		h.action, h.scope, h.summary, h.comment, h.disabled,
+		h.matched_packets, h.is_stale
+		FROM firewall_rule_hits h
+		INNER JOIN firewall_snapshots snap ON snap.id = h.snapshot_id
+		WHERE snap.run_id = $1::uuid
+		ORDER BY snap.taken_at, h.rule_index, h.id`, runID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []FirewallRule{}
+	for rows.Next() {
+		var r FirewallRule
+		if err := rows.Scan(&r.Table, &r.Chain, &r.RuleIndex, &r.Action,
+			&r.Scope, &r.Summary, &r.Comment, &r.Disabled,
+			&r.MatchedPackets, &r.IsStale); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
 type FirewallRuleHit struct {
 	Table, Chain, RuleID, Action, Scope, Summary, Comment string
 	Index                                                 int

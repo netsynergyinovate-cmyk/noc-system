@@ -35,6 +35,10 @@ test("peta grup -> nama flag env + cap body", () => {
     "v1-data": "GO_V1_DATA",
     "config-status": "GO_CONFIG_STATUS",
     "traffic-vlans": "GO_TRAFFIC_VLANS",
+    "diagnostics-read": "GO_DIAGNOSTICS_READ",
+    "diagnostics-run": "GO_DIAGNOSTICS_RUN",
+    "diagnostics-attach": "GO_DIAGNOSTICS_ATTACH",
+    "diagnostics-policy": "GO_DIAGNOSTICS_POLICY",
     "map-read": "GO_MAP_READ",
     "peta-read": "GO_PETA_READ",
     "billing-wa": "GO_BILLING_WA",
@@ -1240,5 +1244,76 @@ test("route Batch 14 traffic/vlans: proxy + collector tunggal", () => {
     assert.ok(src.lastIndexOf("GO_TRAFFIC_VLANS:") > backendAt, compose);
     assert.ok(src.lastIndexOf("DATA_MODE:") > backendAt, compose);
     assert.equal(src.match(/^\s+DASHBOARD_DATA:/gm).length, 2, compose);
+  }
+});
+
+test("route Batch 15 diagnostics: 4 grup proxy sisipan", () => {
+  for (const group of [
+    "diagnostics-read",
+    "diagnostics-run",
+    "diagnostics-attach",
+    "diagnostics-policy",
+  ]) {
+    assert.equal(core.GO_BODY_CAPS[group], 16 * 1024, group);
+    assert.equal(core.GO_PROXY_TIMEOUTS_MS[group], 12_000, group);
+    assert.equal(core.GO_DELETE_BODY_GROUPS.has(group), false, group);
+    assert.deepEqual(core.goPayloadTooLargeBody(group), {
+      error: {
+        code: "PAYLOAD_TOO_LARGE",
+        message: "Body permintaan terlalu besar.",
+      },
+    });
+  }
+  const files = {
+    list: read("../src/app/api/anomalies/diagnostics/route.ts"),
+    detail: read("../src/app/api/anomalies/diagnostics/[runId]/route.ts"),
+    attach: read(
+      "../src/app/api/anomalies/diagnostics/[runId]/attach/route.ts",
+    ),
+    policy: read("../src/app/api/anomalies/diagnostics/policy/route.ts"),
+    compare: read("../src/app/api/anomalies/diagnostics/compare/route.ts"),
+  };
+  // Sisipan per method sebelum guard legacy; compare Batch 22
+  // tidak disisipi.
+  assert.equal(files.list.match(/goFlag\("diagnostics-read"\)/g).length, 1);
+  assert.equal(files.list.match(/goFlag\("diagnostics-run"\)/g).length, 1);
+  assert.ok(files.list.indexOf("goFlag(") < files.list.indexOf("return withApiSession"));
+  assert.equal(files.detail.match(/goFlag\("diagnostics-read"\)/g).length, 1);
+  assert.match(files.detail, /encodeGoPathSegment\(runId\)/);
+  assert.ok(files.detail.indexOf("goFlag(") < files.detail.indexOf("return withApiSession"));
+  assert.equal(files.attach.match(/goFlag\("diagnostics-attach"\)/g).length, 1);
+  assert.match(files.attach, /encodeGoPathSegment\(runId\)/);
+  assert.ok(files.attach.indexOf("goFlag(") < files.attach.indexOf("return withApiPermission"));
+  assert.equal(files.policy.match(/goFlag\("diagnostics-read"\)/g).length, 1);
+  assert.equal(files.policy.match(/goFlag\("diagnostics-policy"\)/g).length, 1);
+  assert.ok(files.policy.indexOf("goFlag(") < files.policy.indexOf("return withApiSession"));
+  assert.equal(files.compare.includes("goFlag("), false);
+  const proxy = read("../src/lib/go-proxy.ts");
+  for (const name of [
+    "GO_DIAGNOSTICS_READ",
+    "GO_DIAGNOSTICS_RUN",
+    "GO_DIAGNOSTICS_ATTACH",
+    "GO_DIAGNOSTICS_POLICY",
+  ])
+    assert.match(proxy, new RegExp(`process\\.env\\.${name}`), name);
+  // Redaksi log {runId} di proxy 502.
+  assert.ok(proxy.includes("/api/anomalies/diagnostics/{runId}"));
+  // Compose: 4 flag tepat 1 kemunculan kosong app-saja per file.
+  for (const compose of ["../compose.yaml", "../compose.coolify.yaml"]) {
+    const src = read(compose);
+    const backendAt = src.indexOf("\n  backend:");
+    for (const name of [
+      "GO_DIAGNOSTICS_READ",
+      "GO_DIAGNOSTICS_RUN",
+      "GO_DIAGNOSTICS_ATTACH",
+      "GO_DIAGNOSTICS_POLICY",
+    ]) {
+      assert.equal(
+        src.match(new RegExp(`${name}: \\$\\{${name}:-\\}`, "g")).length,
+        1,
+        `${compose} ${name}`,
+      );
+      assert.ok(src.indexOf(`${name}:`) < backendAt, `${compose} ${name} app-saja`);
+    }
   }
 });

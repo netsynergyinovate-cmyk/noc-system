@@ -9,11 +9,23 @@ import {
   type GoRun,
 } from "@/lib/diagnostics/go-backend";
 import { diagnosticRunIdSchema } from "@/validators/diagnostics";
+import { encodeGoPathSegment } from "@/lib/go-proxy-core";
+import { goFlag, proxyGo } from "@/lib/go-proxy";
 
 export const runtime = "nodejs";
 type Context = { params: Promise<{ runId: string }> };
 
-export function GET(request: Request, context: Context) {
+export async function GET(request: Request, context: Context) {
+  // Batch 15: flag menyala = Go Jalur A (query firewallRules
+  // pindah ke store Go); gagal = 502 tanpa fallback.
+  if (goFlag("diagnostics-read")) {
+    const { runId } = await context.params;
+    return proxyGo(
+      request,
+      "diagnostics-read",
+      `/api/anomalies/diagnostics/${encodeGoPathSegment(runId)}`,
+    );
+  }
   return withApiSession(request, async (session) => {
     const id = diagnosticRunIdSchema.parse((await context.params).runId);
     try {

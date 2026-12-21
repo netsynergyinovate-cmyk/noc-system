@@ -50,6 +50,39 @@ func (r *statusRecorder) Unwrap() http.ResponseWriter { return r.ResponseWriter 
 // potongan id (mis. username ber-%2F yang terdekode jadi "/") tidak
 // ikut tercatat sebagian.
 func logPath(path string) string {
+	// Batch 15: segmen {runId} diagnostics diredaksi (korelasi
+	// run/pelanggan), termasuk jalur legacy v1 existing
+	// (temuan drill gerbang: runId mentah di log v1); literal
+	// policy/compare/auto tetap informatif, suffix hanya
+	// attach yang dikenal. Log-saja, respons tidak berubah.
+	for _, spec := range []struct {
+		prefix   string
+		literals []string
+	}{
+		{"/api/anomalies/diagnostics/", []string{"policy", "compare"}},
+		{"/api/v1/diagnostics/", []string{"policy", "auto"}},
+	} {
+		rest, ok := strings.CutPrefix(path, spec.prefix)
+		if !ok || rest == "" {
+			continue
+		}
+		literal := false
+		for _, lit := range spec.literals {
+			if rest == lit {
+				literal = true
+			}
+		}
+		if literal {
+			continue
+		}
+		if _, suffix, has := strings.Cut(rest, "/"); has {
+			if strings.TrimSuffix(suffix, "/") == "attach" {
+				return spec.prefix + "{runId}/" + suffix
+			}
+			return spec.prefix + "{runId}"
+		}
+		return spec.prefix + "{runId}"
+	}
 	// Batch 12: segmen bersarang peta routes + undo diredaksi
 	// penuh; literal snap tetap informatif.
 	if rest, ok := strings.CutPrefix(path, "/api/peta/routes/"); ok &&

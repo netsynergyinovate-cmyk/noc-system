@@ -2,10 +2,18 @@ import { readJson, withApiPermission, withApiSession } from "@/lib/api";
 import { goDiagnostics } from "@/lib/diagnostics/go-backend";
 import type { DiagnosticPolicyDto } from "@/lib/diagnostics";
 import { diagnosticPolicySchema } from "@/validators/diagnostics";
+import { goFlag, proxyGo } from "@/lib/go-proxy";
 
 export const runtime = "nodejs";
 
 export function GET(request: Request) {
+  // Batch 15: GET policy grup read, PUT grup policy sendiri.
+  if (goFlag("diagnostics-read"))
+    return proxyGo(
+      request,
+      "diagnostics-read",
+      "/api/anomalies/diagnostics/policy",
+    );
   return withApiSession(request, async (session) => {
     const data = await goDiagnostics<DiagnosticPolicyDto>(
       session.user.id,
@@ -16,6 +24,12 @@ export function GET(request: Request) {
 }
 
 export function PUT(request: Request) {
+  if (goFlag("diagnostics-policy"))
+    return proxyGo(
+      request,
+      "diagnostics-policy",
+      "/api/anomalies/diagnostics/policy",
+    );
   return withApiPermission(
     request,
     { threshold: ["manage"] },

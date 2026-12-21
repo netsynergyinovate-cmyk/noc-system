@@ -72,6 +72,14 @@ export function goFlag(group: GoGroup): boolean {
       return goFlagEnabled(process.env.GO_CONFIG_STATUS);
     case "traffic-vlans":
       return goFlagEnabled(process.env.GO_TRAFFIC_VLANS);
+    case "diagnostics-read":
+      return goFlagEnabled(process.env.GO_DIAGNOSTICS_READ);
+    case "diagnostics-run":
+      return goFlagEnabled(process.env.GO_DIAGNOSTICS_RUN);
+    case "diagnostics-attach":
+      return goFlagEnabled(process.env.GO_DIAGNOSTICS_ATTACH);
+    case "diagnostics-policy":
+      return goFlagEnabled(process.env.GO_DIAGNOSTICS_POLICY);
     case "map-read":
       return goFlagEnabled(process.env.GO_MAP_READ);
     case "peta-read":
@@ -166,6 +174,15 @@ function backendUnreachable(
         "/api/peta/routes/{id}",
       )
       .replace(/^\/api\/peta\/undo\/[^/]+/, "/api/peta/undo/{id}");
+  } else if (
+    group === "diagnostics-read" ||
+    group === "diagnostics-attach"
+  ) {
+    // Batch 15: segmen {runId} diredaksi; literal policy tetap.
+    logPath = path.replace(
+      /^\/api\/anomalies\/diagnostics\/(?!policy(?:\/|$))[^/]+/,
+      "/api/anomalies/diagnostics/{runId}",
+    );
   }
   console.error(goProxyFailureLogLine(group, logPath, failure));
   return Response.json(goBackendUnreachableBody(), {

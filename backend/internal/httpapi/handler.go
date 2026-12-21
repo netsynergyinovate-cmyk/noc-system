@@ -3,6 +3,8 @@
 package httpapi
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"errors"
@@ -115,7 +117,7 @@ type Options struct {
 	// terdaftar: 404 generik.
 	OntWeb *OntWebAPI
 	// Cpe melayani operasi CPE TR-069 via GenieACS. Kosong berarti rute tidak terdaftar.
-	Cpe *CpeAPI
+	Cpe     *CpeAPI
 	Scanner *ScannerAPI
 	// Customers melayani data status langsung pelanggan dari GenieACS, MikroTik, dan OLT.
 	Customers *CustomersAPI
@@ -498,7 +500,7 @@ func NewHandler(opts Options) http.Handler {
 					writeJSON(w, http.StatusInternalServerError, errorResponse{Error: "internal_error"})
 					return
 				}
-				writeJSON(w, http.StatusOK, dataResponse[*netflow.SitesData]{Data: res})
+				writeJSONGzip(w, r, http.StatusOK, dataResponse[*netflow.SitesData]{Data: res})
 			}))
 		}
 		if opts.Netflow != nil {
@@ -649,4 +651,29 @@ func writeJSON(w http.ResponseWriter, status int, body any) {
 	w.WriteHeader(status)
 	// Error saat menulis berarti klien sudah pergi; tidak ada yang bisa diperbaiki.
 	_ = json.NewEncoder(w).Encode(body)
+}
+
+// writeJSONGzip untuk payload besar (Situs 24 jam ±3,9 MB mentah):
+// gzip memangkas transfer ±85% supaya frontend tidak menunggu/
+// jatuh ke cadangan. Klien tanpa Accept-Encoding gzip tetap JSON biasa.
+func writeJSONGzip(w http.ResponseWriter, r *http.Request, status int, body any) {
+	raw, err := json.Marshal(body)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, errorResponse{Error: "internal_error"})
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	if len(raw) > 4096 && strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+		var buf bytes.Buffer
+		gz, _ := gzip.NewWriterLevel(&buf, gzip.BestSpeed)
+		_, _ = gz.Write(raw)
+		_ = gz.Close()
+		w.Header().Set("Content-Encoding", "gzip")
+		w.Header().Set("Vary", "Accept-Encoding")
+		w.WriteHeader(status)
+		_, _ = w.Write(buf.Bytes())
+		return
+	}
+	w.WriteHeader(status)
+	_, _ = w.Write(raw)
 }

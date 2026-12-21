@@ -54,9 +54,10 @@ func mapContext(r *http.Request) (context.Context, context.CancelFunc) {
 }
 
 // drawingWriteRegistered (Batch 9) + locationWriteRegistered
-// (Batch 10) + infraWriteRegistered (Batch 11): stub path sama
+// (Batch 10) + infraWriteRegistered (Batch 11) +
+// cablesRoutesWriteRegistered (Batch 12): stub path sama
 // Allow gabungan GET baca + mutasi tulis.
-func registerMapRead(mux *http.ServeMux, opts Options, drawingWriteRegistered, locationWriteRegistered, infraWriteRegistered bool) {
+func registerMapRead(mux *http.ServeMux, opts Options, drawingWriteRegistered, locationWriteRegistered, infraWriteRegistered, cablesRoutesWriteRegistered bool) {
 	api := &mapReadAPI{store: opts.MapRead, logger: batch2Logger(opts)}
 	guard := opts.Guard
 	session := func(h http.HandlerFunc) http.Handler {
@@ -96,16 +97,22 @@ func registerMapRead(mux *http.ServeMux, opts Options, drawingWriteRegistered, l
 		}
 	}
 	for _, path := range []string{
-		"/api/map/cables", "/api/map/cables/zoom", "/api/map/config",
+		"/api/map/cables/zoom", "/api/map/config",
 		"/api/map/customers",
 		"/api/map/data-source",
 		"/api/map/layers",
 		"/api/map/legend", "/api/map/markers", "/api/map/network",
-		"/api/map/routes", "/api/map/routes/{id}/tail",
+		"/api/map/routes/{id}/tail",
 		"/api/map/unified",
 	} {
 		mux.Handle(path, methodNotAllowed("GET, HEAD"))
 	}
+	allowCablesRoutes := "GET, HEAD"
+	if cablesRoutesWriteRegistered {
+		allowCablesRoutes = "GET, HEAD, POST"
+	}
+	mux.Handle("/api/map/cables", methodNotAllowed(allowCablesRoutes))
+	mux.Handle("/api/map/routes", methodNotAllowed(allowCablesRoutes))
 	allowInfra := "GET, HEAD"
 	allowInfraID := "GET, HEAD"
 	allowInfraLocation := "GET, HEAD"

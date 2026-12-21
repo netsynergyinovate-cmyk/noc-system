@@ -3,10 +3,14 @@ import { MapDataAdapter } from "@/services/map/adapter";
 import { ClassifiedCentralApiError } from "@/services/map/types";
 import { geometryBodySchema } from "../schema";
 
+import { goFlag, proxyGo } from "@/lib/go-proxy";
+
 export const runtime = "nodejs";
 
 // Pratinjau snapping + panjang; tidak menyimpan apa pun
 export function POST(request: Request) {
+  if (goFlag("peta-routes-write"))
+    return proxyGo(request, "peta-routes-write", "/api/peta/routes/snap");
   return withApiPermission(request, { map: ["manage"] }, async () => {
     const { geometry } = geometryBodySchema.parse(await readJson(request));
 

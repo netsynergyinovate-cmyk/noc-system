@@ -24,6 +24,8 @@ export type GoGroup =
   | "peta-location-write"
   | "map-infrastructure-write"
   | "peta-devices-write"
+  | "map-cables-routes-write"
+  | "peta-routes-write"
   | "billing-wa";
 
 // Nama flag env per grup (di Next saja; Go tidak membaca flag).
@@ -43,6 +45,8 @@ export const GO_GROUPS: Record<GoGroup, string> = {
   "peta-location-write": "GO_PETA_LOCATION_WRITE",
   "map-infrastructure-write": "GO_MAP_INFRASTRUCTURE_WRITE",
   "peta-devices-write": "GO_PETA_DEVICES_WRITE",
+  "map-cables-routes-write": "GO_MAP_CABLES_ROUTES_WRITE",
+  "peta-routes-write": "GO_PETA_ROUTES_WRITE",
   "map-read": "GO_MAP_READ",
   "peta-read": "GO_PETA_READ",
   "billing-wa": "GO_BILLING_WA",
@@ -75,6 +79,11 @@ export const GO_BODY_CAPS: Record<GoGroup, number> = {
   // 256 KiB tercatat.
   "map-infrastructure-write": 256 * 1024,
   "peta-devices-write": 256 * 1024,
+  // Batch 12 map polyline/waypoints tanpa batas legacy; cap
+  // 1 MiB pola drawing tercatat. Peta geometry maks 2000
+  // tuple; cap 256 KiB tercatat (berlaku juga undo).
+  "map-cables-routes-write": 1024 * 1024,
+  "peta-routes-write": 256 * 1024,
   // Batch 8 GET tanpa body (body dibuang proxy): cap nominal.
   "map-read": 16 * 1024,
   "peta-read": 16 * 1024,
@@ -124,6 +133,11 @@ export const GO_PROXY_TIMEOUTS_MS: Record<GoGroup, number> = {
   // Go ctx 25 detik.
   "map-infrastructure-write": 12_000,
   "peta-devices-write": 30_000,
+  // Batch 12 map pola infrastructure 12 detik; peta
+  // getMapData full-scan + snap OSRM: proxy 30 detik, handler
+  // Go ctx 25 detik.
+  "map-cables-routes-write": 12_000,
+  "peta-routes-write": 30_000,
   // Batch 8 payload full-scan besar + GenieACS/MikroTik/seed VLAN:
   // proxy 30 detik, handler Go ctx 25 detik (Q tercatat).
   "map-read": 30_000,
@@ -319,7 +333,11 @@ export function goPayloadTooLargeBody(
   | { error: string }
   | { ok: false; error: string } {
   if (group === "tutorial") return { error: "Payload terlalu besar" };
-  if (group === "map-drawing-write" || group === "map-location-write")
+  if (
+    group === "map-drawing-write" ||
+    group === "map-location-write" ||
+    group === "map-cables-routes-write"
+  )
     return { ok: false, error: "Body permintaan terlalu besar." };
   return {
     error: {

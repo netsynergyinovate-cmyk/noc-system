@@ -58,6 +58,10 @@ export function goFlag(group: GoGroup): boolean {
       return goFlagEnabled(process.env.GO_MAP_INFRASTRUCTURE_WRITE);
     case "peta-devices-write":
       return goFlagEnabled(process.env.GO_PETA_DEVICES_WRITE);
+    case "map-cables-routes-write":
+      return goFlagEnabled(process.env.GO_MAP_CABLES_ROUTES_WRITE);
+    case "peta-routes-write":
+      return goFlagEnabled(process.env.GO_PETA_ROUTES_WRITE);
     case "map-read":
       return goFlagEnabled(process.env.GO_MAP_READ);
     case "peta-read":
@@ -127,6 +131,31 @@ function backendUnreachable(
       /^\/api\/peta\/devices\/[^/]+/,
       "/api/peta/devices/{id}",
     );
+  } else if (group === "map-cables-routes-write") {
+    // Id kabel teks bebas diredaksi; literal waypoints/connect
+    // tetap informatif.
+    logPath = path
+      .replace(
+        /^\/api\/map\/cables\/(?!waypoints(?:\/|$))[^/]+/,
+        "/api/map/cables/{id}",
+      )
+      .replace(
+        /^\/api\/map\/routes\/(?!connect(?:\/|$))[^/]+/,
+        "/api/map/routes/{id}",
+      );
+  } else if (group === "peta-routes-write") {
+    // Literal snap jangan teredaksi jadi {id}; segmen bersarang
+    // diredaksi penuh.
+    logPath = path
+      .replace(
+        /^\/api\/peta\/routes\/(?!snap(?:\/|$))[^/]+\/segments\/[^/]+/,
+        "/api/peta/routes/{id}/segments/{segmentId}",
+      )
+      .replace(
+        /^\/api\/peta\/routes\/(?!snap(?:\/|$))[^/]+/,
+        "/api/peta/routes/{id}",
+      )
+      .replace(/^\/api\/peta\/undo\/[^/]+/, "/api/peta/undo/{id}");
   }
   console.error(goProxyFailureLogLine(group, logPath, failure));
   return Response.json(goBackendUnreachableBody(), {

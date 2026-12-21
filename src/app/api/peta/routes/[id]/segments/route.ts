@@ -4,6 +4,9 @@ import { ClassifiedCentralApiError } from "@/services/map/types";
 import { z } from "zod";
 import { geometrySchema } from "../../schema";
 
+import { goFlag, proxyGo } from "@/lib/go-proxy";
+import { encodeGoTextPathSegment } from "@/lib/go-proxy-core";
+
 export const runtime = "nodejs";
 
 const idSchema = z.string().min(1, "ID rute wajib diisi");
@@ -18,10 +21,16 @@ const createSegmentSchema = z
   // strict: length_m, sequence, dan jejak snapping dari klien ditolak, bukan diabaikan
   .strict();
 
-export function POST(
+export async function POST(
   request: Request,
   props: { params: Promise<{ id: string }> },
 ) {
+  if (goFlag("peta-routes-write"))
+    return proxyGo(
+      request,
+      "peta-routes-write",
+      `/api/peta/routes/${encodeGoTextPathSegment((await props.params).id)}/segments`,
+    );
   return withApiPermission(request, { map: ["manage"] }, async () => {
     const params = await props.params;
     const id = idSchema.parse(params.id);

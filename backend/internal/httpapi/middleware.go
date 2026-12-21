@@ -50,6 +50,25 @@ func (r *statusRecorder) Unwrap() http.ResponseWriter { return r.ResponseWriter 
 // potongan id (mis. username ber-%2F yang terdekode jadi "/") tidak
 // ikut tercatat sebagian.
 func logPath(path string) string {
+	// Batch 12: segmen bersarang peta routes + undo diredaksi
+	// penuh; literal snap tetap informatif.
+	if rest, ok := strings.CutPrefix(path, "/api/peta/routes/"); ok &&
+		rest != "" && rest != "snap" {
+		if _, suffix, has := strings.Cut(rest, "/"); has {
+			if suffix == "segments" || suffix == "segments/" {
+				return "/api/peta/routes/{id}/segments"
+			}
+			if strings.HasPrefix(suffix, "segments/") {
+				return "/api/peta/routes/{id}/segments/{segmentId}"
+			}
+			return "/api/peta/routes/{id}"
+		}
+		return "/api/peta/routes/{id}"
+	}
+	if rest, ok := strings.CutPrefix(path, "/api/peta/undo/"); ok &&
+		rest != "" {
+		return "/api/peta/undo/{id}"
+	}
 	// Batch 8: segmen {id} map/peta (PPPoE/nama perangkat PII)
 	// diredaksi; suffix hanya subrute dikenal, query tidak dilog.
 	for _, spec := range []struct {
@@ -61,7 +80,8 @@ func logPath(path string) string {
 			[]string{"location"}},
 		{"/api/map/drawing-layers/", nil, nil},
 		{"/api/map/infrastructure/", nil, []string{"location", "parent"}},
-		{"/api/map/routes/", nil, []string{"tail"}},
+		{"/api/map/cables/", []string{"waypoints", "zoom"}, nil},
+		{"/api/map/routes/", []string{"connect"}, []string{"tail"}},
 		{"/api/peta/customers/", nil, []string{"detail", "traffic"}},
 		{"/api/peta/devices/", nil, []string{"olt", "location", "parent", "port"}},
 		// Batch 9: UUID layer peta diredaksi seperti id drawing.

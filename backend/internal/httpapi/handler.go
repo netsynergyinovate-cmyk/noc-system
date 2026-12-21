@@ -207,6 +207,14 @@ type Options struct {
 	// flag baca Batch 8.
 	MapInfrastructureWrite MapInfrastructureWriteStore
 	PetaDevicesWrite       PetaDevicesWriteStore
+	// MapCablesRoutesWrite melayani map cables/routes mutasi 6
+	// (Batch 12), PetaRoutesWrite peta routes/segments/snap/
+	// undo mutasi 6 (Batch 12). Kosong berarti rute grup itu
+	// tidak terdaftar; flag Next GO_MAP_CABLES_ROUTES_WRITE /
+	// GO_PETA_ROUTES_WRITE menentukan trafik publik,
+	// independen flag baca Batch 8.
+	MapCablesRoutesWrite MapCablesRoutesWriteStore
+	PetaRoutesWrite      PetaRoutesWriteStore
 	// MapRead melayani map baca 21 GET (Batch 8), PetaRead peta
 	// baca 6 GET (Batch 8). Kosong berarti rute grup itu tidak
 	// terdaftar; dua grup independen, flag Next GO_MAP_READ /
@@ -363,6 +371,7 @@ func NewHandler(opts Options) http.Handler {
 	petaWriteRegistered := opts.PetaLayersWrite != nil && opts.Guard != nil
 	locationWriteRegistered := opts.MapLocationWrite != nil && opts.Guard != nil
 	infraWriteRegistered := opts.MapInfrastructureWrite != nil && opts.Guard != nil
+	cablesRoutesWriteRegistered := opts.MapCablesRoutesWrite != nil && opts.Guard != nil
 	if opts.MapDrawingWrite != nil {
 		if opts.Guard != nil {
 			registerMapDrawingWrite(mux, opts, mapReadRegistered)
@@ -380,7 +389,7 @@ func NewHandler(opts Options) http.Handler {
 
 	if opts.MapRead != nil {
 		if opts.Guard != nil {
-			registerMapRead(mux, opts, drawingWriteRegistered, locationWriteRegistered, infraWriteRegistered)
+			registerMapRead(mux, opts, drawingWriteRegistered, locationWriteRegistered, infraWriteRegistered, cablesRoutesWriteRegistered)
 		} else if opts.Logger != nil {
 			opts.Logger.Warn("rute map-read Batch 8 tidak didaftarkan: guard kosong")
 		}
@@ -425,6 +434,20 @@ func NewHandler(opts Options) http.Handler {
 			registerPetaDevicesWrite(mux, opts)
 		} else if opts.Logger != nil {
 			opts.Logger.Warn("rute peta-devices-write Batch 11 tidak didaftarkan: guard kosong")
+		}
+	}
+	if opts.MapCablesRoutesWrite != nil {
+		if opts.Guard != nil {
+			registerMapCablesRoutesWrite(mux, opts, mapReadRegistered)
+		} else if opts.Logger != nil {
+			opts.Logger.Warn("rute map-cables-routes-write Batch 12 tidak didaftarkan: guard kosong")
+		}
+	}
+	if opts.PetaRoutesWrite != nil {
+		if opts.Guard != nil {
+			registerPetaRoutesWrite(mux, opts)
+		} else if opts.Logger != nil {
+			opts.Logger.Warn("rute peta-routes-write Batch 12 tidak didaftarkan: guard kosong")
 		}
 	}
 

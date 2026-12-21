@@ -22,7 +22,7 @@ export interface WhatsappLogFilter {
   severity: "critical" | "warning" | "all";
   query: string;
   /** Tanpa nilai = "all". */
-  timeRange?: "all" | "1h" | "24h" | "7d";
+  timeRange?: "all" | "1h" | "6h" | "24h" | "7d";
 }
 
 export interface WhatsappLogSummary {
@@ -207,6 +207,7 @@ export const loadWhatsappLogs = logStore.load;
 
 export const WA_TIME_RANGE_SECONDS = {
   "1h": 3600,
+  "6h": 21600,
   "24h": 86400,
   "7d": 604800,
 } as const;
@@ -251,7 +252,7 @@ export function filterWhatsappLogs(
 export interface WhatsappLogFacetCounts {
   status: Record<WaDeliveryStatus | "all", number>;
   severity: Record<"critical" | "warning" | "all", number>;
-  timeRange: Record<"all" | "1h" | "24h" | "7d", number>;
+  timeRange: Record<"all" | "1h" | "6h" | "24h" | "7d", number>;
 }
 
 /** Jumlah baris bila opsi dipilih, dengan dimensi filter lain tetap berlaku. */
@@ -280,6 +281,7 @@ export function getWhatsappLogFacetCounts(
     timeRange: {
       all: count({ timeRange: "all" }),
       "1h": count({ timeRange: "1h" }),
+      "6h": count({ timeRange: "6h" }),
       "24h": count({ timeRange: "24h" }),
       "7d": count({ timeRange: "7d" }),
     },

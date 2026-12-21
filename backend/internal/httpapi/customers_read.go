@@ -880,7 +880,7 @@ func validateIDRange(r *http.Request, ranges []string) (string, string, []valida
 
 func (api *customersReadAPI) traffic(w http.ResponseWriter, r *http.Request) {
 	id, rangeID, details := validateIDRange(r,
-		[]string{"live", "24h", "3d", "7d", "30d", "90d"})
+		[]string{"live", "1h", "6h", "24h", "3d", "7d", "30d", "90d"})
 	if len(details) > 0 {
 		writeCustomersValidation(w, details)
 		return
@@ -1034,7 +1034,7 @@ func parseBpsPair(v string) (up, down int64) {
 
 func (api *customersReadAPI) evidence(w http.ResponseWriter, r *http.Request) {
 	id, rangeID, details := validateIDRange(r,
-		[]string{"24h", "3d", "7d", "30d", "90d"})
+		[]string{"1h", "6h", "24h", "3d", "7d", "30d", "90d"})
 	if len(details) > 0 {
 		writeCustomersValidation(w, details)
 		return

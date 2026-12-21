@@ -15,7 +15,7 @@ import { TrafficChart, type HistoryWindow } from "./traffic-chart";
 import { formatBitrate, formatBytes } from "@/lib/dashboard/routers";
 import type { TrafficRangeId } from "@/lib/dashboard/ranges";
 
-type Range = "live" | "24h" | "3d" | "7d" | "30d" | "90d";
+type Range = "live" | "1h" | "6h" | "24h" | "3d" | "7d" | "30d" | "90d";
 // chart: rangeId TrafficChart yang format sumbu waktunya cocok.
 const RANGES: {
   id: Range;
@@ -24,6 +24,8 @@ const RANGES: {
   seconds: number;
 }[] = [
   { id: "live", label: "5 menit", chart: "1h", seconds: 300 },
+  { id: "1h", label: "1 jam", chart: "1h", seconds: 3600 },
+  { id: "6h", label: "6 jam", chart: "6h", seconds: 6 * 3600 },
   { id: "24h", label: "1 hari", chart: "24h", seconds: 86400 },
   { id: "3d", label: "3 hari", chart: "7d", seconds: 3 * 86400 },
   { id: "7d", label: "7 hari", chart: "7d", seconds: 7 * 86400 },

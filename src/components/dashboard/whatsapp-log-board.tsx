@@ -229,6 +229,9 @@ export function WhatsappLogBoard() {
             <option value="1h">
               1 Jam Terakhir ({facets.timeRange["1h"]})
             </option>
+            <option value="6h">
+              6 Jam Terakhir ({facets.timeRange["6h"]})
+            </option>
             <option value="24h">
               24 Jam Terakhir ({facets.timeRange["24h"]})
             </option>

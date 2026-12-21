@@ -4,6 +4,8 @@
 // epoch (UTC); pengelompokan hari/jam memakai WIB (UTC+7, tanpa DST).
 
 export const evidenceRanges = [
+  { id: "1h", label: "1 jam", seconds: 3600 },
+  { id: "6h", label: "6 jam", seconds: 6 * 3600 },
   { id: "24h", label: "1 hari", seconds: 24 * 3600 },
   { id: "3d", label: "3 hari", seconds: 3 * 24 * 3600 },
   { id: "7d", label: "7 hari", seconds: 7 * 24 * 3600 },

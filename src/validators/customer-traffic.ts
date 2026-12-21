@@ -4,6 +4,8 @@ import { z } from "zod";
 // dari customer_traffic_samples.
 export const customerTrafficRangeSchema = z.enum([
   "live",
+  "1h",
+  "6h",
   "24h",
   "3d",
   "7d",

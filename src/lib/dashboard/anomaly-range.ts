@@ -1,6 +1,6 @@
 // Periode yang bisa dipilih di halaman Deteksi Anomali. Mengatur seberapa jauh
 // riwayat dimuat dari database; yang masih aktif selalu ikut.
-export type AnomalyRange = "today" | "7d" | "30d" | "all";
+export type AnomalyRange = "1h" | "6h" | "today" | "24h" | "7d" | "30d" | "all";
 
 export interface AnomalyRangeInfo {
   value: AnomalyRange;
@@ -16,11 +16,32 @@ export interface AnomalyRangeInfo {
 
 export const anomalyRanges: readonly AnomalyRangeInfo[] = [
   {
+    value: "1h",
+    tab: "1 jam",
+    label: "1 jam terakhir",
+    phrase: "dalam 1 jam terakhir",
+    short: "1 jam",
+  },
+  {
+    value: "6h",
+    tab: "6 jam",
+    label: "6 jam terakhir",
+    phrase: "dalam 6 jam terakhir",
+    short: "6 jam",
+  },
+  {
     value: "today",
     tab: "Hari ini",
     label: "Hari ini",
     phrase: "hari ini",
     short: "Hari ini",
+  },
+  {
+    value: "24h",
+    tab: "1 hari",
+    label: "24 jam terakhir",
+    phrase: "dalam 24 jam terakhir",
+    short: "1 hari",
   },
   {
     value: "7d",
@@ -48,7 +69,7 @@ export const anomalyRanges: readonly AnomalyRangeInfo[] = [
 export const defaultAnomalyRange: AnomalyRange = "7d";
 
 export function anomalyRangeInfo(range: AnomalyRange): AnomalyRangeInfo {
-  return anomalyRanges.find((item) => item.value === range) ?? anomalyRanges[1];
+  return anomalyRanges.find((item) => item.value === range) ?? anomalyRanges[4];
 }
 
 // Detik epoch awal periode, atau null untuk "semua". "Hari ini" dimulai tengah
@@ -58,6 +79,12 @@ export function anomalyRangeStart(
   nowSec: number,
 ): number | null {
   switch (range) {
+    case "1h":
+      return nowSec - 3_600;
+    case "6h":
+      return nowSec - 6 * 3_600;
+    case "24h":
+      return nowSec - 86_400;
     case "today": {
       const midnight = new Date(nowSec * 1000);
       midnight.setHours(0, 0, 0, 0);

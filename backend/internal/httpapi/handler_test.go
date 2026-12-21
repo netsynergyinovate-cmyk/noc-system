@@ -272,6 +272,9 @@ func TestNetflowQueryEndpointsAcceptAllowedParams(t *testing.T) {
 		{"/api/v1/netflow/sites?range=24h", http.StatusOK},
 		{"/api/v1/netflow/sites?range=24h&customer_id=cust-1", http.StatusOK},
 		{"/api/v1/netflow/sites?range=24h&customer_name=PELANGGAN%20SATU", http.StatusOK},
+		{"/api/v1/netflow/sites?range=1h", http.StatusOK},
+		{"/api/v1/netflow/sites?range=6h", http.StatusOK},
+		{"/api/v1/netflow/sites?range=7d&customer_id=cust-1", http.StatusOK},
 	}
 
 	for _, tc := range cases {

@@ -394,7 +394,8 @@ interface GoSitesData { range: string; totalBytes: number; download: number; upl
 function sitePeerLabel(c: GoCustomerSite): string {
   if (c.peerIp === "0.0.0.0") return "Sisa lawan lama di luar Top 10 (IP tidak dirinci)";
   if (c.domain) return `PTR ${c.domain} · ${c.peerIp}:${c.peerPort}`;
-  if (c.category === "Lainnya") return `Belum terpetakan · ${c.peerIp}:${c.peerPort} · ${c.app}`;
+  if (c.category === "Lainnya") return `Belum terbaca · ${c.peerIp}:${c.peerPort} · ${c.app}`;
+  if (c.category === "CDN Cache") return `CDN belum terbaca · ${c.peerIp}:${c.peerPort}`;
   return `${c.peerIp}:${c.peerPort}`;
 }
 

@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // Agregasi Situs/Aplikasi dari SQL penuh rentang terpilih.
@@ -156,6 +158,141 @@ func ClassifySitePeer(peerIP string, peerPort int, app string) (string, string) 
 		return "WhatsApp", "port STUN 3478 (panggilan WhatsApp/WebRTC, perkiraan)"
 	}
 	return "Lainnya", fmt.Sprintf("IP tujuan %s:%d belum dikenal", peerIP, peerPort)
+}
+
+// ClassifySiteDomain memetakan domain PTR asli ke kategori aplikasi
+// sebenarnya bila domainnya membuktikan (googlevideo=YouTube,
+// tiktokcdn=TikTok, fbcdn=Facebook, dst). Domain CDN generik
+// (akamai/cloudfront/fastly/1e100.net) tidak dikarang jadi aplikasi:
+// kategori prefix dipertahankan, labelnya domain asli itu.
+func ClassifySiteDomain(domain string) (string, bool) {
+	d := strings.ToLower(domain)
+	for _, e := range []struct {
+		keys     []string
+		category string
+	}{
+		{[]string{"googlevideo", "youtube", "ytimg"}, "YouTube"},
+		{[]string{"tiktok", "bytedance", "musical.ly", "ibytedtos", "byteoversea"}, "TikTok"},
+		{[]string{"whatsapp"}, "WhatsApp"},
+		{[]string{"instagram"}, "Instagram"},
+		{[]string{"facebook", "fbcdn", "fbsbx"}, "Facebook"},
+		{[]string{"telegram", "t.me"}, "Telegram"},
+		{[]string{"twitter", "twimg"}, "X"},
+		{[]string{"discord"}, "Discord"},
+		{[]string{"snapchat"}, "Snapchat"},
+		{[]string{"threads"}, "Threads"},
+		{[]string{"netflix", "nflx"}, "Streaming"},
+		{[]string{"spotify"}, "Streaming"},
+		{[]string{"steam", "valve"}, "Gaming"},
+		{[]string{"roblox"}, "Gaming"},
+	} {
+		for _, k := range e.keys {
+			if strings.Contains(d, k) {
+				return e.category, true
+			}
+		}
+	}
+	return "", false
+}
+
+// Domain PTR hasil resolusi disimpan persisten di PostgreSQL
+// (netflow_peer_domains) supaya tidak hilang restart/deploy dan
+// ikut sinkron ori/backup bersama database. Tabel dibuat bila
+// belum ada; kegagalan DDL tidak menggagalkan endpoint (jatuh ke
+// cache memori), data sampel tidak disentuh.
+var (
+	peerDomainMu    sync.Mutex
+	peerDomainReady bool
+)
+
+type peerDomainExecer interface {
+	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+}
+
+func (r *Reader) ensurePeerDomainTable(ctx context.Context) bool {
+	peerDomainMu.Lock()
+	defer peerDomainMu.Unlock()
+	if peerDomainReady {
+		return true
+	}
+	ex, ok := r.db.(peerDomainExecer)
+	if !ok {
+		return false
+	}
+	if _, err := ex.Exec(ctx, `CREATE TABLE IF NOT EXISTS netflow_peer_domains (
+		peer_ip text PRIMARY KEY,
+		domain text NOT NULL DEFAULT '',
+		resolved_at timestamptz NOT NULL DEFAULT now()
+	)`); err != nil {
+		return false
+	}
+	peerDomainReady = true
+	return true
+}
+
+// resolvePeerDomains: cache database dulu (segar <6 jam), sisanya
+// PTR paralel lalu disimpan ke database (termasuk hasil kosong,
+// supaya tidak di-lookup berulang; segar ulang sesudah 6 jam).
+func (r *Reader) resolvePeerDomains(ctx context.Context, peers []string) map[string]string {
+	domains := make(map[string]string, len(peers))
+	if len(peers) == 0 {
+		return domains
+	}
+	dbOK := r.ensurePeerDomainTable(ctx)
+	if dbOK {
+		if rows, err := r.db.Query(ctx,
+			`SELECT peer_ip, domain FROM netflow_peer_domains
+			 WHERE peer_ip = ANY($1) AND resolved_at > now() - interval '6 hours'`,
+			peers); err == nil {
+			for rows.Next() {
+				var ip, d string
+				if err := rows.Scan(&ip, &d); err == nil {
+					domains[ip] = d
+				}
+			}
+			rows.Close()
+		}
+	}
+	missing := []string{}
+	for _, p := range peers {
+		if _, ok := domains[p]; !ok {
+			missing = append(missing, p)
+		}
+	}
+	if len(missing) == 0 {
+		return domains
+	}
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, 64)
+	for _, p := range missing {
+		wg.Add(1)
+		go func(ip string) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			d := lookupDomain(ctx, ip)
+			mu.Lock()
+			domains[ip] = d
+			mu.Unlock()
+		}(p)
+	}
+	wg.Wait()
+	if dbOK {
+		if ex, ok := r.db.(peerDomainExecer); ok {
+			ips := make([]string, 0, len(missing))
+			doms := make([]string, 0, len(missing))
+			for _, p := range missing {
+				ips = append(ips, p)
+				doms = append(doms, domains[p])
+			}
+			_, _ = ex.Exec(ctx, `INSERT INTO netflow_peer_domains (peer_ip, domain, resolved_at)
+				SELECT u.peer_ip, u.domain, now() FROM unnest($1::text[], $2::text[]) AS u(peer_ip, domain)
+				ON CONFLICT (peer_ip) DO UPDATE
+				SET domain = EXCLUDED.domain, resolved_at = now()`, ips, doms)
+		}
+	}
+	return domains
 }
 
 func appForPeerPort(protocol string, peerPort int) string {
@@ -340,6 +477,49 @@ func (r *Reader) Sites(ctx context.Context, rangeStr string, routerID string, cu
 		}
 	}
 
+	// Domain asli semua peer (bukan hanya Lainnya): CDN Cache dan
+	// Belum terpetakan wajib bernama situs/domain hasil PTR, dan
+	// kategori diperbaiki bila domain membuktikan aplikasi
+	// sebenarnya. NetFlow tidak membawa SNI, jadi buktinya PTR +
+	// prefix + port; yang tidak terbaca tetap IP + label belum
+	// terbaca, tidak dikarang. Global dibatasi 2.000 peer terbesar
+	// per permintaan (hasil tersimpan DB, cakupan tumbuh tiap
+	// polling); per pelanggan semua peer-nya (maks 5.000).
+	peerBytes := map[string]int64{}
+	for _, rec := range append(append([]CustomerSiteRecord{}, history...), live...) {
+		if rec.PeerIP != "0.0.0.0" && rec.PeerIP != "" {
+			peerBytes[rec.PeerIP] += rec.Bytes
+		}
+	}
+	peers := make([]string, 0, len(peerBytes))
+	for p := range peerBytes {
+		peers = append(peers, p)
+	}
+	sort.Slice(peers, func(i, j int) bool { return peerBytes[peers[i]] > peerBytes[peers[j]] })
+	peerLimit := 2000
+	if perCustomer {
+		peerLimit = 5000
+	}
+	if len(peers) > peerLimit {
+		peers = peers[:peerLimit]
+	}
+	domains := r.resolvePeerDomains(ctx, peers)
+	applyDomain := func(recs []CustomerSiteRecord) {
+		for i := range recs {
+			d := domains[recs[i].PeerIP]
+			if d == "" {
+				continue
+			}
+			recs[i].Domain = d
+			recs[i].Basis = "domain PTR asli: " + d
+			if cat, ok := ClassifySiteDomain(d); ok {
+				recs[i].Category = cat
+			}
+		}
+	}
+	applyDomain(history)
+	applyDomain(live)
+
 	out := &SitesData{
 		Range:         rangeStr,
 		From:          from.Unix(),
@@ -397,57 +577,6 @@ func (r *Reader) Sites(ctx context.Context, rangeStr string, routerID string, cu
 		return out.Categories[i].Bytes > out.Categories[j].Bytes
 	})
 
-	// Domain PTR asli untuk peer Lainnya (riwayat + live). Global
-	// dibatasi 200 IP terbesar supaya payload/polling ringan; mode
-	// per pelanggan semua peer-nya (maks 1000) supaya rincian klik
-	// pelanggan lengkap. Baris selebihnya tetap tampil dengan IP-nya.
-	peerBytes := map[string]int64{}
-	for _, rec := range append(append([]CustomerSiteRecord{}, history...), live...) {
-		if rec.Category == "Lainnya" && rec.PeerIP != "0.0.0.0" && rec.PeerIP != "" {
-			peerBytes[rec.PeerIP] += rec.Bytes
-		}
-	}
-	peers := make([]string, 0, len(peerBytes))
-	for p := range peerBytes {
-		peers = append(peers, p)
-	}
-	sort.Slice(peers, func(i, j int) bool { return peerBytes[peers[i]] > peerBytes[peers[j]] })
-	limit := 200
-	if perCustomer {
-		limit = 1000
-	}
-	if len(peers) > limit {
-		peers = peers[:limit]
-	}
-	domains := make(map[string]string, len(peers))
-	var mu sync.Mutex
-	var wg sync.WaitGroup
-	sem := make(chan struct{}, 64)
-	for _, p := range peers {
-		wg.Add(1)
-		go func(ip string) {
-			defer wg.Done()
-			sem <- struct{}{}
-			defer func() { <-sem }()
-			d := lookupDomain(ctx, ip)
-			mu.Lock()
-			domains[ip] = d
-			mu.Unlock()
-		}(p)
-	}
-	wg.Wait()
-	applyDomain := func(recs []CustomerSiteRecord) {
-		for i := range recs {
-			if recs[i].Category == "Lainnya" {
-				if d := domains[recs[i].PeerIP]; d != "" {
-					recs[i].Domain = d
-					recs[i].Basis = "domain PTR asli: " + d
-				}
-			}
-		}
-	}
-	applyDomain(history)
-	applyDomain(live)
 
 	if perCustomer {
 		// Lengkap: semua baris peer riwayat + live, tanpa agregasi

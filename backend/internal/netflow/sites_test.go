@@ -3,6 +3,7 @@ package netflow
 import (
 	"context"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -38,11 +39,22 @@ func (f *fakeRows) Scan(dest ...any) error {
 }
 
 type fakeReaderDB struct {
-	rows *fakeRows
-	live [][]any
+	rows  *fakeRows
+	live  [][]any
+	execs *[]string
+}
+
+func (f fakeReaderDB) Exec(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
+	if f.execs != nil {
+		*f.execs = append(*f.execs, sql)
+	}
+	return pgconn.NewCommandTag("OK"), nil
 }
 
 func (f fakeReaderDB) Query(_ context.Context, sql string, _ ...any) (pgx.Rows, error) {
+	if strings.Contains(sql, "netflow_peer_domains") {
+		return &fakeRows{}, nil
+	}
 	// Query live (bucket terakhir) mengembalikan baris bucket terakhir saja.
 	if f.live != nil && containsLive(sql) {
 		return &fakeRows{data: f.live}, nil
@@ -158,8 +170,22 @@ func TestSitesPerCustomerFullHistoryAndLive(t *testing.T) {
 		{"cust-1", "PELANGGAN SATU", "satu", "172.16.0.2", "57.144.9.54", 443, "UDP", int64(300), int64(30), int64(3), int64(30), int64(1500)},
 	}
 	live := [][]any{history[0], history[2]}
-	r := NewReader(fakeReaderDB{rows: &fakeRows{data: history}, live: live})
-	out, err := r.Sites(context.Background(), "24h", "", "cust-1", "")
+	var execs []string
+	r := NewReader(fakeReaderDB{rows: &fakeRows{data: history}, live: live, execs: &execs})
+	out, err := r.Sites(context.Background(), "7d", "", "cust-1", "")
+	if out != nil && out.Range != "7d" {
+		t.Errorf("range=%s, mau 7d", out.Range)
+	}
+	// Domain hasil resolusi wajib tersimpan ke database.
+	savedDomain := false
+	for _, q := range execs {
+		if strings.Contains(q, "INSERT INTO netflow_peer_domains") {
+			savedDomain = true
+		}
+	}
+	if !savedDomain {
+		t.Errorf("domain tidak disimpan ke netflow_peer_domains: %v", execs)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -185,5 +211,28 @@ func TestSitesPerCustomerFullHistoryAndLive(t *testing.T) {
 	}
 	if len(out.Categories) != 3 {
 		t.Errorf("kategori=%d, mau 3 (YouTube/Lainnya/WhatsApp)", len(out.Categories))
+	}
+}
+
+
+func TestClassifySiteDomain(t *testing.T) {
+	cases := []struct {
+		domain string
+		want   string
+		ok     bool
+	}{
+		{"rr1---sn.googlevideo.com", "YouTube", true},
+		{"v16-webapp-prime.tiktokcdn.com", "TikTok", true},
+		{"scontent.fbcdn.net", "Facebook", true},
+		{"mmg.whatsapp.net", "WhatsApp", true},
+		{"a23-1-2-3.deploy.static.akamaitechnologies.com", "", false},
+		{"ec2-1-2-3-4.compute.amazonaws.com", "", false},
+		{"", "", false},
+	}
+	for _, c := range cases {
+		got, ok := ClassifySiteDomain(c.domain)
+		if got != c.want || ok != c.ok {
+			t.Errorf("ClassifySiteDomain(%s)=%s,%v mau %s,%v", c.domain, got, ok, c.want, c.ok)
+		}
 	}
 }

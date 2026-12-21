@@ -3,9 +3,17 @@ import { withApiSession } from "@/lib/api";
 import { saveCableWaypointsSchema } from "@/validators/cable-waypoints";
 import { saveCableWaypoints } from "@/services/cable-map.service";
 
+import { goFlag, proxyGo } from "@/lib/go-proxy";
+
 export const dynamic = "force-dynamic";
 
 export async function POST(request: Request) {
+  if (goFlag("map-cables-routes-write"))
+    return proxyGo(
+      request,
+      "map-cables-routes-write",
+      "/api/map/cables/waypoints",
+    );
   return withApiSession(request, async () => {
     try {
       const body = await request.json();

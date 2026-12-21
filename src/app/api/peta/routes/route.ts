@@ -4,6 +4,8 @@ import { ClassifiedCentralApiError } from "@/services/map/types";
 import { z } from "zod";
 import { ROUTE_COLORS } from "@/components/peta/map-style";
 
+import { goFlag, proxyGo } from "@/lib/go-proxy";
+
 export const runtime = "nodejs";
 
 const createRouteSchema = z
@@ -28,6 +30,8 @@ const createRouteSchema = z
   .strict();
 
 export function POST(request: Request) {
+  if (goFlag("peta-routes-write"))
+    return proxyGo(request, "peta-routes-write", "/api/peta/routes");
   return withApiPermission(request, { map: ["manage"] }, async () => {
     const body = await readJson(request);
     const parsed = createRouteSchema.parse(body);

@@ -4,6 +4,9 @@ import { ClassifiedCentralApiError } from "@/services/map/types";
 import { ROUTE_COLORS } from "@/components/peta/map-style";
 import { z } from "zod";
 
+import { goFlag, proxyGo } from "@/lib/go-proxy";
+import { encodeGoTextPathSegment } from "@/lib/go-proxy-core";
+
 export const runtime = "nodejs";
 
 const idSchema = z.string().min(1, "ID jalur wajib diisi");
@@ -38,10 +41,16 @@ const updateRouteSchema = z
   .strict();
 
 // Ubah identitas jalur (nama, warna, kabel, PON) dari panel jalur / OLT
-export function PATCH(
+export async function PATCH(
   request: Request,
   props: { params: Promise<{ id: string }> },
 ) {
+  if (goFlag("peta-routes-write"))
+    return proxyGo(
+      request,
+      "peta-routes-write",
+      `/api/peta/routes/${encodeGoTextPathSegment((await props.params).id)}`,
+    );
   return withApiPermission(request, { map: ["manage"] }, async () => {
     const id = idSchema.parse((await props.params).id);
     const data = updateRouteSchema.parse(await readJson(request));

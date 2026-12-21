@@ -57,6 +57,13 @@ func (s *PetaDevicesWriteStore) SetOSRMBaseURL(base string) {
 var errPetaRouteNotFound = &PetaError{404, "NOT_FOUND",
 	"Jalur kabel tidak ditemukan di data lokal. Jalur lama dari data NOC hanya-baca; buat jalur baru di peta."}
 
+func strArgOrNil(v *string) any {
+	if v == nil {
+		return nil
+	}
+	return *v
+}
+
 func petaConflictStatus(status int, msg string) error {
 	return &PetaError{status, "CONFLICT", msg}
 }
@@ -224,6 +231,14 @@ func snapshotChanges(ctx context.Context, tx pgx.Tx, kind string,
 					return nil, serr
 				}
 				row.Set("samples", samples)
+			}
+		case "layer":
+			var lr petaLayerRow
+			lr, err = scanPetaLayerRow(tx.QueryRow(ctx,
+				`SELECT `+petaLayerCols+` FROM map_layers
+				 WHERE id = $1::uuid LIMIT 1`, id).Scan)
+			if err == nil {
+				row = lr.obj
 			}
 		case "override":
 			entityType, entityID, _ := strings.Cut(id, ":")
@@ -1318,9 +1333,9 @@ func (s *PetaDevicesWriteStore) CreatePetaDevice(ctx context.Context,
 	changes := []undoChange{{"device", createdID, nil}}
 	var segment *Obj
 	if prepared != nil && in.RouteID != nil && chainEnd != nil {
-		seg, segChanges, err := s.insertSegment(ctx, tx, *in.RouteID,
-			objStr(chainEnd, "id"), createdID, *prepared,
-			objStr(chainEnd, "type"), now)
+		seg, segChanges, _, err := s.insertSegment(ctx, tx,
+			*in.RouteID, objStr(chainEnd, "id"), &createdID, nil,
+			*prepared, objStr(chainEnd, "type"), now)
 		if err != nil {
 			return nil, err
 		}
@@ -1346,38 +1361,47 @@ func (s *PetaDevicesWriteStore) CreatePetaDevice(ctx context.Context,
 	return out, nil
 }
 
-// insertSegment persis adapter.insertSegment (toDevice selalu ada
-// di jalur createDevice).
+// insertSegment persis adapter.insertSegment. Batch 12 memakai
+// ulang untuk POST segments (to/customer opsional); jalur
+// createDevice Batch 11 to selalu ada, customer nil.
 func (s *PetaDevicesWriteStore) insertSegment(ctx context.Context,
-	tx pgx.Tx, routeID, fromDeviceID, toDeviceID string,
+	tx pgx.Tx, routeID, fromDeviceID string,
+	toDeviceID, customerID *string,
 	preview segmentPreview, fromType string,
-	now time.Time) (*Obj, []undoChange, error) {
+	now time.Time) (*Obj, []undoChange, float64, error) {
+	// toDeviceId/customerId || null persis adapter.
+	if toDeviceID != nil && *toDeviceID == "" {
+		toDeviceID = nil
+	}
+	if customerID != nil && *customerID == "" {
+		customerID = nil
+	}
 	var routeFound string
 	err := tx.QueryRow(ctx, `
 		SELECT id::text FROM cable_routes
 		WHERE id = $1::uuid FOR UPDATE LIMIT 1`, routeID).Scan(&routeFound)
 	if err != nil {
 		if isNoRows(err) {
-			return nil, nil, errPetaRouteNotFound
+			return nil, nil, 0, errPetaRouteNotFound
 		}
-		return nil, nil, err
+		return nil, nil, 0, err
 	}
 	changes, err := snapshotChanges(ctx, tx, "route", []string{routeID})
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, 0, err
 	}
 	var maxSeq *int
 	if err := tx.QueryRow(ctx, `
 		SELECT max(sequence) FROM cable_segments
 		WHERE route_id = $1::uuid`, routeID).Scan(&maxSeq); err != nil {
-		return nil, nil, err
+		return nil, nil, 0, err
 	}
 	seq := 1
 	if maxSeq != nil {
 		seq = *maxSeq + 1
 	}
 	if fromType == "server" && maxSeq != nil && *maxSeq > 0 {
-		return nil, nil, petaConflictStatus(409,
+		return nil, nil, 0, petaConflictStatus(409,
 			"OLT/Server hanya sah sebagai asal segmen pertama. Tarik segmen baru dari ujung rantai terakhir (mis. ODP terakhir), atau buat jalur baru dengan kode berbeda.")
 	}
 	geomRaw, _ := json.Marshal(preview.geometry)
@@ -1397,16 +1421,17 @@ func (s *PetaDevicesWriteStore) insertSegment(ctx context.Context,
 			(route_id, from_device_id, to_device_id, customer_id,
 			 sequence, geometry, length_m, snapped, snap_provider,
 			 snap_tolerance_m, snapped_at)
-		VALUES ($1::uuid, $2, $3, NULL, $4, $5::jsonb, $6, $7, $8,
+		VALUES ($1::uuid, $2, $3, $10, $4, $5::jsonb, $6, $7, $8,
 			30, $9)
 		RETURNING id::text, sequence, geometry, length_m, snapped,
 			snap_provider, snap_tolerance_m, snapped_at`,
-		routeID, fromDeviceID, toDeviceID, seq, string(geomRaw),
-		preview.lengthM, preview.snapped, preview.snapProvider,
-		snappedAt).Scan(&segID, &segSeq, &segGeom, &segLength,
+		routeID, fromDeviceID, strArgOrNil(toDeviceID), seq,
+		string(geomRaw), preview.lengthM, preview.snapped,
+		preview.snapProvider, snappedAt,
+		strArgOrNil(customerID)).Scan(&segID, &segSeq, &segGeom, &segLength,
 		&segSnapped, &segProvider, &segTolerance, &segSnappedAt)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, 0, err
 	}
 	changes = append(changes, undoChange{"segment", segID, nil})
 
@@ -1418,7 +1443,7 @@ func (s *PetaDevicesWriteStore) insertSegment(ctx context.Context,
 				(segment_id, sequence, latitude, longitude, cumulative_m)
 			VALUES ($1::uuid, $2, $3, $4, $5) RETURNING id::text`,
 			segID, sm.seq, sm.lat, sm.lng, sm.cum).Scan(&sampleID); err != nil {
-			return nil, nil, err
+			return nil, nil, 0, err
 		}
 		o := NewObj()
 		o.Set("id", sampleID)
@@ -1434,14 +1459,15 @@ func (s *PetaDevicesWriteStore) insertSegment(ctx context.Context,
 		b, _ := mergedInt(sampleObjs[j], "sequence")
 		return a < b
 	})
-	if _, err := recomputeRouteTotal(ctx, tx, routeID, now); err != nil {
-		return nil, nil, err
+	total, err := recomputeRouteTotal(ctx, tx, routeID, now)
+	if err != nil {
+		return nil, nil, 0, err
 	}
 	var geometry any
 	if segGeom != nil {
 		v, perr := ParseJSJSON(segGeom)
 		if perr != nil {
-			return nil, nil, perr
+			return nil, nil, 0, perr
 		}
 		geometry = v
 	}
@@ -1452,8 +1478,8 @@ func (s *PetaDevicesWriteStore) insertSegment(ctx context.Context,
 	segment.Set("id", segID)
 	segment.Set("routeId", routeID)
 	segment.Set("fromDeviceId", fromDeviceID)
-	segment.Set("toDeviceId", toDeviceID)
-	segment.Set("customerId", nil)
+	segment.Set("toDeviceId", strPtrOrNil(toDeviceID))
+	segment.Set("customerId", strPtrOrNil(customerID))
 	segment.Set("sequence", segSeq)
 	segment.Set("geometry", geometry)
 	segment.Set("lengthM", segLength)
@@ -1466,5 +1492,5 @@ func (s *PetaDevicesWriteStore) insertSegment(ctx context.Context,
 		segment.Set("snappedAt", nil)
 	}
 	segment.Set("samples", sampleObjs)
-	return segment, changes, nil
+	return segment, changes, total, nil
 }

@@ -2,12 +2,21 @@ import { NextResponse } from "next/server";
 import { withApiSession } from "@/lib/api";
 import { deleteCable, updateCableColor } from "@/services/cable-map.service";
 
+import { goFlag, proxyGo } from "@/lib/go-proxy";
+import { encodeGoTextPathSegment } from "@/lib/go-proxy-core";
+
 export const runtime = "nodejs";
 
 export async function PATCH(
   request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
+  if (goFlag("map-cables-routes-write"))
+    return proxyGo(
+      request,
+      "map-cables-routes-write",
+      `/api/map/cables/${encodeGoTextPathSegment((await params).id)}`,
+    );
   return withApiSession(request, async () => {
     try {
       const { id } = await params;
@@ -36,6 +45,12 @@ export async function DELETE(
   request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
+  if (goFlag("map-cables-routes-write"))
+    return proxyGo(
+      request,
+      "map-cables-routes-write",
+      `/api/map/cables/${encodeGoTextPathSegment((await params).id)}`,
+    );
   return withApiSession(request, async () => {
     try {
       const { id } = await params;

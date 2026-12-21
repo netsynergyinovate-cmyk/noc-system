@@ -12,6 +12,8 @@ export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
 export async function POST(request: Request) {
+  if (goFlag("map-cables-routes-write"))
+    return proxyGo(request, "map-cables-routes-write", "/api/map/cables");
   return withApiSession(request, async () => {
     try {
       const body = await request.json().catch(() => null);

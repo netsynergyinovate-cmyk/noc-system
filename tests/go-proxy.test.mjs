@@ -28,6 +28,8 @@ test("peta grup -> nama flag env + cap body", () => {
     "peta-location-write": "GO_PETA_LOCATION_WRITE",
     "map-infrastructure-write": "GO_MAP_INFRASTRUCTURE_WRITE",
     "peta-devices-write": "GO_PETA_DEVICES_WRITE",
+    "map-cables-routes-write": "GO_MAP_CABLES_ROUTES_WRITE",
+    "peta-routes-write": "GO_PETA_ROUTES_WRITE",
     "map-read": "GO_MAP_READ",
     "peta-read": "GO_PETA_READ",
     "billing-wa": "GO_BILLING_WA",
@@ -50,6 +52,9 @@ test("peta grup -> nama flag env + cap body", () => {
   // Batch 11 cap 256 KiB kedua grup (details/geometry).
   assert.equal(core.GO_BODY_CAPS["map-infrastructure-write"], 256 * 1024);
   assert.equal(core.GO_BODY_CAPS["peta-devices-write"], 256 * 1024);
+  // Batch 12 map cap 1 MiB polyline, peta 256 KiB geometry.
+  assert.equal(core.GO_BODY_CAPS["map-cables-routes-write"], 1024 * 1024);
+  assert.equal(core.GO_BODY_CAPS["peta-routes-write"], 256 * 1024);
   assert.equal(core.GO_BODY_CAPS["map-read"], 16 * 1024);
   assert.equal(core.GO_BODY_CAPS["peta-read"], 16 * 1024);
   assert.equal(core.GO_BODY_CAPS["billing-wa"], 16 * 1024);
@@ -67,6 +72,9 @@ test("peta grup -> nama flag env + cap body", () => {
   // Batch 11 map 12 detik pola infrastructure, peta 30 detik.
   assert.equal(core.GO_PROXY_TIMEOUTS_MS["map-infrastructure-write"], 12_000);
   assert.equal(core.GO_PROXY_TIMEOUTS_MS["peta-devices-write"], 30_000);
+  // Batch 12 map 12 detik, peta 30 detik (full-scan + snap).
+  assert.equal(core.GO_PROXY_TIMEOUTS_MS["map-cables-routes-write"], 12_000);
+  assert.equal(core.GO_PROXY_TIMEOUTS_MS["peta-routes-write"], 30_000);
   assert.equal(core.GO_PROXY_TIMEOUTS_MS["map-read"], 30_000);
   assert.equal(core.GO_PROXY_TIMEOUTS_MS["peta-read"], 30_000);
   for (const group of [
@@ -954,6 +962,99 @@ test("route Batch 11 map infrastructure + peta devices write: sisipan mutasi saj
   for (const compose of ["../compose.yaml", "../compose.coolify.yaml"]) {
     const src = read(compose);
     for (const name of ["GO_MAP_INFRASTRUCTURE_WRITE", "GO_PETA_DEVICES_WRITE"])
+      assert.equal(
+        src.match(new RegExp(`${name}: \\$\\{${name}:-\\}`, "g")).length,
+        1,
+        `${compose} ${name}`,
+      );
+    assert.equal(src.match(/^\s+OSRM_BASE_URL:/gm).length, 2, compose);
+  }
+});
+
+test("route Batch 12 map cables/routes + peta routes write: sisipan mutasi saja, GET utuh", () => {
+  // 413 map datar {ok:false,error}, peta bersarang.
+  assert.deepEqual(core.goPayloadTooLargeBody("map-cables-routes-write"), {
+    ok: false,
+    error: "Body permintaan terlalu besar.",
+  });
+  assert.deepEqual(core.goPayloadTooLargeBody("peta-routes-write"), {
+    error: {
+      code: "PAYLOAD_TOO_LARGE",
+      message: "Body permintaan terlalu besar.",
+    },
+  });
+  // DELETE kabel tidak membaca body: kedua grup di luar opt-in.
+  assert.equal(core.GO_DELETE_BODY_GROUPS.has("map-cables-routes-write"), false);
+  assert.equal(core.GO_DELETE_BODY_GROUPS.has("peta-routes-write"), false);
+
+  const mapRoutes = [
+    ["../src/app/api/map/cables/route.ts", ["POST"]],
+    ["../src/app/api/map/cables/[id]/route.ts", ["PATCH", "DELETE"]],
+    ["../src/app/api/map/cables/waypoints/route.ts", ["POST"]],
+    ["../src/app/api/map/routes/route.ts", ["POST"]],
+    ["../src/app/api/map/routes/connect/route.ts", ["POST"]],
+  ];
+  const petaRoutes = [
+    ["../src/app/api/peta/routes/route.ts", ["POST"]],
+    ["../src/app/api/peta/routes/[id]/route.ts", ["PATCH"]],
+    ["../src/app/api/peta/routes/[id]/segments/route.ts", ["POST"]],
+    ["../src/app/api/peta/routes/[id]/segments/[segmentId]/route.ts", ["PUT"]],
+    ["../src/app/api/peta/routes/snap/route.ts", ["POST"]],
+    ["../src/app/api/peta/undo/[id]/route.ts", ["POST"]],
+  ];
+  for (const [routes, group, guard] of [
+    [mapRoutes, "map-cables-routes-write", "return withApiSession"],
+    [petaRoutes, "peta-routes-write", "return withApiPermission"],
+  ]) {
+    for (const [path, methods] of routes) {
+      const src = read(path);
+      assert.equal(
+        src.match(new RegExp(`goFlag\\("${group}"\\)`, "g")).length,
+        methods.length,
+        path,
+      );
+      for (const method of methods) {
+        const at = src.indexOf(`function ${method}`);
+        assert.ok(at >= 0, `${path} ${method}`);
+        const next = src.indexOf("export", at + 10);
+        const block = src.slice(at, next === -1 ? undefined : next);
+        const flagAt = block.indexOf(`goFlag("${group}")`);
+        assert.ok(flagAt >= 0, `${path} ${method} sisipan`);
+        assert.ok(flagAt < block.indexOf(guard), `${path} ${method} sebelum guard`);
+      }
+      // GET cables/routes tetap jalur baca Batch 8.
+      const getAt = src.indexOf("function GET");
+      if (getAt >= 0) {
+        const next = src.indexOf("export", getAt + 10);
+        const block = src.slice(getAt, next === -1 ? undefined : next);
+        assert.equal(block.includes(`goFlag("${group}")`), false, path);
+        assert.equal(block.includes('goFlag("map-read")'), true, path);
+      }
+      if (path.includes("[id]"))
+        assert.match(
+          src,
+          /encodeGoTextPathSegment\((\(await (params|props\.params)\)\.id|params\.id)\)/,
+          path,
+        );
+      if (path.includes("[segmentId]"))
+        assert.match(src, /encodeGoTextPathSegment\(params\.segmentId\)/, path);
+    }
+  }
+  // Flag literal + redaksi log 502; literal waypoints/connect/
+  // snap tidak teredaksi jadi {id}.
+  const proxy = read("../src/lib/go-proxy.ts");
+  assert.match(proxy, /process\.env\.GO_MAP_CABLES_ROUTES_WRITE/);
+  assert.match(proxy, /process\.env\.GO_PETA_ROUTES_WRITE/);
+  assert.match(proxy, /\/api\/map\/cables\/\{id\}/);
+  assert.match(proxy, /\/api\/peta\/routes\/\{id\}\/segments\/\{segmentId\}/);
+  assert.match(proxy, /\/api\/peta\/undo\/\{id\}/);
+  assert.match(proxy, /\(\?!waypoints/);
+  assert.match(proxy, /\(\?!connect/);
+  assert.match(proxy, /\(\?!snap/);
+  // Compose: dua flag kosong app saja; OSRM tetap app+backend.
+  for (const compose of ["../compose.yaml", "../compose.coolify.yaml"]) {
+    const src = read(compose);
+    for (const name of ["GO_MAP_CABLES_ROUTES_WRITE", "GO_PETA_ROUTES_WRITE"])
       assert.equal(
         src.match(new RegExp(`${name}: \\$\\{${name}:-\\}`, "g")).length,
         1,

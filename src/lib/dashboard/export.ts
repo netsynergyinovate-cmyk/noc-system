@@ -11,7 +11,7 @@ import type { DashboardCustomer } from "./types.ts";
 
 const routerNameOf = (id: string) => id;
 
-export type ExportTimeRange = "24h" | "7d" | "30d" | "all";
+export type ExportTimeRange = "1h" | "6h" | "24h" | "7d" | "30d" | "all";
 
 export interface TimeRangeOption {
   id: ExportTimeRange;
@@ -20,6 +20,8 @@ export interface TimeRangeOption {
 }
 
 export const EXPORT_TIME_RANGES: readonly TimeRangeOption[] = [
+  { id: "1h", label: "1 Jam Terakhir", seconds: 3_600 },
+  { id: "6h", label: "6 Jam Terakhir", seconds: 6 * 3_600 },
   { id: "24h", label: "24 Jam Terakhir", seconds: 86_400 },
   { id: "7d", label: "7 Hari Terakhir", seconds: 7 * 86_400 },
   { id: "30d", label: "30 Hari Terakhir", seconds: 30 * 86_400 },

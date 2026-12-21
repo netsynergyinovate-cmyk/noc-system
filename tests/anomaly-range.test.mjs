@@ -8,7 +8,10 @@ const { isActive } = await import("../src/lib/dashboard/anomalies.ts");
 
 const NOW = 1_791_450_000;
 
-test("awal periode: 7 hari, 30 hari, semua (tanpa batas), dan hari ini = tengah malam lokal", () => {
+test("awal periode: 1 jam, 6 jam, 1 hari, 7 hari, 30 hari, semua, dan hari ini = tengah malam lokal", () => {
+  assert.equal(anomalyRangeStart("1h", NOW), NOW - 3_600);
+  assert.equal(anomalyRangeStart("6h", NOW), NOW - 6 * 3_600);
+  assert.equal(anomalyRangeStart("24h", NOW), NOW - 86_400);
   assert.equal(anomalyRangeStart("7d", NOW), NOW - 7 * 86_400);
   assert.equal(anomalyRangeStart("30d", NOW), NOW - 30 * 86_400);
   assert.equal(anomalyRangeStart("all", NOW), null);
@@ -18,7 +21,7 @@ test("awal periode: 7 hari, 30 hari, semua (tanpa batas), dan hari ini = tengah 
   assert.deepEqual([d.getHours(), d.getMinutes(), d.getSeconds()], [0, 0, 0]);
   assert.deepEqual(
     anomalyRanges.map((r) => r.tab),
-    ["Hari ini", "7 hari", "1 bulan", "Semua"],
+    ["1 jam", "6 jam", "Hari ini", "1 hari", "7 hari", "1 bulan", "Semua"],
   );
   assert.equal(anomalyRangeInfo("7d").phrase, "dalam 7 hari terakhir");
 });

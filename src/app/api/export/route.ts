@@ -37,7 +37,7 @@ export async function GET(request: Request) {
       rawFormat.toLowerCase() === "json" ? "json" : "csv";
 
     const rawRange = url.searchParams.get("range") || "7d";
-    const validRanges: ExportTimeRange[] = ["24h", "7d", "30d", "all"];
+    const validRanges: ExportTimeRange[] = ["1h", "6h", "24h", "7d", "30d", "all"];
     const range: ExportTimeRange = validRanges.includes(
       rawRange as ExportTimeRange,
     )
@@ -135,7 +135,7 @@ export async function POST(request: Request) {
       rawFormat.toLowerCase() === "json" ? "json" : "csv";
 
     const rawRange = String(body.range || "7d");
-    const validRanges: ExportTimeRange[] = ["24h", "7d", "30d", "all"];
+    const validRanges: ExportTimeRange[] = ["1h", "6h", "24h", "7d", "30d", "all"];
     const range: ExportTimeRange = validRanges.includes(
       rawRange as ExportTimeRange,
     )

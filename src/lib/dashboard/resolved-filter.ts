@@ -12,7 +12,7 @@ import {
 // layar: komponen hanya menyimpan pilihan saringannya.
 
 // "Selesai dalam": semua yang ada di riwayat, atau hanya yang baru selesai.
-export type ResolvedWindow = "all" | "1h" | "6h" | "24h";
+export type ResolvedWindow = "all" | "1h" | "6h" | "24h" | "7d";
 
 export const resolvedWindowSeconds: Record<
   Exclude<ResolvedWindow, "all">,
@@ -21,6 +21,7 @@ export const resolvedWindowSeconds: Record<
   "1h": 3_600,
   "6h": 6 * 3_600,
   "24h": 24 * 3_600,
+  "7d": 7 * 24 * 3_600,
 };
 
 export interface ResolvedFilters {
@@ -188,7 +189,7 @@ export function resolvedFacetCounts(
     category: { core: 0, optical: 0, customer: 0, other: 0 },
     severity: { critical: 0, warning: 0, info: 0 },
     router: Object.fromEntries(routerIds.map((id) => [id, 0])),
-    window: { all: 0, "1h": 0, "6h": 0, "24h": 0 },
+    window: { all: 0, "1h": 0, "6h": 0, "24h": 0, "7d": 0 },
     total: 0,
   };
   for (const alert of alerts) {
@@ -206,7 +207,7 @@ export function resolvedFacetCounts(
       counts.router[alert.routerId] += 1;
     if (check("window")) {
       counts.window.all += 1;
-      for (const option of ["1h", "6h", "24h"] as const) {
+      for (const option of ["1h", "6h", "24h", "7d"] as const) {
         if (alert.endedAt > nowSec - resolvedWindowSeconds[option])
           counts.window[option] += 1;
       }

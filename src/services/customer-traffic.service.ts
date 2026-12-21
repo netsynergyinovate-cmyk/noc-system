@@ -12,6 +12,8 @@ const HISTORY: Record<
   Exclude<CustomerTrafficRange, "live">,
   { seconds: number; step: number }
 > = {
+  "1h": { seconds: 3600, step: 300 },
+  "6h": { seconds: 6 * 3600, step: 300 },
   "24h": { seconds: 24 * 3600, step: 300 },
   "3d": { seconds: 3 * 24 * 3600, step: 900 },
   "7d": { seconds: 7 * 24 * 3600, step: 1800 },

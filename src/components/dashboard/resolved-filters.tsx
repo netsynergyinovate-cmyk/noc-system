@@ -35,6 +35,7 @@ const windowLabels: Record<Exclude<ResolvedWindow, "all">, string> = {
   "1h": "1 jam terakhir",
   "6h": "6 jam terakhir",
   "24h": "24 jam terakhir",
+  "7d": "7 hari terakhir",
 };
 const days = ALERT_HISTORY_SECONDS / 86_400;
 
@@ -203,7 +204,7 @@ export function ResolvedFilterBar({
           <option value="all">
             Semua, {days} hari ({n(counts.window.all)})
           </option>
-          {(["1h", "6h", "24h"] as const).map((option) => (
+          {(["1h", "6h", "24h", "7d"] as const).map((option) => (
             <option key={option} value={option}>
               {windowLabels[option]} ({n(counts.window[option])})
             </option>

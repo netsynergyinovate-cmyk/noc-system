@@ -27,7 +27,7 @@ import {
 //   actor   Id petugas (termasuk "system" untuk kejadian otomatis), atau "all".
 //           Yang dipakai id, bukan nama, karena nama bisa berubah dan bisa kembar.
 //           Id "all" dicadangkan untuk "semua petugas".
-//   within  "all", "1h", "24h", atau "7d". Catatan masuk bila
+//   within  "all", "1h", "6h", "24h", atau "7d". Catatan masuk bila
 //           `nowSec - durasi < at <= nowSec`: tegas sampai detik. Catatan tepat di
 //           batas bawah sudah di luar, catatan tepat di `nowSec` masih di dalam,
 //           dan catatan di masa depan (jam server mendahului) tidak pernah masuk.
@@ -46,12 +46,13 @@ import {
 // diubah, dan jalankan e2e/audit-filter.spec.ts.
 
 // "Waktu": semua yang ada di jendela, atau hanya yang baru.
-export type AuditWithin = "all" | "1h" | "24h" | "7d";
+export type AuditWithin = "all" | "1h" | "6h" | "24h" | "7d";
 
 export const auditWithinSeconds: Readonly<
   Record<Exclude<AuditWithin, "all">, number>
 > = Object.freeze({
   "1h": 3_600,
+  "6h": 6 * 3_600,
   "24h": 86_400,
   "7d": 7 * 86_400,
 });
@@ -60,6 +61,7 @@ export const auditWithinSeconds: Readonly<
 export const auditWithinList: readonly AuditWithin[] = Object.freeze([
   "all",
   "1h",
+  "6h",
   "24h",
   "7d",
 ] as const);
@@ -68,6 +70,7 @@ export const auditWithinLabels: Readonly<
   Record<Exclude<AuditWithin, "all">, string>
 > = Object.freeze({
   "1h": "1 jam terakhir",
+  "6h": "6 jam terakhir",
   "24h": "24 jam terakhir",
   "7d": "7 hari terakhir",
 });

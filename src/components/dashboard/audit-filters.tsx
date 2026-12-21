@@ -22,7 +22,7 @@ import {
 import { formatInteger } from "@/lib/dashboard/format";
 import { selectClassName } from "./select-class";
 
-const withinOptions = ["1h", "24h", "7d"] as const;
+const withinOptions = ["1h", "6h", "24h", "7d"] as const;
 
 function Field({
   id,

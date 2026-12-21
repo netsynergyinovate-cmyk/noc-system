@@ -165,6 +165,8 @@ type TrafficHistory struct {
 }
 
 var trafficHistoryRanges = map[string]struct{ seconds, step int64 }{
+	"1h":  {3600, 300},
+	"6h":  {6 * 3600, 300},
 	"24h": {24 * 3600, 300},
 	"3d":  {3 * 24 * 3600, 900},
 	"7d":  {7 * 24 * 3600, 1800},
@@ -1010,6 +1012,7 @@ type CustomerEvidence struct {
 }
 
 var evidenceRangeSeconds = map[string]int64{
+	"1h": 3600, "6h": 6 * 3600,
 	"24h": 24 * 3600, "3d": 3 * 24 * 3600, "7d": 7 * 24 * 3600,
 	"30d": 30 * 24 * 3600, "90d": 90 * 24 * 3600,
 }

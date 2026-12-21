@@ -24,6 +24,10 @@ function formatIso(date: Date | number | null | undefined): string {
 
 function getRangeSeconds(range: ExportTimeRange): number {
   switch (range) {
+    case "1h":
+      return 3_600;
+    case "6h":
+      return 6 * 3_600;
     case "24h":
       return 86_400;
     case "7d":

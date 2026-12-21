@@ -30,6 +30,10 @@ test("peta grup -> nama flag env + cap body", () => {
     "peta-devices-write": "GO_PETA_DEVICES_WRITE",
     "map-cables-routes-write": "GO_MAP_CABLES_ROUTES_WRITE",
     "peta-routes-write": "GO_PETA_ROUTES_WRITE",
+    "export-reports": "GO_EXPORT_REPORTS",
+    "v1-audit": "GO_V1_AUDIT",
+    "v1-data": "GO_V1_DATA",
+    "config-status": "GO_CONFIG_STATUS",
     "map-read": "GO_MAP_READ",
     "peta-read": "GO_PETA_READ",
     "billing-wa": "GO_BILLING_WA",
@@ -55,6 +59,9 @@ test("peta grup -> nama flag env + cap body", () => {
   // Batch 12 map cap 1 MiB polyline, peta 256 KiB geometry.
   assert.equal(core.GO_BODY_CAPS["map-cables-routes-write"], 1024 * 1024);
   assert.equal(core.GO_BODY_CAPS["peta-routes-write"], 256 * 1024);
+  // Batch 13 cap 16 KiB keempat grup (POST export kecil).
+  for (const group of ["export-reports", "v1-audit", "v1-data", "config-status"])
+    assert.equal(core.GO_BODY_CAPS[group], 16 * 1024, group);
   assert.equal(core.GO_BODY_CAPS["map-read"], 16 * 1024);
   assert.equal(core.GO_BODY_CAPS["peta-read"], 16 * 1024);
   assert.equal(core.GO_BODY_CAPS["billing-wa"], 16 * 1024);
@@ -75,6 +82,10 @@ test("peta grup -> nama flag env + cap body", () => {
   // Batch 12 map 12 detik, peta 30 detik (full-scan + snap).
   assert.equal(core.GO_PROXY_TIMEOUTS_MS["map-cables-routes-write"], 12_000);
   assert.equal(core.GO_PROXY_TIMEOUTS_MS["peta-routes-write"], 30_000);
+  // Batch 13 export 30 detik (full-scan), sisanya 12.
+  assert.equal(core.GO_PROXY_TIMEOUTS_MS["export-reports"], 30_000);
+  for (const group of ["v1-audit", "v1-data", "config-status"])
+    assert.equal(core.GO_PROXY_TIMEOUTS_MS[group], 12_000, group);
   assert.equal(core.GO_PROXY_TIMEOUTS_MS["map-read"], 30_000);
   assert.equal(core.GO_PROXY_TIMEOUTS_MS["peta-read"], 30_000);
   for (const group of [
@@ -1058,6 +1069,119 @@ test("route Batch 12 map cables/routes + peta routes write: sisipan mutasi saja,
       assert.equal(
         src.match(new RegExp(`${name}: \\$\\{${name}:-\\}`, "g")).length,
         1,
+        `${compose} ${name}`,
+      );
+    assert.equal(src.match(/^\s+OSRM_BASE_URL:/gm).length, 2, compose);
+  }
+});
+
+test("route Batch 13 export/reports/v1 + config/status: wrapper alias path sendiri", () => {
+  // 413 bersarang keempat grup; di luar opt-in DELETE body.
+  for (const group of ["export-reports", "v1-audit", "v1-data", "config-status"]) {
+    assert.deepEqual(core.goPayloadTooLargeBody(group), {
+      error: {
+        code: "PAYLOAD_TOO_LARGE",
+        message: "Body permintaan terlalu besar.",
+      },
+    });
+    assert.equal(core.GO_DELETE_BODY_GROUPS.has(group), false, group);
+  }
+  // Header unduhan export lolos allowlist respons.
+  const out = core.filterGoResponseHeaders([
+    ["content-type", "text/csv;charset=utf-8"],
+    ["content-disposition", 'attachment; filename="laporan-alert-2027-01-15.csv"'],
+    ["x-row-count", "1"],
+    ["x-is-empty", "false"],
+    ["x-rahasia", "buang"],
+  ]);
+  assert.equal(out["x-row-count"], "1");
+  assert.equal(out["x-is-empty"], "false");
+  assert.equal("x-rahasia" in out, false);
+
+  const routes = [
+    ["../src/app/api/export/route.ts", "export-reports", "/api/export", 2],
+    ["../src/app/api/reports/route.ts", "export-reports", "/api/reports", 2],
+    ["../src/app/api/v1/export/route.ts", "export-reports", "/api/v1/export", 2],
+    ["../src/app/api/v1/audit/route.ts", "v1-audit", "/api/v1/audit", 1],
+    ["../src/app/api/v1/data/route.ts", "v1-data", "/api/v1/data", 1],
+    ["../src/app/api/config/status/route.ts", "config-status", "/api/config/status", 1],
+  ];
+  for (const [path, group, constPath, count] of routes) {
+    const src = read(path);
+    assert.equal(
+      src.match(new RegExp(`goFlag\\("${group}"\\)`, "g")).length,
+      count,
+      path,
+    );
+    assert.equal(
+      src.split(`proxyGo(request, "${group}", "${constPath}")`).length - 1,
+      count,
+      path,
+    );
+    assert.match(src, /export const runtime = "nodejs"/, path);
+  }
+  // Alias bukan re-export polos: wrapper + fallback legacy.
+  const reports = read("../src/app/api/reports/route.ts");
+  assert.match(reports, /GET as legacyGET, POST as legacyPOST/);
+  assert.match(reports, /return legacyGET\(request\)/);
+  assert.match(reports, /return legacyPOST\(request\)/);
+  const v1Export = read("../src/app/api/v1/export/route.ts");
+  assert.match(v1Export, /from "..\/..\/export\/route"/);
+  assert.match(v1Export, /return legacyGET\(request\)/);
+  const v1Audit = read("../src/app/api/v1/audit/route.ts");
+  assert.match(v1Audit, /from "..\/..\/audit\/route"/);
+  assert.match(v1Audit, /return legacyGET\(request\)/);
+  // Dua flag audit bertumpuk: Fase 1 tetap di legacy audit.
+  const audit = read("../src/app/api/audit/route.ts");
+  assert.match(audit, /fase1Flag\("audit"\)/);
+  assert.match(read("../src/lib/fase1-proxy.ts"), /FASE1_GO_AUDIT/);
+  // Sisipan sebelum guard legacy.
+  for (const path of [
+    "../src/app/api/export/route.ts",
+    "../src/app/api/v1/data/route.ts",
+    "../src/app/api/config/status/route.ts",
+  ]) {
+    const src = read(path);
+    assert.ok(
+      src.indexOf("goFlag(") < src.indexOf("return withApiSession"),
+      path,
+    );
+  }
+  // Flag literal process.env.
+  const proxy = read("../src/lib/go-proxy.ts");
+  for (const name of [
+    "GO_EXPORT_REPORTS",
+    "GO_V1_AUDIT",
+    "GO_V1_DATA",
+    "GO_CONFIG_STATUS",
+  ])
+    assert.match(proxy, new RegExp(`process\\.env\\.${name}`), name);
+  // Compose: empat flag kosong app saja; env paritas
+  // config/status app+backend tepat dua; OSRM tetap dua.
+  const parity = [
+    "MIGRATION_DATABASE_URL", "TRUSTED_PROXIES", "DEVICE_MODE",
+    "MIKROTIK_REST_HOST", "MIKROTIK_REST_PORT", "MIKROTIK_REST_USER",
+    "MIKROTIK_REST_PASSWORD", "MIKROTIK_MODE", "OLT_HSGQ_HOST",
+    "OLT_HSGQ_PORT", "OLT_HSGQ_USER", "OLT_HSGQ_PASSWORD",
+    "OLT_MODE", "GENIEACS_MODE", "BILLING_URL",
+    "BILLING_PORTAL_URL", "BILLING_USERNAME", "BILLING_PASSWORD",
+    "BILLING_MODE", "BETTER_AUTH_SECRET", "BACKEND_URL",
+  ];
+  for (const compose of ["../compose.yaml", "../compose.coolify.yaml"]) {
+    const src = read(compose);
+    for (const name of [
+      "GO_EXPORT_REPORTS", "GO_V1_AUDIT", "GO_V1_DATA",
+      "GO_CONFIG_STATUS",
+    ])
+      assert.equal(
+        src.match(new RegExp(`${name}: \\$\\{${name}:-\\}`, "g")).length,
+        1,
+        `${compose} ${name}`,
+      );
+    for (const name of parity)
+      assert.equal(
+        src.match(new RegExp(`^\\s+${name}:`, "gm")).length,
+        2,
         `${compose} ${name}`,
       );
     assert.equal(src.match(/^\s+OSRM_BASE_URL:/gm).length, 2, compose);

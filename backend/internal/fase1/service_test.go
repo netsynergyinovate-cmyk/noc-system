@@ -246,6 +246,19 @@ func TestAuditEntriesMapping(t *testing.T) {
 	if got := svc.AuditEntries(context.Background(), AuditListQuery{Limit: 50}); len(got) != 0 {
 		t.Fatalf("DB gagal harus kosong, dapat %v", got)
 	}
+	// before tahun >= 10000 (mis. milidetik dikirim sebagai detik):
+	// query legacy gagal di driver pg dan ditelan menjadi [], repo
+	// tidak boleh ditanya (gerbang korpus Batch 13).
+	repo.auditRows = func(AuditRowsQuery) ([]AuditRow, error) {
+		t.Fatal("before tahun >=10000 tidak boleh query")
+		return nil, nil
+	}
+	for _, before := range []float64{253402300800, 1797336000000} {
+		if got := svc.AuditEntries(context.Background(),
+			AuditListQuery{Limit: 50, BeforeSec: &before}); len(got) != 0 {
+			t.Fatalf("before %v harus kosong, dapat %v", before, got)
+		}
+	}
 }
 
 func TestAuditExportRowsErrorPropagates(t *testing.T) {

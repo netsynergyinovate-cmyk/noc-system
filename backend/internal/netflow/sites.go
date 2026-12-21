@@ -103,6 +103,45 @@ var sitePrefixes = []struct {
 	{"Facebook", []string{"31.13.", "157.240.", "179.60.", "185.60.", "69.63.", "69.171.", "173.252.", "204.15.20.", "129.134.", "102.132.", "45.64.40.", "163.70."}},
 }
 
+// Cache upstream yang pemilik/isinya terbukti dari data live +
+// pemeriksaan 21 Des 2026: 120.89.91.82 menjawab Server
+// proxygen-bolt (Meta) dan 203.29.27.108 Server gvs (Google Video
+// Server), keduanya di jaringan PT Java Digital Nusantara
+// AS135477 (RDAP APNIC). Sisanya CDN bersama: pemiliknya jelas,
+// isi situsnya tidak terbaca dari NetFlow (tanpa SNI) dan tidak
+// dikarang.
+var knownCachePrefixes = []struct {
+	prefix   string
+	category string
+	label    string
+	basis    string
+}{
+	{"120.89.91.", "Facebook", "cache Meta/Facebook upstream PT Java Digital Nusantara",
+		"cache Meta/Facebook (proxygen) di upstream PT Java Digital Nusantara AS135477"},
+	{"203.29.27.", "YouTube", "cache Google/YouTube upstream PT Java Digital Nusantara",
+		"cache Google Video/YouTube (gvs) di upstream PT Java Digital Nusantara AS135477"},
+	{"203.161.21.", "CDN Cache", "cache upstream PT Jala Lintas Media",
+		"cache upstream PT Jala Lintas Media AS133840; isi situs tidak terbaca dari NetFlow"},
+	{"103.137.169.", "CDN Cache", "CDN EdgeNext", "CDN EdgeNext AS139057; isi situs tidak terbaca dari NetFlow"},
+	{"148.222.160.", "CDN Cache", "CDN EdgeNext", "CDN EdgeNext AS139057; isi situs tidak terbaca dari NetFlow"},
+	{"156.251.75.", "CDN Cache", "CDN EdgeNext", "CDN EdgeNext AS139057; isi situs tidak terbaca dari NetFlow"},
+	{"64.205.204.", "CDN Cache", "CDN Zenlayer", "CDN Zenlayer; isi situs tidak terbaca dari NetFlow"},
+	{"23.49.", "CDN Cache", "CDN Akamai", "CDN Akamai AS16625; isi situs tidak terbaca dari NetFlow"},
+	{"23.54.", "CDN Cache", "CDN Akamai", "CDN Akamai AS16625; isi situs tidak terbaca dari NetFlow"},
+	{"23.55.", "CDN Cache", "CDN Akamai", "CDN Akamai AS16625; isi situs tidak terbaca dari NetFlow"},
+	{"23.58.", "CDN Cache", "CDN Akamai", "CDN Akamai AS16625; isi situs tidak terbaca dari NetFlow"},
+	{"2.17.", "CDN Cache", "CDN Akamai", "CDN Akamai AS16625; isi situs tidak terbaca dari NetFlow"},
+}
+
+func knownCachePeer(peerIP string) (category, label, basis string, ok bool) {
+	for _, e := range knownCachePrefixes {
+		if strings.HasPrefix(peerIP, e.prefix) {
+			return e.category, e.label, e.basis, true
+		}
+	}
+	return "", "", "", false
+}
+
 var gamingPorts = map[int]bool{
 	3074: true, 3724: true, 5055: true, 5056: true, 5057: true, 5058: true,
 	6112: true, 7777: true, 25565: true, 27015: true, 27016: true,
@@ -140,6 +179,9 @@ func ClassifySitePeer(peerIP string, peerPort int, app string) (string, string) 
 				return e.category, "nama aplikasi flow: " + app
 			}
 		}
+	}
+	if cat, _, basis, ok := knownCachePeer(peerIP); ok {
+		return cat, basis + ": " + peerIP
 	}
 	for _, e := range sitePrefixes {
 		for _, p := range e.prefixes {
@@ -262,37 +304,66 @@ func (r *Reader) resolvePeerDomains(ctx context.Context, peers []string) map[str
 	if len(missing) == 0 {
 		return domains
 	}
-	var mu sync.Mutex
-	var wg sync.WaitGroup
-	sem := make(chan struct{}, 64)
+	// PTR tidak memblokir endpoint: dulu 2.000 peer x timeout 400ms
+	// /64 paralel membuat Situs ±12 detik dan frontend jatuh ke
+	// cadangan sesi terpotong. Yang belum ada di cache database
+	// diselesaikan di latar belakang lalu disimpan; permintaan ini
+	// memakai label pemilik cache/prefix yang sudah jelas, hasil
+	// PTR tampil pada refresh cache agregat berikutnya.
+	r.resolvePeerDomainsAsync(missing, dbOK, lookupDomainFn)
+	return domains
+}
+
+var peerResolveInflight sync.Map // ip -> struct{}{}
+
+func (r *Reader) resolvePeerDomainsAsync(missing []string, dbOK bool, lookup func(context.Context, string) string) {
+	todo := []string{}
 	for _, p := range missing {
-		wg.Add(1)
-		go func(ip string) {
-			defer wg.Done()
-			sem <- struct{}{}
-			defer func() { <-sem }()
-			d := lookupDomainFn(ctx, ip)
-			mu.Lock()
-			domains[ip] = d
-			mu.Unlock()
-		}(p)
+		if _, loaded := peerResolveInflight.LoadOrStore(p, struct{}{}); !loaded {
+			todo = append(todo, p)
+		}
 	}
-	wg.Wait()
-	if dbOK {
-		if ex, ok := r.db.(peerDomainExecer); ok {
-			ips := make([]string, 0, len(missing))
-			doms := make([]string, 0, len(missing))
-			for _, p := range missing {
-				ips = append(ips, p)
-				doms = append(doms, domains[p])
-			}
-			_, _ = ex.Exec(ctx, `INSERT INTO netflow_peer_domains (peer_ip, domain, resolved_at)
+	if len(todo) == 0 {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+		defer cancel()
+		domains := make(map[string]string, len(todo))
+		var mu sync.Mutex
+		var wg sync.WaitGroup
+		sem := make(chan struct{}, 64)
+		for _, p := range todo {
+			wg.Add(1)
+			go func(ip string) {
+				defer wg.Done()
+				sem <- struct{}{}
+				defer func() { <-sem }()
+				d := lookup(ctx, ip)
+				mu.Lock()
+				domains[ip] = d
+				mu.Unlock()
+			}(p)
+		}
+		wg.Wait()
+		for _, p := range todo {
+			peerResolveInflight.Delete(p)
+		}
+		if dbOK {
+			if ex, ok := r.db.(peerDomainExecer); ok {
+				ips := make([]string, 0, len(todo))
+				doms := make([]string, 0, len(todo))
+				for _, p := range todo {
+					ips = append(ips, p)
+					doms = append(doms, domains[p])
+				}
+				_, _ = ex.Exec(ctx, `INSERT INTO netflow_peer_domains (peer_ip, domain, resolved_at)
 				SELECT u.peer_ip, u.domain, now() FROM unnest($1::text[], $2::text[]) AS u(peer_ip, domain)
 				ON CONFLICT (peer_ip) DO UPDATE
 				SET domain = EXCLUDED.domain, resolved_at = now()`, ips, doms)
+			}
 		}
-	}
-	return domains
+	}()
 }
 
 func appForPeerPort(protocol string, peerPort int) string {
@@ -415,7 +486,10 @@ func (r *Reader) sitesRows(ctx context.Context, from time.Time, routerID, custom
 		}
 		query += sub + ")"
 	}
-	query += ` GROUP BY 1, 2, 3, 5, 6, 7 ORDER BY SUM(ns.bytes) DESC`
+	// Tanpa ORDER BY: planner memakai HashAggregate (sort grup
+	// 80 ribu baris di disk dulu ±1 detik); urutan terbesar
+	// dikerjakan Go sesudah scan.
+	query += ` GROUP BY 1, 2, 3, 5, 6, 7`
 
 	rows, err := r.db.Query(ctx, query, args...)
 	if err != nil {
@@ -440,7 +514,28 @@ func (r *Reader) sitesRows(ctx context.Context, from time.Time, routerID, custom
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Bytes > out[j].Bytes })
 	return out, nil
+}
+
+var sitesIndexOnce sync.Once
+
+// ensureSitesIndexAsync membuat index penutup query Situs sekali
+// di latar belakang (tidak memblokir permintaan pertama).
+func (r *Reader) ensureSitesIndexAsync() {
+	sitesIndexOnce.Do(func() {
+		ex, ok := r.db.(peerDomainExecer)
+		if !ok {
+			return
+		}
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+			defer cancel()
+			_, _ = ex.Exec(ctx, `CREATE INDEX IF NOT EXISTS netflow_sites_cover_idx
+				ON netflow_samples (captured_at, customer_id, direction, src_ip, dst_ip, src_port, dst_port, protocol)
+				INCLUDE (bytes, flows, packets, router_id)`)
+		}()
+	})
 }
 
 func siteCustKey(rec CustomerSiteRecord) string {
@@ -457,12 +552,83 @@ func siteCustKey(rec CustomerSiteRecord) string {
 // + Lainnya per IP lawan. Dengan customerID/customerName payload
 // lengkap per pelanggan itu: semua situs/kategori/domain riwayat
 // rentang + bagian live bucket terakhir, tanpa potongan top-N.
+type sitesCacheEntry struct {
+	data *SitesData
+	at   time.Time
+}
+
+type sitesCall struct {
+	done chan struct{}
+	data *SitesData
+	err  error
+}
+
+// Cache agregat Situs 90 detik + stale-while-revalidate +
+// singleflight: scan SQL penuh semua data tetap jalan di latar
+// belakang, permintaan frontend tidak menunggu ±12 detik dan
+// tidak jatuh ke cadangan sesi terpotong. Bucket sampel 5 menit,
+// jadi cache 90 detik tidak menyembunyikan bucket baru lama.
+const sitesCacheTTL = 90 * time.Second
+
 func (r *Reader) Sites(ctx context.Context, rangeStr string, routerID string, customerID string, customerName string) (*SitesData, error) {
 	switch rangeStr {
 	case "1h", "6h", "24h", "7d", "30d":
 	default:
 		rangeStr = "1h"
 	}
+	r.ensureSitesIndexAsync()
+	key := rangeStr + "|" + routerID + "|" + customerID + "|" + customerName
+	r.sitesMu.Lock()
+	if r.sitesCache == nil {
+		r.sitesCache = map[string]*sitesCacheEntry{}
+		r.sitesInflight = map[string]*sitesCall{}
+	}
+	if e, ok := r.sitesCache[key]; ok {
+		if time.Since(e.at) < sitesCacheTTL {
+			r.sitesMu.Unlock()
+			return e.data, nil
+		}
+		if _, busy := r.sitesInflight[key]; !busy {
+			call := &sitesCall{done: make(chan struct{})}
+			r.sitesInflight[key] = call
+			go r.refreshSitesCache(key, call, rangeStr, routerID, customerID, customerName)
+		}
+		r.sitesMu.Unlock()
+		return e.data, nil
+	}
+	if call, busy := r.sitesInflight[key]; busy {
+		r.sitesMu.Unlock()
+		select {
+		case <-call.done:
+			return call.data, call.err
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	call := &sitesCall{done: make(chan struct{})}
+	r.sitesInflight[key] = call
+	r.sitesMu.Unlock()
+	r.refreshSitesCache(key, call, rangeStr, routerID, customerID, customerName)
+	return call.data, call.err
+}
+
+func (r *Reader) refreshSitesCache(key string, call *sitesCall, rangeStr, routerID, customerID, customerName string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	call.data, call.err = r.sitesCompute(ctx, rangeStr, routerID, customerID, customerName)
+	r.sitesMu.Lock()
+	if call.err == nil && call.data != nil {
+		if r.sitesCache == nil {
+			r.sitesCache = map[string]*sitesCacheEntry{}
+		}
+		r.sitesCache[key] = &sitesCacheEntry{data: call.data, at: time.Now()}
+	}
+	delete(r.sitesInflight, key)
+	r.sitesMu.Unlock()
+	close(call.done)
+}
+
+func (r *Reader) sitesCompute(ctx context.Context, rangeStr string, routerID string, customerID string, customerName string) (*SitesData, error) {
 	d := parseRangeDuration(rangeStr)
 	now := time.Now()
 	from := now.Add(-d)
@@ -511,6 +677,10 @@ func (r *Reader) Sites(ctx context.Context, rangeStr string, routerID string, cu
 		for i := range recs {
 			d := domains[recs[i].PeerIP]
 			if d == "" {
+				if _, label, basis, ok := knownCachePeer(recs[i].PeerIP); ok {
+					recs[i].Domain = label
+					recs[i].Basis = basis + ": " + recs[i].PeerIP
+				}
 				continue
 			}
 			recs[i].Domain = d

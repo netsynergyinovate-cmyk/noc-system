@@ -383,15 +383,19 @@ export function describeLocation(location: AlertLocation) {
 
 // --- Tampilan waktu -------------------------------------------------------
 
+// Selalu WIB (Asia/Jakarta), bukan zona browser: layar yang zona
+// waktunya UTC dulu menampilkan jam NetFlow mundur 7 jam.
 const clockFormat = new Intl.DateTimeFormat("id-ID", {
   hour: "2-digit",
   minute: "2-digit",
   second: "2-digit",
   hour12: false,
+  timeZone: "Asia/Jakarta",
 });
 const dayFormat = new Intl.DateTimeFormat("id-ID", {
   day: "numeric",
   month: "short",
+  timeZone: "Asia/Jakarta",
 });
 
 // "14.32.07", dengan tanggal di depannya bila bukan hari yang sama dengan `now`

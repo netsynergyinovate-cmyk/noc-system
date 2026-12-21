@@ -87,6 +87,18 @@ services:
       GO_DIAGNOSTICS_RUN: ${GO_DIAGNOSTICS_RUN:-}
       GO_DIAGNOSTICS_ATTACH: ${GO_DIAGNOSTICS_ATTACH:-}
       GO_DIAGNOSTICS_POLICY: ${GO_DIAGNOSTICS_POLICY:-}
+      # Batch 16 jaringan baca 8 flag app-saja kosong
+      # bawaan (backend tidak menerima flag; urutan nyala
+      # onus, olts-db, routers, ont-web, cpe Q1, routers-
+      # live, olts-live, cpe-detail Q2 terakhir).
+      GO_ONUS_READ: ${GO_ONUS_READ:-}
+      GO_OLTS_DB_READ: ${GO_OLTS_DB_READ:-}
+      GO_ROUTERS_READ: ${GO_ROUTERS_READ:-}
+      GO_ONT_WEB_SETTINGS_READ: ${GO_ONT_WEB_SETTINGS_READ:-}
+      GO_CPE_READ: ${GO_CPE_READ:-}
+      GO_ROUTERS_LIVE_READ: ${GO_ROUTERS_LIVE_READ:-}
+      GO_OLTS_LIVE_READ: ${GO_OLTS_LIVE_READ:-}
+      GO_CPE_DETAIL_READ: ${GO_CPE_DETAIL_READ:-}
       GO_MAP_READ: ${GO_MAP_READ:-}
       GO_PETA_READ: ${GO_PETA_READ:-}
       GO_BILLING_WA: ${GO_BILLING_WA:-}
@@ -135,6 +147,11 @@ services:
       GENIEACS_NBI_USER: ${GENIEACS_NBI_USER:-}
       GENIEACS_NBI_PASSWORD: ${GENIEACS_NBI_PASSWORD:-}
       GENIEACS_TIMEOUT_MS: ${GENIEACS_TIMEOUT_MS:-}
+      # Batch 16 cpe/config: env sama app+backend agar
+      # uiUrl/tunnelHost Go identik legacy; nilai tidak
+      # dicatat log.
+      GENIEACS_UI_URL: ${GENIEACS_UI_URL:-}
+      GENIEACS_TUNNEL_TARGET: ${GENIEACS_TUNNEL_TARGET:-}
       # OSRM untuk POST /api/snap (compose.osrm.yaml, jaringan yang sama).
       OSRM_BASE_URL: ${OSRM_BASE_URL:-http://osrm:5000}
       LOGTO_ENDPOINT: ${LOGTO_ENDPOINT:-http://localhost:3301}
@@ -231,6 +248,11 @@ services:
       GENIEACS_NBI_USER: ${GENIEACS_NBI_USER:-}
       GENIEACS_NBI_PASSWORD: ${GENIEACS_NBI_PASSWORD:-}
       GENIEACS_TIMEOUT_MS: ${GENIEACS_TIMEOUT_MS:-}
+      # Batch 16 cpe/config: env sama app+backend agar
+      # uiUrl/tunnelHost Go identik legacy; nilai tidak
+      # dicatat log.
+      GENIEACS_UI_URL: ${GENIEACS_UI_URL:-}
+      GENIEACS_TUNNEL_TARGET: ${GENIEACS_TUNNEL_TARGET:-}
       # Batch 11 snap segmen peta devices Go: OSRM self-host yang sama.
       OSRM_BASE_URL: ${OSRM_BASE_URL:-http://osrm:5000}
       # Batch 13 config/status: env yang sama ke app+backend

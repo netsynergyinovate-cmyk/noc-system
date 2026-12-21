@@ -234,6 +234,19 @@ type Options struct {
 	// dibaca app (proxy+collector Next mati) dan backend
 	// (collector Go hidup) — pengecualian kepemilikan collector.
 	TrafficVlans TrafficVlansStore
+	// NetworkRead melayani jaringan baca 24 GET (Batch 16:
+	// routers/olts/onus/cpe/ont-web settings). Kosong berarti
+	// rute tidak terdaftar; 8 flag Next GO_*_READ bawaan mati
+	// yang menentukan trafik publik. Routers existing dipakai
+	// in-process untuk MikroTik hidup.
+	NetworkRead NetworkReadStore
+	// NetworkReadDemo = DashboardMode "demo" (mock/simulator
+	// legacy routers/olts; CPE memakai env DASHBOARD_DATA
+	// mentah persis getGenieacsConfig).
+	NetworkReadDemo bool
+	// NetworkReadEnv sumber env CPE/config; kosong =
+	// os.Getenv. Nilai env tidak dicatat di log.
+	NetworkReadEnv func(string) string
 	// MapRead melayani map baca 21 GET (Batch 8), PetaRead peta
 	// baca 6 GET (Batch 8). Kosong berarti rute grup itu tidak
 	// terdaftar; dua grup independen, flag Next GO_MAP_READ /
@@ -503,6 +516,13 @@ func NewHandler(opts Options) http.Handler {
 			registerAnomaliesDiagnostics(mux, opts)
 		} else if opts.Logger != nil {
 			opts.Logger.Warn("rute diagnostics Batch 15 tidak didaftarkan: guard kosong")
+		}
+	}
+	if opts.NetworkRead != nil {
+		if opts.Guard != nil {
+			registerNetworkRead(mux, opts)
+		} else if opts.Logger != nil {
+			opts.Logger.Warn("rute network-read Batch 16 tidak didaftarkan: guard kosong")
 		}
 	}
 	if opts.ConfigStatus {

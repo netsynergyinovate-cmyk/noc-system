@@ -3,15 +3,28 @@ import { ApiError, withApiSession } from "@/lib/api";
 import { MikrotikRestClient } from "@/lib/mikrotik/client";
 import { getRouterDecryptedCredentials } from "@/services/device-credentials.service";
 
+import { encodeGoPathSegment } from "@/lib/go-proxy-core";
+import { goFlag, proxyGo } from "@/lib/go-proxy";
+
 export const runtime = "nodejs";
 
 // Baca kolom address= layanan RouterOS lewat backend Go (satu gateway).
 // Dipakai notifikasi untuk menyusun perintah allow-list versi TAMBAH.
-export const GET = (
+export async function GET(
   request: Request,
   { params }: { params: Promise<{ id: string }> },
-) =>
-  withApiSession(request, async () => {
+) {
+  // Batch 16: flag menyala = Go Jalur A; gagal = 502
+  // eksplisit tanpa fallback legacy.
+  if (goFlag("routers-live-read")) {
+    const { id } = await params;
+    return proxyGo(
+      request,
+      "routers-live-read",
+      `/api/routers/${encodeGoPathSegment(id)}/service`,
+    );
+  }
+  return withApiSession(request, async () => {
     const { id } = await params;
     const service = new URL(request.url).searchParams.get("name");
     if (service !== "www" && service !== "api") {
@@ -37,3 +50,4 @@ export const GET = (
     const address = typeof first?.address === "string" ? first.address : "";
     return NextResponse.json({ data: { address } });
   });
+}

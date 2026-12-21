@@ -4,9 +4,16 @@ import { listRoutersWithStatus } from "@/services/devices.service";
 import { createRouter } from "@/services/routers.service";
 import { createRouterSchema } from "@/validators/routers";
 
+import { goFlag, proxyGo } from "@/lib/go-proxy";
+
 export const runtime = "nodejs";
 
-export function GET(request: Request) {
+export async function GET(request: Request) {
+  // Batch 16: flag menyala = Go Jalur A; gagal = 502
+  // eksplisit tanpa fallback legacy.
+  if (goFlag("routers-read")) {
+    return proxyGo(request, "routers-read", "/api/routers");
+  }
   return withApiSession(request, async () =>
     Response.json({ data: await listRoutersWithStatus() }),
   );

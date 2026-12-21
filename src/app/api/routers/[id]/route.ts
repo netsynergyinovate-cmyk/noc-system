@@ -10,12 +10,25 @@ import { updateRouterSchema } from "@/validators/routers";
 import { oltIdSchema as uuidSchema } from "@/validators/devices";
 import { ApiError } from "@/lib/api";
 
+import { encodeGoPathSegment } from "@/lib/go-proxy-core";
+import { goFlag, proxyGo } from "@/lib/go-proxy";
+
 export const runtime = "nodejs";
 
 export async function GET(
   request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
+  // Batch 16: flag menyala = Go Jalur A; gagal = 502
+  // eksplisit tanpa fallback legacy.
+  if (goFlag("routers-read")) {
+    const { id } = await params;
+    return proxyGo(
+      request,
+      "routers-read",
+      `/api/routers/${encodeGoPathSegment(id)}`,
+    );
+  }
   return withApiSession(request, async () => {
     const { id } = await params;
     if (!uuidSchema.safeParse(id).success) {

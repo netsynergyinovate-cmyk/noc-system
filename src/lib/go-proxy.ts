@@ -80,6 +80,22 @@ export function goFlag(group: GoGroup): boolean {
       return goFlagEnabled(process.env.GO_DIAGNOSTICS_ATTACH);
     case "diagnostics-policy":
       return goFlagEnabled(process.env.GO_DIAGNOSTICS_POLICY);
+    case "onus-read":
+      return goFlagEnabled(process.env.GO_ONUS_READ);
+    case "olts-db-read":
+      return goFlagEnabled(process.env.GO_OLTS_DB_READ);
+    case "routers-read":
+      return goFlagEnabled(process.env.GO_ROUTERS_READ);
+    case "ont-web-settings-read":
+      return goFlagEnabled(process.env.GO_ONT_WEB_SETTINGS_READ);
+    case "cpe-read":
+      return goFlagEnabled(process.env.GO_CPE_READ);
+    case "routers-live-read":
+      return goFlagEnabled(process.env.GO_ROUTERS_LIVE_READ);
+    case "olts-live-read":
+      return goFlagEnabled(process.env.GO_OLTS_LIVE_READ);
+    case "cpe-detail-read":
+      return goFlagEnabled(process.env.GO_CPE_DETAIL_READ);
     case "map-read":
       return goFlagEnabled(process.env.GO_MAP_READ);
     case "peta-read":
@@ -183,6 +199,33 @@ function backendUnreachable(
       /^\/api\/anomalies\/diagnostics\/(?!policy(?:\/|$))[^/]+/,
       "/api/anomalies/diagnostics/{runId}",
     );
+  } else if (
+    group === "onus-read" ||
+    group === "olts-db-read" ||
+    group === "routers-read" ||
+    group === "ont-web-settings-read" ||
+    group === "cpe-read" ||
+    group === "routers-live-read" ||
+    group === "olts-live-read" ||
+    group === "cpe-detail-read"
+  ) {
+    // Batch 16: segmen {id} perangkat/CPE diredaksi (PII);
+    // literal resources/critical-optics/stale/config/tasks
+    // tetap informatif, query tidak pernah dilog.
+    logPath = path
+      .replace(
+        /^\/api\/routers\/(?!resources(?:\/|$))[^/]+/,
+        "/api/routers/{id}",
+      )
+      .replace(
+        /^\/api\/olts\/(?!critical-optics(?:\/|$))[^/]+/,
+        "/api/olts/{id}",
+      )
+      .replace(/^\/api\/onus\/(?!stale(?:\/|$))[^/]+/, "/api/onus/{id}")
+      .replace(
+        /^\/api\/cpe\/(?!config(?:\/|$)|tasks(?:\/|$))[^/]+/,
+        "/api/cpe/{id}",
+      );
   }
   console.error(goProxyFailureLogLine(group, logPath, failure));
   return Response.json(goBackendUnreachableBody(), {

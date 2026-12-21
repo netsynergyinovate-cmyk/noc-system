@@ -7,12 +7,19 @@ import {
 } from "@/services/ont-web-settings.service";
 import { ontWebSettingsSchema } from "@/validators/devices";
 
+import { goFlag, proxyGo } from "@/lib/go-proxy";
+
 export const runtime = "nodejs";
 
 // Pengaturan "Pasang GenieACS lewat web ONT" (alamat ACS + kredensial admin modem).
 // Izin sama dengan aksi tulis ke modem: cpe:manage. Kata sandi hanya diterima,
 // tidak pernah dikembalikan (hanya penanda "sudah ada").
-export function GET(request: Request) {
+export async function GET(request: Request) {
+  // Batch 16: flag menyala = Go Jalur A; gagal = 502
+  // eksplisit tanpa fallback legacy.
+  if (goFlag("ont-web-settings-read")) {
+    return proxyGo(request, "ont-web-settings-read", "/api/ont-web/settings");
+  }
   return withApiPermission(request, { cpe: ["manage"] }, async () =>
     Response.json(await getOntWebSettings(), {
       headers: { "Cache-Control": "no-store" },

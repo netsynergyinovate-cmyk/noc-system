@@ -8,6 +8,9 @@ import {
 } from "@/services/onu-change.service";
 import { oltIdSchema } from "@/validators/devices";
 
+import { encodeGoPathSegment } from "@/lib/go-proxy-core";
+import { goFlag, proxyGo } from "@/lib/go-proxy";
+
 export const runtime = "nodejs";
 
 type Context = { params: Promise<{ id: string }> };
@@ -24,6 +27,15 @@ async function requireOlt(rawId: string) {
 // ONU online belum terpetakan: pelanggan baru, ONT diganti, atau perlu dicek (+ status billing).
 export async function GET(request: Request, context: Context) {
   const { id: rawId } = await context.params;
+  // Batch 16: flag menyala = Go Jalur A; gagal = 502
+  // eksplisit tanpa fallback legacy.
+  if (goFlag("olts-live-read")) {
+    return proxyGo(
+      request,
+      "olts-live-read",
+      `/api/olts/${encodeGoPathSegment(rawId)}/onu-changes`,
+    );
+  }
   return withApiPermission(request, { cpe: ["manage"] }, async () => {
     const id = await requireOlt(rawId);
     const sessions = await loadPppSessions();

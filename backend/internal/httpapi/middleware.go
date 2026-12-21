@@ -50,6 +50,51 @@ func (r *statusRecorder) Unwrap() http.ResponseWriter { return r.ResponseWriter 
 // potongan id (mis. username ber-%2F yang terdekode jadi "/") tidak
 // ikut tercatat sebagian.
 func logPath(path string) string {
+	// Batch 16: segmen {id} routers/olts/onus/cpe diredaksi
+	// (id perangkat/pelanggan PII), termasuk jalur legacy
+	// v1 routers/{id}/read|measure|service yang dipakai
+	// loadPppSessions Next (temuan drill: routerId mentah
+	// di log); literal resources/health/preflight/
+	// critical-optics/stale/config/tasks tetap; suffix hanya
+	// subrute dikenal, ponIndex angka tetap informatif.
+	for _, spec := range []struct {
+		prefix   string
+		literals []string
+		suffixes []string
+	}{
+		{"/api/routers/", []string{"resources"},
+			[]string{"pppoe", "queues", "service"}},
+		{"/api/olts/", []string{"critical-optics"},
+			[]string{"onus", "optical", "pon", "onu-changes"}},
+		{"/api/onus/", []string{"stale"}, []string{"map"}},
+		{"/api/cpe/", []string{"config", "tasks"},
+			[]string{"detail"}},
+		{"/api/v1/routers/", []string{"health", "preflight"},
+			[]string{"read", "measure", "service"}},
+	} {
+		rest, ok := strings.CutPrefix(path, spec.prefix)
+		if !ok || rest == "" {
+			continue
+		}
+		for _, lit := range spec.literals {
+			if rest == lit {
+				return path
+			}
+		}
+		_, suffix, has := strings.Cut(rest, "/")
+		if !has {
+			return spec.prefix + "{id}"
+		}
+		if strings.HasPrefix(suffix, "pon/") {
+			return spec.prefix + "{id}/pon/{ponIndex}"
+		}
+		for _, known := range spec.suffixes {
+			if strings.TrimSuffix(suffix, "/") == known {
+				return spec.prefix + "{id}/" + suffix
+			}
+		}
+		return spec.prefix + "{id}"
+	}
 	// Batch 15: segmen {runId} diagnostics diredaksi (korelasi
 	// run/pelanggan), termasuk jalur legacy v1 existing
 	// (temuan drill gerbang: runId mentah di log v1); literal

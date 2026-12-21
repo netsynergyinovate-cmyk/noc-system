@@ -4,9 +4,16 @@ import { testOltConnection } from "@/services/device-connection.service";
 import { createOlt, listDevices } from "@/services/devices.service";
 import { createOltSchema } from "@/validators/devices";
 
+import { goFlag, proxyGo } from "@/lib/go-proxy";
+
 export const runtime = "nodejs";
 
-export function GET(request: Request) {
+export async function GET(request: Request) {
+  // Batch 16: flag menyala = Go Jalur A; gagal = 502
+  // eksplisit tanpa fallback legacy.
+  if (goFlag("olts-db-read")) {
+    return proxyGo(request, "olts-db-read", "/api/olts");
+  }
   return withApiSession(request, async () => {
     const devices = await listDevices();
     return Response.json({ data: devices.olts });

@@ -46,14 +46,14 @@ export function goFlag(group: GoGroup): boolean {
       return goFlagEnabled(process.env.GO_CUSTOMERS_READ);
     case "customers-write":
       return goFlagEnabled(process.env.GO_CUSTOMERS_WRITE);
-    case "map-read":
-      return goFlagEnabled(process.env.GO_MAP_READ);
-    case "peta-read":
-      return goFlagEnabled(process.env.GO_PETA_READ);
     case "map-drawing-write":
       return goFlagEnabled(process.env.GO_MAP_DRAWING_WRITE);
     case "peta-layers-write":
       return goFlagEnabled(process.env.GO_PETA_LAYERS_WRITE);
+    case "map-read":
+      return goFlagEnabled(process.env.GO_MAP_READ);
+    case "peta-read":
+      return goFlagEnabled(process.env.GO_PETA_READ);
   }
 }
 

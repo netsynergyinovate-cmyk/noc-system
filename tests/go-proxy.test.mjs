@@ -22,10 +22,10 @@ test("peta grup -> nama flag env + cap body", () => {
     infrastructure: "GO_INFRASTRUCTURE",
     "customers-read": "GO_CUSTOMERS_READ",
     "customers-write": "GO_CUSTOMERS_WRITE",
-    "map-read": "GO_MAP_READ",
-    "peta-read": "GO_PETA_READ",
     "map-drawing-write": "GO_MAP_DRAWING_WRITE",
     "peta-layers-write": "GO_PETA_LAYERS_WRITE",
+    "map-read": "GO_MAP_READ",
+    "peta-read": "GO_PETA_READ",
   });
   assert.equal(core.GO_BODY_CAPS.notes, 128 * 1024);
   assert.equal(core.GO_BODY_CAPS.tutorial, 256 * 1024);
@@ -36,21 +36,21 @@ test("peta grup -> nama flag env + cap body", () => {
   assert.equal(core.GO_BODY_CAPS.infrastructure, 256 * 1024);
   assert.equal(core.GO_BODY_CAPS["customers-read"], 16 * 1024);
   assert.equal(core.GO_BODY_CAPS["customers-write"], 16 * 1024);
-  assert.equal(core.GO_BODY_CAPS["map-read"], 16 * 1024);
-  assert.equal(core.GO_BODY_CAPS["peta-read"], 16 * 1024);
   // Batch 9 cap 1 MiB kedua grup tulis (Q2).
   assert.equal(core.GO_BODY_CAPS["map-drawing-write"], 1024 * 1024);
   assert.equal(core.GO_BODY_CAPS["peta-layers-write"], 1024 * 1024);
+  assert.equal(core.GO_BODY_CAPS["map-read"], 16 * 1024);
+  assert.equal(core.GO_BODY_CAPS["peta-read"], 16 * 1024);
   // Timeout per grup Q7: alignment 30 detik, sisanya 12.
   // Batch 7 customers-write 180 detik (capture + pullFresh).
   assert.equal(core.GO_PROXY_TIMEOUTS_MS.alignment, 30_000);
   assert.equal(core.GO_PROXY_TIMEOUTS_MS["customers-write"], 180_000);
   // Batch 8 map/peta 30 detik (payload besar + GenieACS/MikroTik).
-  assert.equal(core.GO_PROXY_TIMEOUTS_MS["map-read"], 30_000);
-  assert.equal(core.GO_PROXY_TIMEOUTS_MS["peta-read"], 30_000);
   // Batch 9 proxy 30 detik kedua grup tulis (Q3).
   assert.equal(core.GO_PROXY_TIMEOUTS_MS["map-drawing-write"], 30_000);
   assert.equal(core.GO_PROXY_TIMEOUTS_MS["peta-layers-write"], 30_000);
+  assert.equal(core.GO_PROXY_TIMEOUTS_MS["map-read"], 30_000);
+  assert.equal(core.GO_PROXY_TIMEOUTS_MS["peta-read"], 30_000);
   for (const group of [
     "notes",
     "tutorial",
@@ -575,6 +575,94 @@ test("route Batch 7 customers-write: 8 sisipan mutasi saja, GET utuh", () => {
   );
 });
 
+test("route Batch 9 drawing/peta write: sisipan mutasi saja, GET Batch 8 utuh", () => {
+  // 413 drawing datar {ok:false,error} (Q2), peta bersarang di atas.
+  assert.deepEqual(core.goPayloadTooLargeBody("map-drawing-write"), {
+    ok: false,
+    error: "Body permintaan terlalu besar.",
+  });
+  // DELETE body dibuang kedua grup (jangan masuk opt-in).
+  assert.equal(core.GO_DELETE_BODY_GROUPS.has("map-drawing-write"), false);
+  assert.equal(core.GO_DELETE_BODY_GROUPS.has("peta-layers-write"), false);
+
+  const drawingRoutes = [
+    ["../src/app/api/map/drawing-layers/route.ts", ["POST", "PUT"]],
+    ["../src/app/api/map/drawing-layers/[id]/route.ts", ["PATCH", "DELETE"]],
+    ["../src/app/api/map/drawing-layers/[id]/opacity/route.ts", ["PATCH"]],
+    // PATCH reorder alias memanggil POST: satu sisipan di POST cukup.
+    ["../src/app/api/map/drawing-layers/reorder/route.ts", ["POST"]],
+  ];
+  const petaRoutes = [
+    ["../src/app/api/peta/layers/route.ts", ["POST"]],
+    ["../src/app/api/peta/layers/[id]/route.ts", ["PUT", "DELETE"]],
+  ];
+  for (const [routes, group, readGroup] of [
+    [drawingRoutes, "map-drawing-write", "map-read"],
+    [petaRoutes, "peta-layers-write", "peta-read"],
+  ]) {
+    for (const [path, methods] of routes) {
+      const src = read(path);
+      assert.equal(
+        src.match(new RegExp(`goFlag\\("${group}"\\)`, "g")).length,
+        methods.length,
+        path,
+      );
+      for (const method of methods) {
+        const at = src.indexOf(`function ${method}`);
+        assert.ok(at >= 0, `${path} ${method}`);
+        const next = src.indexOf("export", at + 10);
+        const block = src.slice(at, next === -1 ? undefined : next);
+        const flagAt = block.indexOf(`goFlag("${group}")`);
+        assert.ok(flagAt >= 0, `${path} ${method} sisipan`);
+        const guardAt = Math.min(
+          ...["return withApiSession", "return withApiPermission"]
+            .map((needle) => block.indexOf(needle))
+            .filter((i) => i >= 0),
+        );
+        assert.ok(flagAt < guardAt, `${path} ${method} sebelum guard`);
+      }
+      // GET file sama tetap jalur baca Batch 8, bukan flag tulis.
+      const getAt = src.indexOf("function GET");
+      if (getAt >= 0) {
+        const next = src.indexOf("export", getAt + 10);
+        const block = src.slice(getAt, next === -1 ? undefined : next);
+        assert.equal(block.includes(`goFlag("${group}")`), false, path);
+        assert.equal(block.includes(`goFlag("${readGroup}")`), true, path);
+      }
+    }
+  }
+  // Encoder id: drawing teks bebas, peta UUID pola notes.
+  assert.match(
+    read("../src/app/api/map/drawing-layers/[id]/route.ts"),
+    /encodeGoTextPathSegment\(\(await params\)\.id\)/,
+  );
+  assert.match(
+    read("../src/app/api/map/drawing-layers/[id]/opacity/route.ts"),
+    /encodeGoTextPathSegment\(\(await params\)\.id\)/,
+  );
+  assert.match(
+    read("../src/app/api/peta/layers/[id]/route.ts"),
+    /encodeGoPathSegment\(\(await props\.params\)\.id\)/,
+  );
+  // Flag literal + redaksi log 502 (drawing kecuali reorder, peta id).
+  const proxy = read("../src/lib/go-proxy.ts");
+  assert.match(proxy, /process\.env\.GO_MAP_DRAWING_WRITE/);
+  assert.match(proxy, /process\.env\.GO_PETA_LAYERS_WRITE/);
+  assert.match(proxy, /reorder\(\?:/);
+  assert.match(proxy, /\/api\/map\/drawing-layers\/\{id\}/);
+  assert.match(proxy, /\/api\/peta\/layers\/\{id\}/);
+  // Compose: dua flag kosong app saja (satu kemunculan per file).
+  for (const compose of ["../compose.yaml", "../compose.coolify.yaml"]) {
+    const src = read(compose);
+    for (const name of ["GO_MAP_DRAWING_WRITE", "GO_PETA_LAYERS_WRITE"])
+      assert.equal(
+        src.match(new RegExp(`${name}: \\$\\{${name}:-\\}`, "g")).length,
+        1,
+        `${compose} ${name}`,
+      );
+  }
+});
+
 test("route Batch 8 map/peta: 27 sisipan GET saja, mutasi utuh", () => {
   const mapRoutes = [
     "../src/app/api/map/cables/route.ts",
@@ -678,92 +766,4 @@ test("route Batch 8 map/peta: 27 sisipan GET saja, mutasi utuh", () => {
   assert.match(proxy, /process\.env\.GO_PETA_READ/);
   assert.match(proxy, /\/api\/map\/customers\/\{id\}/);
   assert.match(proxy, /\/api\/peta\/\$1\/\{id\}/);
-});
-
-test("route Batch 9 drawing/peta write: sisipan mutasi saja, GET Batch 8 utuh", () => {
-  // 413 drawing datar {ok:false,error} (Q2), peta bersarang di atas.
-  assert.deepEqual(core.goPayloadTooLargeBody("map-drawing-write"), {
-    ok: false,
-    error: "Body permintaan terlalu besar.",
-  });
-  // DELETE body dibuang kedua grup (jangan masuk opt-in).
-  assert.equal(core.GO_DELETE_BODY_GROUPS.has("map-drawing-write"), false);
-  assert.equal(core.GO_DELETE_BODY_GROUPS.has("peta-layers-write"), false);
-
-  const drawingRoutes = [
-    ["../src/app/api/map/drawing-layers/route.ts", ["POST", "PUT"]],
-    ["../src/app/api/map/drawing-layers/[id]/route.ts", ["PATCH", "DELETE"]],
-    ["../src/app/api/map/drawing-layers/[id]/opacity/route.ts", ["PATCH"]],
-    // PATCH reorder alias memanggil POST: satu sisipan di POST cukup.
-    ["../src/app/api/map/drawing-layers/reorder/route.ts", ["POST"]],
-  ];
-  const petaRoutes = [
-    ["../src/app/api/peta/layers/route.ts", ["POST"]],
-    ["../src/app/api/peta/layers/[id]/route.ts", ["PUT", "DELETE"]],
-  ];
-  for (const [routes, group, readGroup] of [
-    [drawingRoutes, "map-drawing-write", "map-read"],
-    [petaRoutes, "peta-layers-write", "peta-read"],
-  ]) {
-    for (const [path, methods] of routes) {
-      const src = read(path);
-      assert.equal(
-        src.match(new RegExp(`goFlag\\("${group}"\\)`, "g")).length,
-        methods.length,
-        path,
-      );
-      for (const method of methods) {
-        const at = src.indexOf(`function ${method}`);
-        assert.ok(at >= 0, `${path} ${method}`);
-        const next = src.indexOf("export", at + 10);
-        const block = src.slice(at, next === -1 ? undefined : next);
-        const flagAt = block.indexOf(`goFlag("${group}")`);
-        assert.ok(flagAt >= 0, `${path} ${method} sisipan`);
-        const guardAt = Math.min(
-          ...["return withApiSession", "return withApiPermission"]
-            .map((needle) => block.indexOf(needle))
-            .filter((i) => i >= 0),
-        );
-        assert.ok(flagAt < guardAt, `${path} ${method} sebelum guard`);
-      }
-      // GET file sama tetap jalur baca Batch 8, bukan flag tulis.
-      const getAt = src.indexOf("function GET");
-      if (getAt >= 0) {
-        const next = src.indexOf("export", getAt + 10);
-        const block = src.slice(getAt, next === -1 ? undefined : next);
-        assert.equal(block.includes(`goFlag("${group}")`), false, path);
-        assert.equal(block.includes(`goFlag("${readGroup}")`), true, path);
-      }
-    }
-  }
-  // Encoder id: drawing teks bebas, peta UUID pola notes.
-  assert.match(
-    read("../src/app/api/map/drawing-layers/[id]/route.ts"),
-    /encodeGoTextPathSegment\(\(await params\)\.id\)/,
-  );
-  assert.match(
-    read("../src/app/api/map/drawing-layers/[id]/opacity/route.ts"),
-    /encodeGoTextPathSegment\(\(await params\)\.id\)/,
-  );
-  assert.match(
-    read("../src/app/api/peta/layers/[id]/route.ts"),
-    /encodeGoPathSegment\(\(await props\.params\)\.id\)/,
-  );
-  // Flag literal + redaksi log 502 (drawing kecuali reorder, peta id).
-  const proxy = read("../src/lib/go-proxy.ts");
-  assert.match(proxy, /process\.env\.GO_MAP_DRAWING_WRITE/);
-  assert.match(proxy, /process\.env\.GO_PETA_LAYERS_WRITE/);
-  assert.match(proxy, /reorder\(\?:/);
-  assert.match(proxy, /\/api\/map\/drawing-layers\/\{id\}/);
-  assert.match(proxy, /\/api\/peta\/layers\/\{id\}/);
-  // Compose: dua flag kosong app saja (satu kemunculan per file).
-  for (const compose of ["../compose.yaml", "../compose.coolify.yaml"]) {
-    const src = read(compose);
-    for (const name of ["GO_MAP_DRAWING_WRITE", "GO_PETA_LAYERS_WRITE"])
-      assert.equal(
-        src.match(new RegExp(`${name}: \\$\\{${name}:-\\}`, "g")).length,
-        1,
-        `${compose} ${name}`,
-      );
-  }
 });

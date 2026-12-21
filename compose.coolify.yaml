@@ -66,10 +66,10 @@ services:
       GO_INFRASTRUCTURE: ${GO_INFRASTRUCTURE:-}
       GO_CUSTOMERS_READ: ${GO_CUSTOMERS_READ:-}
       GO_CUSTOMERS_WRITE: ${GO_CUSTOMERS_WRITE:-}
-      GO_MAP_READ: ${GO_MAP_READ:-}
-      GO_PETA_READ: ${GO_PETA_READ:-}
       GO_MAP_DRAWING_WRITE: ${GO_MAP_DRAWING_WRITE:-}
       GO_PETA_LAYERS_WRITE: ${GO_PETA_LAYERS_WRITE:-}
+      GO_MAP_READ: ${GO_MAP_READ:-}
+      GO_PETA_READ: ${GO_PETA_READ:-}
       # Batch 8 map/peta: env yang sama ke app+backend agar
       # config/tile/GenieACS Go identik legacy; kosong = bawaan
       # legacy. URL tile dapat memuat kunci: jangan dicatat log.
@@ -129,7 +129,10 @@ services:
     pull_policy: always
     restart: always
     ports:
-      - "${BACKEND_PORT:-8090}:8080"
+      # Permanen loopback saja: app memanggil backend lewat jaringan
+      # internal (http://backend:8080), browser/Serve lewat app.
+      # Port host tidak boleh terbuka ke LAN/WireGuard/publik.
+      - "127.0.0.1:${BACKEND_PORT:-8090}:8080"
       - "5514:5514/udp"
       - "2055:2055/udp"
     environment:

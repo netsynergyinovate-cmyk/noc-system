@@ -40,14 +40,15 @@ func rec(src, dst string, sport, dport uint16, bytes uint64) Record {
 	return Record{SrcAddr: net.ParseIP(src), DstAddr: net.ParseIP(dst), SrcPort: sport, DstPort: dport, Proto: 6, Bytes: bytes, Pkts: 1, RouterID: "r1"}
 }
 
-func TestAggregatorDirectionTopPeersAndOther(t *testing.T) {
+func TestAggregatorDirectionAllPeersStored(t *testing.T) {
 	idx := fakeIndex{netip.MustParseAddr("172.16.15.247"): "cust-a"}
 	a := NewAggregator(idx, &recExec{}, 7*24*time.Hour, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	at := time.Date(2026, 10, 22, 15, 2, 0, 0, time.UTC)
 	a.now = func() time.Time { return at }
 
 	var recs []Record
-	// Unduh dari 12 server berbeda (port 443): 10 terbesar + 1 baris "lainnya".
+	// Unduh dari 12 server berbeda (port 443): semua 12 lawan disimpan,
+	// tidak ada lagi pemotongan Top 10 + baris gabungan 0.0.0.0.
 	for i := 0; i < 12; i++ {
 		recs = append(recs, rec("142.250.0."+strconv.Itoa(i+1), "172.16.15.247", 443, 50000, uint64(1000*(i+1))))
 	}
@@ -70,14 +71,14 @@ func TestAggregatorDirectionTopPeersAndOther(t *testing.T) {
 	}
 	rows := a.takeCompleted(at.Add(BucketSize).Truncate(BucketSize).Unix())
 	var down, up, rest int
+	var downBytes uint64
 	for _, r := range rows {
 		switch {
-		case r.Direction == "down" && r.Proto == "lainnya":
+		case r.Proto == "lainnya" || r.SrcIP == "0.0.0.0" || r.DstIP == "0.0.0.0":
 			rest++
-			if r.Bytes != 1000+2000 || r.Flows != 2 || r.SrcIP != "0.0.0.0" {
-				t.Errorf("baris lainnya salah: %+v", r)
-			}
+			t.Errorf("baris gabungan lainnya tidak boleh ada lagi: %+v", r)
 		case r.Direction == "down":
+			downBytes += r.Bytes
 			down++
 			if r.Port != 443 || r.DstIP != "172.16.15.247" || r.Proto != "TCP" {
 				t.Errorf("baris unduh salah: %+v", r)
@@ -92,8 +93,12 @@ func TestAggregatorDirectionTopPeersAndOther(t *testing.T) {
 			t.Errorf("pelanggan/bucket salah: %+v", r)
 		}
 	}
-	if down != TopPeers || up != 1 || rest != 1 {
-		t.Fatalf("down=%d up=%d lainnya=%d", down, up, rest)
+	if down != 12 || up != 1 || rest != 0 {
+		t.Fatalf("down=%d up=%d lainnya=%d, mau 12/1/0", down, up, rest)
+	}
+	// Total byte unduh utuh: 1000+2000+...+12000.
+	if downBytes != 78000 {
+		t.Fatalf("downBytes=%d, mau 78000", downBytes)
 	}
 }
 

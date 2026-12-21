@@ -27,7 +27,10 @@ type SiteCategoryRecord struct {
 	Download  int64  `json:"download"`
 	Upload    int64  `json:"upload"`
 	Bytes     int64  `json:"bytes"`
+	// Sessions = jumlah flow (SUM flows sampel), bukan baris agregat;
+	// Flows alias eksplisitnya supaya label UI tidak menebak.
 	Sessions  int64  `json:"sessions"`
+	Flows     int64  `json:"flows"`
 	Packets   int64  `json:"packets"`
 	Customers int    `json:"customers"`
 	Peers     int    `json:"peers"`
@@ -36,6 +39,7 @@ type SiteCategoryRecord struct {
 
 // CustomerSiteRecord satu baris pelanggan x kategori x IP lawan.
 type CustomerSiteRecord struct {
+	CustomerID   string `json:"customerId"`
 	CustomerName string `json:"customerName"`
 	Pppoe        string `json:"pppoe"`
 	ClientIP     string `json:"clientIp"`
@@ -49,8 +53,10 @@ type CustomerSiteRecord struct {
 	Upload       int64  `json:"upload"`
 	Bytes        int64  `json:"bytes"`
 	Sessions     int64  `json:"sessions"`
+	Flows        int64  `json:"flows"`
 	Packets      int64  `json:"packets"`
 	LastSeen     int64  `json:"lastSeen"`
+	Customers    int    `json:"customers"`
 }
 
 // SitesData hasil agregasi penuh satu rentang.
@@ -60,10 +66,21 @@ type SitesData struct {
 	Download      int64                `json:"download"`
 	Upload        int64                `json:"upload"`
 	TotalSessions int64                `json:"totalSessions"`
+	TotalFlows    int64                `json:"totalFlows"`
+	From          int64                `json:"from"`        // epoch awal rentang SQL
+	GeneratedAt   int64                `json:"generatedAt"` // epoch query dijalankan
 	Customers     int                  `json:"customers"`
 	GroupedRows   int                  `json:"groupedRows"`
+	// Mode per pelanggan (customer_id/customer_name terisi):
+	// CustomerSites = SEMUA baris peer pelanggan itu pada rentang
+	// (riwayat), LiveSites = semua baris peer pada bucket 5 menit
+	// terakhir pelanggan itu (sedang dibuka saat scan terakhir).
+	// Keduanya dari netflow_samples PostgreSQL persisten, bukan memori.
+	CustomerID    string               `json:"customerId,omitempty"`
+	LiveBucketAt  int64                `json:"liveBucketAt,omitempty"`
 	Categories    []SiteCategoryRecord `json:"categories"`
 	CustomerSites []CustomerSiteRecord `json:"customerSites"`
+	LiveSites     []CustomerSiteRecord `json:"liveSites"`
 	Lainnya       []CustomerSiteRecord `json:"lainnya"`
 }
 
@@ -190,7 +207,7 @@ func lookupDomain(ctx context.Context, ip string) string {
 	}
 	ptrMu.Unlock()
 	domain := ""
-	lctx, cancel := context.WithTimeout(ctx, 900*time.Millisecond)
+	lctx, cancel := context.WithTimeout(ctx, 400*time.Millisecond)
 	names, err := net.DefaultResolver.LookupAddr(lctx, ip)
 	cancel()
 	if err == nil && len(names) > 0 {
@@ -205,19 +222,17 @@ func lookupDomain(ctx context.Context, ip string) string {
 	return domain
 }
 
-// Sites mengagregat seluruh sampel rentang terpilih di SQL.
-func (r *Reader) Sites(ctx context.Context, rangeStr string, routerID string) (*SitesData, error) {
-	if rangeStr == "" {
-		rangeStr = "1h"
-	}
-	d := parseRangeDuration(rangeStr)
-	from := time.Now().Add(-d)
-
+// sitesRows menjalankan agregasi SQL penuh satu rentang. liveOnly
+// membatasi ke bucket captured_at terakhir (5 menit) dalam rentang
+// untuk filter yang sama: "sedang dibuka saat scan terakhir".
+// Tanpa LIMIT: semua baris peer hasil GROUP BY dikembalikan.
+func (r *Reader) sitesRows(ctx context.Context, from time.Time, routerID, customerID, customerName string, liveOnly bool) ([]CustomerSiteRecord, error) {
 	query := `
 		SELECT
+			COALESCE(ns.customer_id::text, ''),
 			COALESCE(c.name, 'Belum terpetakan'),
 			COALESCE(c.pppoe_username, ''),
-			CASE WHEN ns.direction = 'down' THEN ns.dst_ip ELSE ns.src_ip END AS client_ip,
+			MAX(CASE WHEN ns.direction = 'down' THEN ns.dst_ip ELSE ns.src_ip END) AS client_ip,
 			CASE WHEN ns.direction = 'down' THEN ns.src_ip ELSE ns.dst_ip END AS peer_ip,
 			CASE WHEN ns.direction = 'down' THEN ns.src_port ELSE ns.dst_port END AS peer_port,
 			ns.protocol,
@@ -230,22 +245,110 @@ func (r *Reader) Sites(ctx context.Context, rangeStr string, routerID string) (*
 		LEFT JOIN customers c ON c.id = ns.customer_id
 		WHERE ns.captured_at >= $1`
 	args := []any{from}
-	if routerID != "" {
-		query += " AND ns.router_id = $2"
-		args = append(args, routerID)
+	add := func(cond string, val any) {
+		args = append(args, val)
+		query += fmt.Sprintf(cond, len(args))
 	}
-	query += ` GROUP BY 1, 2, 3, 4, 5, 6 ORDER BY SUM(ns.bytes) DESC`
+	if routerID != "" {
+		add(" AND ns.router_id = $%d", routerID)
+	}
+	if customerID != "" {
+		add(" AND ns.customer_id::text = $%d", customerID)
+	} else if customerName != "" {
+		add(" AND COALESCE(c.name, 'Belum terpetakan') = $%d", customerName)
+	}
+	if liveOnly {
+		// Bucket terakhir pelanggan ini: subquery memakai filter yang
+		// sama persis (argumen $1..$n yang sudah terkumpul).
+		sub := " AND ns.captured_at = (SELECT MAX(ns2.captured_at) FROM netflow_samples ns2 LEFT JOIN customers c2 ON c2.id = ns2.customer_id WHERE ns2.captured_at >= $1"
+		n := 1
+		if routerID != "" {
+			n++
+			sub += fmt.Sprintf(" AND ns2.router_id = $%d", n)
+		}
+		if customerID != "" {
+			n++
+			sub += fmt.Sprintf(" AND ns2.customer_id::text = $%d", n)
+		} else if customerName != "" {
+			n++
+			sub += fmt.Sprintf(" AND COALESCE(c2.name, 'Belum terpetakan') = $%d", n)
+		}
+		query += sub + ")"
+	}
+	query += ` GROUP BY 1, 2, 3, 5, 6, 7 ORDER BY SUM(ns.bytes) DESC`
 
 	rows, err := r.db.Query(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("sites query: %w", err)
 	}
 	defer rows.Close()
+	out := []CustomerSiteRecord{}
+	for rows.Next() {
+		var rec CustomerSiteRecord
+		var protocol string
+		if err := rows.Scan(&rec.CustomerID, &rec.CustomerName, &rec.Pppoe, &rec.ClientIP,
+			&rec.PeerIP, &rec.PeerPort, &protocol, &rec.Download, &rec.Upload,
+			&rec.Sessions, &rec.Packets, &rec.LastSeen); err != nil {
+			return nil, err
+		}
+		rec.Bytes = rec.Download + rec.Upload
+		rec.Flows = rec.Sessions
+		rec.App = appForPeerPort(protocol, rec.PeerPort)
+		rec.Category, rec.Basis = ClassifySitePeer(rec.PeerIP, rec.PeerPort, rec.App)
+		out = append(out, rec)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func siteCustKey(rec CustomerSiteRecord) string {
+	if rec.CustomerID != "" {
+		return rec.CustomerID
+	}
+	return rec.CustomerName + "|" + rec.ClientIP
+}
+
+// Sites mengagregat seluruh sampel rentang terpilih di SQL
+// (netflow_samples PostgreSQL persisten; retensi bawaan 7 hari,
+// jadi riwayat 24 jam tidak hilang saat restart/deploy).
+// Tanpa filter pelanggan payload diringkas per pelanggan x kategori
+// + Lainnya per IP lawan. Dengan customerID/customerName payload
+// lengkap per pelanggan itu: semua situs/kategori/domain riwayat
+// rentang + bagian live bucket terakhir, tanpa potongan top-N.
+func (r *Reader) Sites(ctx context.Context, rangeStr string, routerID string, customerID string, customerName string) (*SitesData, error) {
+	switch rangeStr {
+	case "1h", "6h", "24h", "7d", "30d":
+	default:
+		rangeStr = "1h"
+	}
+	d := parseRangeDuration(rangeStr)
+	now := time.Now()
+	from := now.Add(-d)
+	perCustomer := customerID != "" || customerName != ""
+
+	history, err := r.sitesRows(ctx, from, routerID, customerID, customerName, false)
+	if err != nil {
+		return nil, err
+	}
+	live := []CustomerSiteRecord{}
+	if perCustomer {
+		live, err = r.sitesRows(ctx, from, routerID, customerID, customerName, true)
+		if err != nil {
+			return nil, err
+		}
+	}
 
 	out := &SitesData{
 		Range:         rangeStr,
+		From:          from.Unix(),
+		GeneratedAt:   now.Unix(),
+		CustomerID:    customerID,
+		GroupedRows:   len(history),
 		Categories:    []SiteCategoryRecord{},
 		CustomerSites: []CustomerSiteRecord{},
+		LiveSites:     []CustomerSiteRecord{},
 		Lainnya:       []CustomerSiteRecord{},
 	}
 	type catAcc struct {
@@ -255,25 +358,14 @@ func (r *Reader) Sites(ctx context.Context, rangeStr string, routerID string) (*
 	}
 	cats := map[string]*catAcc{}
 	customerSet := map[string]bool{}
-
-	for rows.Next() {
-		var rec CustomerSiteRecord
-		var protocol string
-		if err := rows.Scan(&rec.CustomerName, &rec.Pppoe, &rec.ClientIP,
-			&rec.PeerIP, &rec.PeerPort, &protocol, &rec.Download, &rec.Upload,
-			&rec.Sessions, &rec.Packets, &rec.LastSeen); err != nil {
-			return nil, err
-		}
-		rec.Bytes = rec.Download + rec.Upload
-		rec.App = appForPeerPort(protocol, rec.PeerPort)
-		rec.Category, rec.Basis = ClassifySitePeer(rec.PeerIP, rec.PeerPort, rec.App)
-		out.CustomerSites = append(out.CustomerSites, rec)
+	for _, rec := range history {
 		out.TotalBytes += rec.Bytes
 		out.Download += rec.Download
 		out.Upload += rec.Upload
 		out.TotalSessions += rec.Sessions
-		customerSet[rec.CustomerName+"|"+rec.ClientIP] = true
-
+		out.TotalFlows += rec.Flows
+		custKey := siteCustKey(rec)
+		customerSet[custKey] = true
 		acc, ok := cats[rec.Category]
 		if !ok {
 			acc = &catAcc{
@@ -287,19 +379,15 @@ func (r *Reader) Sites(ctx context.Context, rangeStr string, routerID string) (*
 		acc.rec.Upload += rec.Upload
 		acc.rec.Bytes += rec.Bytes
 		acc.rec.Sessions += rec.Sessions
+		acc.rec.Flows += rec.Flows
 		acc.rec.Packets += rec.Packets
 		if rec.LastSeen > acc.rec.LastSeen {
 			acc.rec.LastSeen = rec.LastSeen
 		}
-		acc.customers[rec.CustomerName] = true
+		acc.customers[custKey] = true
 		acc.peers[rec.PeerIP] = true
 	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
 	out.Customers = len(customerSet)
-	out.GroupedRows = len(out.CustomerSites)
-
 	for _, acc := range cats {
 		acc.rec.Customers = len(acc.customers)
 		acc.rec.Peers = len(acc.peers)
@@ -309,34 +397,32 @@ func (r *Reader) Sites(ctx context.Context, rangeStr string, routerID string) (*
 		return out.Categories[i].Bytes > out.Categories[j].Bytes
 	})
 
-	// Lainnya dirinci per pelanggan + IP lawan, domain PTR asli.
-	// Resolusi dibatasi 400 IP terbesar, paralel, cache 6 jam;
-	// baris selebihnya tetap tampil dengan IP-nya.
-	lainnyaIdx := []int{}
-	peerSet := map[string]bool{}
-	for i, rec := range out.CustomerSites {
-		if rec.Category == "Lainnya" {
-			lainnyaIdx = append(lainnyaIdx, i)
-			peerSet[rec.PeerIP] = true
+	// Domain PTR asli untuk peer Lainnya (riwayat + live). Global
+	// dibatasi 200 IP terbesar supaya payload/polling ringan; mode
+	// per pelanggan semua peer-nya (maks 1000) supaya rincian klik
+	// pelanggan lengkap. Baris selebihnya tetap tampil dengan IP-nya.
+	peerBytes := map[string]int64{}
+	for _, rec := range append(append([]CustomerSiteRecord{}, history...), live...) {
+		if rec.Category == "Lainnya" && rec.PeerIP != "0.0.0.0" && rec.PeerIP != "" {
+			peerBytes[rec.PeerIP] += rec.Bytes
 		}
 	}
-	peers := make([]string, 0, len(peerSet))
-	for p := range peerSet {
+	peers := make([]string, 0, len(peerBytes))
+	for p := range peerBytes {
 		peers = append(peers, p)
 	}
-	// Urut IP lawan Lainnya menurut total byte terbesar dulu.
-	peerBytes := map[string]int64{}
-	for _, i := range lainnyaIdx {
-		peerBytes[out.CustomerSites[i].PeerIP] += out.CustomerSites[i].Bytes
-	}
 	sort.Slice(peers, func(i, j int) bool { return peerBytes[peers[i]] > peerBytes[peers[j]] })
-	if len(peers) > 400 {
-		peers = peers[:400]
+	limit := 200
+	if perCustomer {
+		limit = 1000
+	}
+	if len(peers) > limit {
+		peers = peers[:limit]
 	}
 	domains := make(map[string]string, len(peers))
 	var mu sync.Mutex
 	var wg sync.WaitGroup
-	sem := make(chan struct{}, 32)
+	sem := make(chan struct{}, 64)
 	for _, p := range peers {
 		wg.Add(1)
 		go func(ip string) {
@@ -350,12 +436,115 @@ func (r *Reader) Sites(ctx context.Context, rangeStr string, routerID string) (*
 		}(p)
 	}
 	wg.Wait()
-	for _, i := range lainnyaIdx {
-		if d := domains[out.CustomerSites[i].PeerIP]; d != "" {
-			out.CustomerSites[i].Domain = d
-			out.CustomerSites[i].Basis = "domain PTR asli: " + d
+	applyDomain := func(recs []CustomerSiteRecord) {
+		for i := range recs {
+			if recs[i].Category == "Lainnya" {
+				if d := domains[recs[i].PeerIP]; d != "" {
+					recs[i].Domain = d
+					recs[i].Basis = "domain PTR asli: " + d
+				}
+			}
 		}
-		out.Lainnya = append(out.Lainnya, out.CustomerSites[i])
 	}
+	applyDomain(history)
+	applyDomain(live)
+
+	if perCustomer {
+		// Lengkap: semua baris peer riwayat + live, tanpa agregasi
+		// per kategori dan tanpa potongan top-N.
+		out.CustomerSites = history
+		out.LiveSites = live
+		for _, rec := range live {
+			if rec.LastSeen > out.LiveBucketAt {
+				out.LiveBucketAt = rec.LastSeen
+			}
+		}
+		for _, rec := range history {
+			if rec.Category == "Lainnya" {
+				out.Lainnya = append(out.Lainnya, rec)
+			}
+		}
+		return out, nil
+	}
+
+	// Payload global diringkas tanpa memotong scan: per pelanggan x
+	// kategori (contoh IP/domain terbesar dipertahankan) dan Lainnya
+	// per IP lawan + domain asli. Total kategori di atas tetap dari
+	// seluruh baris SQL; groupedRows = baris grup penuh sebelum ringkas.
+	type aggKey struct{ a, b string }
+	custAgg := map[aggKey]*CustomerSiteRecord{}
+	custOrder := []aggKey{}
+	lainAgg := map[string]*CustomerSiteRecord{}
+	lainCustomers := map[string]map[string]bool{}
+	for _, rec := range history {
+		k := aggKey{siteCustKey(rec), rec.Category}
+		cur, ok := custAgg[k]
+		if !ok {
+			cp := rec
+			cur = &cp
+			custAgg[k] = cur
+			custOrder = append(custOrder, k)
+		} else {
+			if rec.Bytes > cur.Bytes {
+				keep := *cur
+				*cur = rec
+				cur.Download, cur.Upload, cur.Bytes = keep.Download, keep.Upload, keep.Bytes
+				cur.Sessions, cur.Flows, cur.Packets = keep.Sessions, keep.Flows, keep.Packets
+				if keep.LastSeen > cur.LastSeen {
+					cur.LastSeen = keep.LastSeen
+				}
+			}
+			cur.Download += rec.Download
+			cur.Upload += rec.Upload
+			cur.Bytes += rec.Bytes
+			cur.Sessions += rec.Sessions
+			cur.Flows += rec.Flows
+			cur.Packets += rec.Packets
+			if rec.LastSeen > cur.LastSeen {
+				cur.LastSeen = rec.LastSeen
+			}
+		}
+		if rec.Category == "Lainnya" {
+			la, ok := lainAgg[rec.PeerIP]
+			if !ok {
+				cp := rec
+				la = &cp
+				lainAgg[rec.PeerIP] = la
+				lainCustomers[rec.PeerIP] = map[string]bool{}
+			} else {
+				if rec.Bytes > la.Bytes {
+					la.CustomerID = rec.CustomerID
+					la.CustomerName = rec.CustomerName
+				}
+				la.Download += rec.Download
+				la.Upload += rec.Upload
+				la.Bytes += rec.Bytes
+				la.Sessions += rec.Sessions
+				la.Flows += rec.Flows
+				la.Packets += rec.Packets
+				if rec.LastSeen > la.LastSeen {
+					la.LastSeen = rec.LastSeen
+				}
+				if la.Domain == "" {
+					la.Domain = rec.Domain
+					la.Basis = rec.Basis
+				}
+			}
+			lainCustomers[rec.PeerIP][siteCustKey(rec)] = true
+		}
+	}
+	for _, k := range custOrder {
+		out.CustomerSites = append(out.CustomerSites, *custAgg[k])
+	}
+	sort.Slice(out.CustomerSites, func(i, j int) bool {
+		return out.CustomerSites[i].Bytes > out.CustomerSites[j].Bytes
+	})
+	for ip, la := range lainAgg {
+		la.Customers = len(lainCustomers[ip])
+		out.Lainnya = append(out.Lainnya, *la)
+	}
+	sort.Slice(out.Lainnya, func(i, j int) bool {
+		return out.Lainnya[i].Bytes > out.Lainnya[j].Bytes
+	})
 	return out, nil
 }

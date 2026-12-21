@@ -328,7 +328,7 @@ function SectionCard({ title, desc, icon: Icon, className = "", children }: { ti
 // Kolom sekunder disembunyikan di HP supaya tabel muat tanpa geser kanan;
 // rincian lengkap tetap ada di pop-up klik baris.
 const HP_HIDDEN_COLS = new Set([
-  "Sesi", "Paket", "Terakhir", "Terakhir Terlihat", "PPPoE · IP Klien",
+  "Sesi", "Flow", "Paket", "Terakhir", "Terakhir Terlihat", "PPPoE · IP Klien",
   "ID Router", "Aplikasi Contoh", "Aplikasi Dominan",
   "Dasar Perkiraan Terbesar", "Flow · Protokol · Situs",
 ]);
@@ -386,8 +386,17 @@ function SimpleTable({ head, rows, onRow, empty }: {
 }
 
 interface GoSiteCategory { category: string; basis: string; download: number; upload: number; bytes: number; sessions: number; packets: number; customers: number; peers: number; lastSeen: number }
-interface GoCustomerSite { customerName: string; pppoe: string; clientIp: string; category: string; domain: string; peerIp: string; peerPort: number; app: string; basis: string; download: number; upload: number; bytes: number; sessions: number; packets: number; lastSeen: number }
-interface GoSitesData { range: string; totalBytes: number; download: number; upload: number; totalSessions: number; customers: number; groupedRows: number; categories: GoSiteCategory[]; customerSites: GoCustomerSite[]; lainnya: GoCustomerSite[] }
+interface GoCustomerSite { customerId?: string; customerName: string; pppoe: string; clientIp: string; category: string; domain: string; peerIp: string; peerPort: number; app: string; basis: string; download: number; upload: number; bytes: number; sessions: number; flows?: number; packets: number; lastSeen: number; customers?: number }
+interface GoSitesData { range: string; totalBytes: number; download: number; upload: number; totalSessions: number; totalFlows?: number; from?: number; generatedAt?: number; customers: number; groupedRows: number; customerId?: string; liveBucketAt?: number; categories: GoSiteCategory[]; customerSites: GoCustomerSite[]; liveSites?: GoCustomerSite[]; lainnya: GoCustomerSite[] }
+
+// Label satu baris peer situs: domain PTR asli bila ada, selain itu
+// IP:port lawan (belum terpetakan untuk Lainnya), sisa lama jujur.
+function sitePeerLabel(c: GoCustomerSite): string {
+  if (c.peerIp === "0.0.0.0") return "Sisa lawan lama di luar Top 10 (IP tidak dirinci)";
+  if (c.domain) return `PTR ${c.domain} · ${c.peerIp}:${c.peerPort}`;
+  if (c.category === "Lainnya") return `Belum terpetakan · ${c.peerIp}:${c.peerPort} · ${c.app}`;
+  return `${c.peerIp}:${c.peerPort}`;
+}
 
 export function NetflowBoard() {
   const isDemoMode = useSession(selectPreviewEnabled);
@@ -429,6 +438,7 @@ export function NetflowBoard() {
   const [selected, setSelected] = useState<NetflowRecord | null>(null);
   const [infoTab, setInfoTab] = useState<(typeof NETFLOW_TABS)[number] | null>(null);
   const [detail, setDetail] = useState<GenericDetail | null>(null);
+  const detailReqRef = useRef(0);
   const [activeTab, setActiveTab] = useState<NetflowTab>("ringkasan");
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [headerSearch, setHeaderSearch] = useState("");
@@ -773,32 +783,75 @@ export function NetflowBoard() {
       if (e.category === "Situs 18+") findings.push({ ...e, reason: "Kategori Situs 18+ (perkiraan dari IP/nama aplikasi)", severity: "Info", advice: "Terapkan kebijakan pemblokiran DNS/filter bila sesuai aturan layanan." });
       return findings;
     }).sort((x, y) => y.f.bytes - x.f.bytes);
-    const backendSiteAgg = goSites && goSites.categories.length > 0
-      ? goSites.categories.map((c) => ({
+    // Hanya pakai hasil backend bila rentangnya sama dengan pilihan UI;
+    // hasil rentang lama tidak boleh tampil seolah rentang baru.
+    const sitesFresh = goSites && goSites.range === filter.range ? goSites : null;
+    // Filter pelanggan header berlaku juga di tab Situs: saring baris
+    // backend PENUH per customerId (nama hanya cadangan), lalu kategori
+    // dihitung ulang dari baris penuh itu, bukan dari sesi terpotong.
+    const siteRows = sitesFresh
+      ? sitesFresh.customerSites.filter((c) =>
+          !selectedCustomer ||
+          (selectedCustomer.id ? c.customerId === selectedCustomer.id : c.customerName === selectedCustomer.name))
+      : null;
+    const siteLabelOf = sitePeerLabel;
+    const backendCustomerSite = siteRows
+      ? siteRows.map((c) => ({
+          key: `${c.customerId || c.customerName}|${c.category}|${c.peerIp}:${c.peerPort}`,
+          customerId: c.customerId,
+          label: c.customerName,
+          sub: `${c.category} · ${siteLabelOf(c)}`,
+          bytes: c.bytes, packets: c.packets, sessions: c.sessions,
+          download: c.download, upload: c.upload, last: c.lastSeen,
+          sample: enriched[0]?.f,
+        }))
+      : null;
+    const backendSiteAgg = sitesFresh && !selectedCustomer
+      ? sitesFresh.categories.map((c) => ({
           key: c.category, label: c.category,
           sub: `${c.basis} · ${c.customers} pelanggan · ${c.peers} IP lawan`,
           bytes: c.bytes, packets: c.packets, sessions: c.sessions,
           download: c.download, upload: c.upload, last: c.lastSeen,
           sample: enriched[0]?.f,
         }))
-      : null;
-    const backendCustomerSite = goSites && goSites.customerSites.length > 0
-      ? goSites.customerSites.map((c) => ({
-          key: `${c.customerName}|${c.category}|${c.peerIp}:${c.peerPort}`,
-          label: c.customerName,
-          sub: c.domain
-            ? `${c.category} · ${c.domain} · ${c.peerIp}:${c.peerPort}`
-            : `${c.category} · ${c.peerIp}:${c.peerPort} · ${c.app}`,
-          bytes: c.bytes, packets: c.packets, sessions: c.sessions,
-          download: c.download, upload: c.upload, last: c.lastSeen,
-          sample: enriched[0]?.f,
-        }))
+      : siteRows
+        ? (() => {
+            const map = new Map<string, { key: string; label: string; sub: string; bytes: number; packets: number; sessions: number; download: number; upload: number; last: number; sample: NetflowRecord; peers: Set<string> }>();
+            for (const c of siteRows) {
+              const cur = map.get(c.category) ?? { key: c.category, label: c.category, sub: c.basis, bytes: 0, packets: 0, sessions: 0, download: 0, upload: 0, last: 0, sample: enriched[0]?.f, peers: new Set<string>() };
+              cur.bytes += c.bytes; cur.packets += c.packets; cur.sessions += c.sessions;
+              cur.download += c.download; cur.upload += c.upload;
+              cur.last = Math.max(cur.last, c.lastSeen); cur.peers.add(c.peerIp);
+              map.set(c.category, cur);
+            }
+            return [...map.values()].sort((a, b) => b.bytes - a.bytes).map((a) => ({
+              ...a, sub: `${a.sub} · 1 pelanggan · ${a.peers.size} IP lawan`,
+            }));
+          })()
+        : null;
+    // Rincian pop-up kategori juga dari baris backend penuh.
+    const backendSiteDetail = siteRows
+      ? (() => {
+          const map = new Map<string, { key: string; label: string; sub: string; bytes: number; packets: number; sessions: number; download: number; upload: number; last: number; sample: NetflowRecord }>();
+          for (const c of siteRows) {
+            const label = siteLabelOf(c);
+            const key = `${c.category}|${label}`;
+            const cur = map.get(key) ?? { key, label, sub: c.category, bytes: 0, packets: 0, sessions: 0, download: 0, upload: 0, last: 0, sample: enriched[0]?.f };
+            cur.bytes += c.bytes; cur.packets += c.packets; cur.sessions += c.sessions;
+            cur.download += c.download; cur.upload += c.upload;
+            cur.last = Math.max(cur.last, c.lastSeen);
+            map.set(key, cur);
+          }
+          return [...map.values()].sort((a, b) => b.bytes - a.bytes);
+        })()
       : null;
     return { enriched, flowAgg, customerAgg,
-      siteAgg: backendSiteAgg ?? siteAgg,
+      // Cadangan sesi terpotong diberi label jujur, bukan seolah penuh.
+      siteAgg: backendSiteAgg ?? siteAgg.map((a) => ({ ...a, sub: `${a.sub} · cadangan sesi terpotong` })),
       customerSite: backendCustomerSite ?? customerSite,
-      siteDetail, protocolAgg, routerAgg, ponAgg, hourAgg, anomalies, ddosSuspects, totalPackets, audit };
-  }, [view, goSites]);
+      siteDetail: backendSiteDetail ?? siteDetail,
+      protocolAgg, routerAgg, ponAgg, hourAgg, anomalies, ddosSuspects, totalPackets, audit };
+  }, [view, goSites, filter.range, selectedCustomer]);
 
   const trafficWindow = useMemo(() => {
     const now = Math.floor(Date.now() / 1000);
@@ -849,26 +902,92 @@ export function NetflowBoard() {
       ["Terakhir terlihat", a.last ? formatAlertTime(a.last, state?.now ?? a.last) : "-"],
     ] });
 
-  // Pop-up pelanggan: list situs/domain real (atau belum terpetakan + IP)
-  // beserta kategori, download/upload, terakhir terlihat.
-  const openCustomerSites = (name: string, sub?: string) => {
-    const sites = extra.customerSite.filter((a) => a.label === name).slice(0, 25);
+  // Pop-up pelanggan: SEMUA situs pelanggan itu dari backend
+  // (agregasi SQL penuh per pelanggan, tersimpan di PostgreSQL),
+  // dua bagian: (1) sedang dibuka saat scan terakhir (bucket
+  // 5 menit terakhir), (2) riwayat rentang terpilih (1/6/24 jam)
+  // semua kategori/domain + jam terakhir terlihat. Bukan top saja.
+  const openCustomerSites = (name: string, sub?: string, customerId?: string) => {
+    const found = (storeCustomers || []).find(
+      (c) => c.name === name || (sub !== undefined && c.pppoeUsername !== "" && sub.includes(c.pppoeUsername)),
+    );
+    const id = customerId || (selectedCustomer?.name === name ? selectedCustomer.id : undefined) || found?.id;
+    const rangeLabel = { "1h": "1 jam", "6h": "6 jam", "24h": "24 jam", "7d": "7 hari" }[filter.range];
+    const req = ++detailReqRef.current;
     setDetail({
       title: `Situs Dibuka — ${name}`,
       rows: [
         ["Pelanggan", name],
         ...(sub ? [["PPPoE / IP", sub] as [string, string]] : []),
-        ...(sites.length
-          ? sites.map((a) => [
-              a.sub,
-              `Download ${formatDataVolume(a.download)} · Upload ${formatDataVolume(a.upload)} · Total ${formatDataVolume(a.bytes)} · ${a.sessions} sesi · terakhir ${formatAlertTime(a.last, state?.now ?? a.last)}`,
-            ] as [string, string])
-          : [["Situs", "Belum ada sesi pada rentang/saringan ini"] as [string, string]]),
+        ["Memuat", `Mengambil semua situs pelanggan dari database (live + riwayat ${rangeLabel})…`],
       ],
     });
+    const params: Record<string, string | number> = { range: filter.range };
+    if (filter.routerId) params.router_id = filter.routerId;
+    if (id) params.customer_id = id;
+    else params.customer_name = name;
+    const siteRow = (c: GoCustomerSite): [string, string] => [
+      `${c.category} · ${sitePeerLabel(c)}`,
+      `Download ${formatDataVolume(c.download)} · Upload ${formatDataVolume(c.upload)} · Total ${formatDataVolume(c.bytes)} · ${c.flows ?? c.sessions} flow · terakhir ${formatAlertTime(c.lastSeen, state?.now ?? c.lastSeen)}`,
+    ];
+    backendGet<GoSitesData>("/api/v1/netflow/sites", params)
+      .then((res) => {
+        if (detailReqRef.current !== req || !res) return;
+        const live = res.liveSites ?? [];
+        const history = res.customerSites ?? [];
+        setDetail({
+          title: `Situs Dibuka — ${name}`,
+          rows: [
+            ["Pelanggan", name],
+            ...(sub ? [["PPPoE / IP", sub] as [string, string]] : []),
+            [
+              "① Sedang dibuka saat scan terakhir",
+              res.liveBucketAt
+                ? `Bucket terakhir ${formatAlertTime(res.liveBucketAt, state?.now ?? res.liveBucketAt)} · ${live.length} situs`
+                : "Belum ada bucket live pada rentang ini",
+            ],
+            ...(live.length ? live.map(siteRow) : [["Situs live", "Tidak ada situs pada bucket terakhir"] as [string, string]]),
+            [
+              `② Riwayat ${rangeLabel} terakhir`,
+              `${history.length} situs · semua kategori · total ${formatDataVolume(res.totalBytes)} (Download ${formatDataVolume(res.download)} · Upload ${formatDataVolume(res.upload)})`,
+            ],
+            ...(history.length ? history.map(siteRow) : [["Situs", "Belum ada situs pada rentang ini"] as [string, string]]),
+          ],
+        });
+      })
+      .catch(() => {
+        if (detailReqRef.current !== req) return;
+        // Cadangan jujur: baris yang sudah termuat saja, diberi label.
+        const sites = extra.customerSite.filter((a) => a.label === name);
+        setDetail({
+          title: `Situs Dibuka — ${name}`,
+          rows: [
+            ["Pelanggan", name],
+            ...(sub ? [["PPPoE / IP", sub] as [string, string]] : []),
+            ["Catatan", "Backend per pelanggan gagal dimuat; berikut cadangan dari data yang sudah termuat (belum tentu semua situs)."],
+            ...(sites.length
+              ? sites.map((a) => [
+                  a.sub,
+                  `Download ${formatDataVolume(a.download)} · Upload ${formatDataVolume(a.upload)} · Total ${formatDataVolume(a.bytes)} · ${a.sessions} flow · terakhir ${formatAlertTime(a.last, state?.now ?? a.last)}`,
+                ] as [string, string])
+              : [["Situs", "Belum ada sesi pada rentang/saringan ini"] as [string, string]]),
+          ],
+        });
+      });
   };
   const openCategorySites = (category: string) => {
-    const sites = extra.siteDetail.filter((a) => a.sub === category).slice(0, 25);
+    // Lainnya: rincian semua IP lawan + domain PTR asli dari backend.
+    if (category === "Lainnya" && goSites && goSites.lainnya.length > 0) {
+      setDetail({
+        title: `Rincian Lainnya — ${goSites.lainnya.length} IP lawan`,
+        rows: goSites.lainnya.map((a) => [
+          `${a.domain || "domain belum terbaca"} · ${a.peerIp}:${a.peerPort} · ${a.app}`,
+          `${a.customerName} + ${Math.max(0, (a.customers ?? 1) - 1)} pelanggan lain · Download ${formatDataVolume(a.download)} · Upload ${formatDataVolume(a.upload)} · Total ${formatDataVolume(a.bytes)} · terakhir ${formatAlertTime(a.lastSeen, state?.now ?? a.lastSeen)}`,
+        ] as [string, string]),
+      });
+      return;
+    }
+    const sites = extra.siteDetail.filter((a) => a.sub === category);
     setDetail({
       title: `Rincian Kategori ${category}`,
       rows: sites.length
@@ -1227,7 +1346,7 @@ export function NetflowBoard() {
             <User className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
             <span className="break-words font-semibold" title={selectedCustomer.name}>{selectedCustomer.name}</span>
             {selectedCustomer.sub && <span className="break-words text-[11px] text-muted-foreground">{selectedCustomer.sub}</span>}
-            <button type="button" onClick={() => openCustomerSites(selectedCustomer.name, selectedCustomer.sub)}
+            <button type="button" onClick={() => openCustomerSites(selectedCustomer.name, selectedCustomer.sub, selectedCustomer.id)}
               className="min-h-6 rounded-full border bg-background px-2 py-0 text-[11px] font-medium leading-tight hover:bg-muted/60 focus-visible:outline-2 focus-visible:outline-ring">
               Situs dibuka
             </button>
@@ -2130,7 +2249,7 @@ export function NetflowBoard() {
                           {selectedCaptureCustomer.pppoeUsername})
                         </span>
                         <Button type="button" variant="outline" size="sm" className="h-8 text-xs"
-                          onClick={() => openCustomerSites(selectedCaptureCustomer.name, selectedCaptureCustomer.pppoeUsername)}>
+                          onClick={() => openCustomerSites(selectedCaptureCustomer.name, selectedCaptureCustomer.pppoeUsername, selectedCaptureCustomer.id)}>
                           Detail situs pelanggan
                         </Button>
                       </>
@@ -2185,7 +2304,7 @@ export function NetflowBoard() {
             <TabsContent value="situs" forceMount className="data-[state=inactive]:hidden flex min-h-0 flex-1 flex-col gap-1.5 overflow-hidden outline-none">
               <div className="flex min-h-0 flex-1"><SectionCard icon={Globe} title="Situs/Aplikasi (Perkiraan dari IP Tujuan)" desc="Klasifikasi perkiraan dari prefix IP publik yang dikenal + port + nama aplikasi flow; bukan isi trafik/DPI dan bisa meleset di CDN bersama. Klik kategori/pelanggan untuk rincian.">
                 <SimpleTable empty="Belum ada sesi untuk diklasifikasikan."
-                  head={["Kategori", "Dasar Perkiraan Terbesar", "Sesi", "Download", "Upload", "Total", "Terakhir"]}
+                  head={["Kategori", "Dasar Perkiraan Terbesar", "Flow", "Download", "Upload", "Total", "Terakhir"]}
                   rows={extra.siteAgg.map((a) => [
                     <Badge key="l" variant="secondary" className="block max-w-full truncate text-left leading-tight" title={a.label}>{a.label}</Badge>, <span key="s" className="line-clamp-2 text-[11px] leading-tight text-muted-foreground" title={a.sub}>{a.sub}</span>,
                     a.sessions, formatDataVolume(a.download), formatDataVolume(a.upload), formatDataVolume(a.bytes),
@@ -2195,13 +2314,13 @@ export function NetflowBoard() {
               </SectionCard></div>
               <div className="flex min-h-0 flex-1"><SectionCard icon={Users} title="Situs/Aplikasi Dibuka per Pelanggan" desc="Per pelanggan: kategori situs/aplikasi, download/upload, dan terakhir terlihat (perkiraan dari IP tujuan).">
                 <SimpleTable empty="Belum ada data situs per pelanggan."
-                  head={["Pelanggan", "Situs/Aplikasi", "Sesi", "Download", "Upload", "Total", "Terakhir Terlihat"]}
+                  head={["Pelanggan", "Situs/Aplikasi", "Flow", "Download", "Upload", "Total", "Terakhir Terlihat"]}
                   rows={extra.customerSite.map((a) => [
                     <CustomerCell key="l" name={a.label} />, <Badge key="s" variant="outline" className="block max-w-full truncate text-left text-xs leading-tight" title={a.sub}>{a.sub}</Badge>,
                     a.sessions, formatDataVolume(a.download), formatDataVolume(a.upload), formatDataVolume(a.bytes),
                     formatAlertTime(a.last, state?.now ?? a.last),
                   ])}
-                  onRow={(i) => openCustomerSites(extra.customerSite[i].label)} />
+                  onRow={(i) => openCustomerSites(extra.customerSite[i].label, undefined, (extra.customerSite[i] as { customerId?: string }).customerId)} />
               </SectionCard></div>
             </TabsContent>
 
@@ -2317,8 +2436,8 @@ export function NetflowBoard() {
             <DialogDescription>Rincian dari data flow yang sudah dimuat.</DialogDescription>
           </DialogHeader>
           <dl className="max-h-[60vh] overflow-y-auto">
-            {detail?.rows.map(([label, value]) => (
-              <div key={label} className="grid grid-cols-[7rem_minmax(0,1fr)] gap-2 border-t py-1.5 text-sm first:border-t-0 sm:grid-cols-[10rem_minmax(0,1fr)]">
+            {detail?.rows.map(([label, value], i) => (
+              <div key={`${label}-${i}`} className="grid grid-cols-[7rem_minmax(0,1fr)] gap-2 border-t py-1.5 text-sm first:border-t-0 sm:grid-cols-[10rem_minmax(0,1fr)]">
                 <dt className="break-words text-muted-foreground" title={label}>{label}</dt>
                 <dd className="min-w-0 break-words" title={value}>{value}</dd>
               </div>

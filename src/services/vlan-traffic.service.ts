@@ -821,6 +821,11 @@ let isCollectorRunning = false;
  * terus tersimpan ke database PostgreSQL secara kontinyu 24/7 meskipun browser ditutup.
  */
 export function startVlanBackgroundCollector() {
+  // Batch 14: GO_TRAFFIC_VLANS=1 = collector Go pemilik tick;
+  // kedua pintu start (instrumentation + auto-start modul)
+  // lewat fungsi ini, jadi gerbang di sini menutup keduanya.
+  // Dibaca literal agar tidak ter-inline saat build.
+  if (process.env.GO_TRAFFIC_VLANS === "1") return;
   if (backgroundCollectorTimer) return;
   // Polling tiap 2 detik di background untuk menjaga aliran data database selalu kontinu
   backgroundCollectorTimer = setInterval(async () => {

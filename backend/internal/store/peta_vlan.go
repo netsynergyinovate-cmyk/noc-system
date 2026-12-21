@@ -15,9 +15,11 @@ import (
 // Batch 8 peta OLT GET-menulis: port persis getVlanPonTraffic.
 // GET ini MENULIS: seed histori 24 jam bila tabel kosong + persist
 // sampel live tiap panggil + cache delta/buffer in-memory proses.
-// Collector background Next memanggil fungsi yang sama tiap 2
-// detik; flag GO_PETA_READ menyala = dua penulis (konflik PK
-// ditelan) sampai pemilik collector diputuskan — Q2 blocker flag.
+// Batch 14: fungsi yang sama melayani GET /api/traffic/vlans
+// (summary penuh) + collector ticker Go 2 detik bila
+// GO_TRAFFIC_VLANS=1 di backend; collector Next mati pada flag
+// yang sama (tepat satu penulis tick). GO_PETA_READ menyala
+// tanpa Batch 14 tetap dua penulis — Q2 Batch 8.
 // Estimasi karangan onuCount*2.3/0.35 + interpolasi seri + demo
 // deterministik dipertahankan paritas (Q4). Interface dibaca via
 // routerproxy.Read existing (timeout ctx 8 detik persis legacy);
@@ -32,7 +34,14 @@ type vlanPoint struct {
 
 type vlanItem struct {
 	ponIndex  int
+	ponName   string
+	vlanName  string
+	vlanID    int
 	oltName   string
+	running   bool
+	disabled  bool
+	onuCount  int
+	rxPower   *float64
 	currentDl float64
 	currentUl float64
 	peakDl    float64
@@ -45,8 +54,93 @@ type vlanItem struct {
 }
 
 type vlanTraffic struct {
-	polledAt string
-	items    []vlanItem
+	polledAt       string
+	mode           string
+	rangeID        string
+	totalActivePon int
+	totalOnuOnline int
+	totalDl        float64
+	totalUl        float64
+	items          []vlanItem
+}
+
+// TrafficVlans summary penuh Batch 14 (bentuk VlanPonTrafficSummary
+// legacy, urutan kunci persis) dari mesin yang sama dengan peta.
+func (s *PetaReadStore) TrafficVlans(ctx context.Context, rangeID string) (*Obj, error) {
+	t, err := s.vlanPonTraffic(ctx, rangeID)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]*Obj, len(t.items))
+	for i, it := range t.items {
+		series := make([]*Obj, len(it.series))
+		for j, p := range it.series {
+			so := NewObj()
+			so.Set("timestamp", p.ts)
+			so.Set("timeLabel", vlanTimeLabel(p.ts, t.rangeID))
+			so.Set("downloadMbps", p.dl)
+			so.Set("uploadMbps", p.ul)
+			series[j] = so
+		}
+		var rx any
+		if it.rxPower != nil {
+			rx = *it.rxPower
+		}
+		o := NewObj()
+		o.Set("ponIndex", it.ponIndex)
+		o.Set("ponName", it.ponName)
+		o.Set("vlanName", it.vlanName)
+		o.Set("vlanId", it.vlanID)
+		o.Set("oltName", it.oltName)
+		o.Set("running", it.running)
+		o.Set("disabled", it.disabled)
+		o.Set("onuCount", it.onuCount)
+		o.Set("rxPowerDbm", rx)
+		o.Set("currentDownloadMbps", it.currentDl)
+		o.Set("currentUploadMbps", it.currentUl)
+		o.Set("peakDownloadMbps", it.peakDl)
+		o.Set("peakUploadMbps", it.peakUl)
+		o.Set("avgDownloadMbps", it.avgDl)
+		o.Set("avgUploadMbps", it.avgUl)
+		o.Set("rxTotalBytes", it.rxTotal)
+		o.Set("txTotalBytes", it.txTotal)
+		o.Set("series", series)
+		items[i] = o
+	}
+	out := NewObj()
+	out.Set("polledAt", t.polledAt)
+	out.Set("mode", t.mode)
+	out.Set("range", t.rangeID)
+	out.Set("totalActivePon", t.totalActivePon)
+	out.Set("totalOnuOnline", t.totalOnuOnline)
+	out.Set("totalDownloadMbps", t.totalDl)
+	out.Set("totalUploadMbps", t.totalUl)
+	out.Set("items", items)
+	return out, nil
+}
+
+// vlanTimeLabel WIB UTC+7 tetap persis formatTimeLabel legacy.
+func vlanTimeLabel(ts float64, rangeID string) string {
+	d := time.Unix(int64(ts)+7*3600, 0).UTC()
+	switch rangeID {
+	case "live":
+		return fmt.Sprintf("%02d.%02d.%02d", d.Hour(), d.Minute(), d.Second())
+	case "7d":
+		return fmt.Sprintf("%02d/%02d %02d.%02d", d.Day(), int(d.Month()), d.Hour(), d.Minute())
+	default:
+		return fmt.Sprintf("%02d.%02d", d.Hour(), d.Minute())
+	}
+}
+
+// vlanDemoMode resolusi env persis src/lib/env.ts: DASHBOARD_DATA
+// dulu, alias DATA_MODE dummy/nyata; selain live/nyata = demo
+// (bawaan zod demo). Compose mengisi live eksplisit dua sisi.
+func vlanDemoMode() bool {
+	mode := os.Getenv("DASHBOARD_DATA")
+	if mode == "" {
+		mode = os.Getenv("DATA_MODE")
+	}
+	return mode != "live" && mode != "nyata"
 }
 
 var vlanRangeSpecs = map[string][2]float64{
@@ -58,21 +152,22 @@ var vlanRangeSpecs = map[string][2]float64{
 }
 
 type basePon struct {
-	pon    int
-	vlan   string
-	id     int
-	onu    int
-	baseDl float64
-	baseUl float64
+	pon     int
+	vlan    string
+	id      int
+	onu     int
+	rxPower *float64
+	baseDl  float64
+	baseUl  float64
 }
 
 var basePonConfigs = []basePon{
-	{1, "vlan1101", 1101, 20, 49.5, 6.0},
-	{2, "vlan1102", 1102, 15, 22.5, 1.0},
-	{3, "vlan1103", 1103, 5, 1.7, 0.3},
-	{4, "vlan1104", 1104, 13, 10.6, 1.8},
-	{5, "vlan1105", 1105, 16, 34.0, 2.4},
-	{6, "vlan1106", 1106, 0, 0, 0},
+	{1, "vlan1101", 1101, 20, f64p(-20.37), 49.5, 6.0},
+	{2, "vlan1102", 1102, 15, f64p(-18.73), 22.5, 1.0},
+	{3, "vlan1103", 1103, 5, f64p(-16.25), 1.7, 0.3},
+	{4, "vlan1104", 1104, 13, f64p(-21.1), 10.6, 1.8},
+	{5, "vlan1105", 1105, 16, f64p(-20.54), 34.0, 2.4},
+	{6, "vlan1106", 1106, 0, nil, 0, 0},
 }
 
 func round1(n float64) float64 { return JSRound(n*10) / 10 }
@@ -95,7 +190,7 @@ func (s *PetaReadStore) vlanPonTraffic(ctx context.Context, rangeID string) (*vl
 	now := s.now()
 	nowMs := now.UnixMilli()
 	nowSec := now.Unix()
-	if os.Getenv("DASHBOARD_DATA") == "demo" {
+	if vlanDemoMode() {
 		return demoVlanTraffic(nowSec, rangeID), nil
 	}
 	s.seedVlanHistory(ctx, nowSec)
@@ -142,37 +237,13 @@ func (s *PetaReadStore) vlanPonTraffic(ctx context.Context, rangeID string) (*vl
 	if err != nil && !isNoRows(err) {
 		return nil, err
 	}
-	type iface struct {
-		running, disabled bool
-		rx, tx            float64
-	}
-	ifaces := map[string]iface{}
+	ifaces := map[string]vlanIface{}
 	if err == nil && s.router != nil {
 		rctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 		raw, rerr := s.router.Read(rctx, routerID, "/rest/interface", nil)
 		cancel()
 		if rerr == nil {
-			if parsed, perr := ParseJSJSON(raw); perr == nil {
-				if arr, ok := parsed.([]any); ok {
-					for _, item := range arr {
-						o, ok := item.(*Obj)
-						if !ok {
-							continue
-						}
-						name := objStr(o, "name")
-						typ := objStr(o, "type")
-						if typ == "vlan" ||
-							strings.HasPrefix(name, "vlan110") {
-							ifaces[JSLower(name)] = iface{
-								running:  routerBool(o, "running"),
-								disabled: routerBool(o, "disabled"),
-								rx:       routerNum(o, "rx-byte"),
-								tx:       routerNum(o, "tx-byte"),
-							}
-						}
-					}
-				}
-			}
+			ifaces = parseVlanIfaces(raw)
 		}
 	}
 	var historical map[string][]vlanPoint
@@ -193,6 +264,8 @@ func (s *PetaReadStore) vlanPonTraffic(ctx context.Context, rangeID string) (*vl
 		tx   float64
 	}
 	var toPersist []persist
+	totalActivePon, totalOnu := 0, 0
+	var totalDl, totalUl float64
 	for pon := 1; pon <= 6; pon++ {
 		vlanName := fmt.Sprintf("vlan110%d", pon)
 		vlanID := 1100 + pon
@@ -302,8 +375,18 @@ func (s *PetaReadStore) vlanPonTraffic(ctx context.Context, rangeID string) (*vl
 		if !hasOlt {
 			name = "HSGQ OLT"
 		}
+		if hasIface && ifc.running && onuCount > 0 {
+			totalActivePon++
+		}
+		totalOnu += onuCount
+		totalDl += dl
+		totalUl += ul
 		items = append(items, vlanItem{
-			ponIndex: pon, oltName: name,
+			ponIndex: pon, ponName: fmt.Sprintf("PON %d", pon),
+			vlanName: vlanName, vlanID: vlanID, oltName: name,
+			running:  hasIface && ifc.running,
+			disabled: hasIface && ifc.disabled,
+			onuCount: onuCount, rxPower: pd.rx,
 			currentDl: dl, currentUl: ul,
 			peakDl: peakDl, peakUl: peakUl,
 			avgDl: avgDl, avgUl: avgUl,
@@ -335,7 +418,10 @@ func (s *PetaReadStore) vlanPonTraffic(ctx context.Context, rangeID string) (*vl
 	}
 	return &vlanTraffic{
 		polledAt: fase1.FormatISOms(time.UnixMilli(nowMs).UTC()),
-		items:    items,
+		mode:     "live", rangeID: rangeID,
+		totalActivePon: totalActivePon, totalOnuOnline: totalOnu,
+		totalDl: round1(totalDl), totalUl: round1(totalUl),
+		items: items,
 	}, nil
 }
 
@@ -489,7 +575,15 @@ func demoVlanTraffic(nowSec int64, rangeID string) *vlanTraffic {
 		count = int(math.Min(60, math.Floor(spec[0]/step)))
 	}
 	items := []vlanItem{}
+	totalActivePon, totalOnu := 0, 0
+	var totalDl, totalUl float64
 	for _, cfg := range basePonConfigs {
+		if cfg.onu > 0 {
+			totalActivePon++
+		}
+		totalOnu += cfg.onu
+		totalDl += cfg.baseDl
+		totalUl += cfg.baseUl
 		var series []vlanPoint
 		for i := count - 1; i >= 0; i-- {
 			ptTime := float64(nowSec) - float64(i)*step
@@ -521,7 +615,11 @@ func demoVlanTraffic(nowSec int64, rangeID string) *vlanTraffic {
 			avgUl = round1(sumUl / float64(len(series)))
 		}
 		items = append(items, vlanItem{
-			ponIndex: cfg.pon, oltName: "HSGQ CORE 8 PON",
+			ponIndex: cfg.pon, ponName: fmt.Sprintf("PON %d", cfg.pon),
+			vlanName: cfg.vlan, vlanID: cfg.id,
+			oltName: "HSGQ CORE 8 PON",
+			running: cfg.onu > 0, disabled: false,
+			onuCount: cfg.onu, rxPower: cfg.rxPower,
 			currentDl: cfg.baseDl, currentUl: cfg.baseUl,
 			peakDl: peakDl, peakUl: peakUl, avgDl: avgDl, avgUl: avgUl,
 			rxTotal: JSRound(cfg.baseUl * 1e9),
@@ -531,8 +629,53 @@ func demoVlanTraffic(nowSec int64, rangeID string) *vlanTraffic {
 	}
 	return &vlanTraffic{
 		polledAt: fase1.FormatISOms(time.Unix(nowSec, 0).UTC()),
-		items:    items,
+		mode:     "demo", rangeID: rangeID,
+		totalActivePon: totalActivePon, totalOnuOnline: totalOnu,
+		totalDl: round1(totalDl), totalUl: round1(totalUl),
+		items: items,
 	}
+}
+
+type vlanIface struct {
+	running, disabled bool
+	rx, tx            float64
+}
+
+// parseVlanIfaces memetakan /rest/interface persis legacy:
+// type vlan atau nama berawalan vlan110, kunci nama lowercase,
+// duplikat terakhir menang. Item null membuat toInterface legacy
+// melempar dan seluruh bacaan router ditelan jadi daftar kosong
+// (gerbang korpus Batch 14); item non-objek lain dilewati.
+func parseVlanIfaces(raw []byte) map[string]vlanIface {
+	ifaces := map[string]vlanIface{}
+	parsed, err := ParseJSJSON(raw)
+	if err != nil {
+		return ifaces
+	}
+	arr, ok := parsed.([]any)
+	if !ok {
+		return ifaces
+	}
+	for _, item := range arr {
+		if item == nil {
+			return map[string]vlanIface{}
+		}
+		o, ok := item.(*Obj)
+		if !ok {
+			continue
+		}
+		name := objStr(o, "name")
+		typ := objStr(o, "type")
+		if typ == "vlan" || strings.HasPrefix(name, "vlan110") {
+			ifaces[JSLower(name)] = vlanIface{
+				running:  routerBool(o, "running"),
+				disabled: routerBool(o, "disabled"),
+				rx:       routerNum(o, "rx-byte"),
+				tx:       routerNum(o, "tx-byte"),
+			}
+		}
+	}
+	return ifaces
 }
 
 // routerBool/Num = bool()/num() klien MikroTik legacy atas JSON

@@ -30,9 +30,11 @@ export type GoGroup =
   | "v1-audit"
   | "v1-data"
   | "config-status"
+  | "traffic-vlans"
   | "billing-wa";
 
-// Nama flag env per grup (di Next saja; Go tidak membaca flag).
+// Nama flag env per grup (di Next; pengecualian Batch 14
+// traffic-vlans juga dibaca backend untuk kepemilikan collector).
 export const GO_GROUPS: Record<GoGroup, string> = {
   notes: "GO_NOTES",
   tutorial: "GO_TUTORIAL",
@@ -55,6 +57,8 @@ export const GO_GROUPS: Record<GoGroup, string> = {
   "v1-audit": "GO_V1_AUDIT",
   "v1-data": "GO_V1_DATA",
   "config-status": "GO_CONFIG_STATUS",
+  // Batch 14: flag juga dibaca backend (pemilik collector).
+  "traffic-vlans": "GO_TRAFFIC_VLANS",
   "map-read": "GO_MAP_READ",
   "peta-read": "GO_PETA_READ",
   "billing-wa": "GO_BILLING_WA",
@@ -98,6 +102,8 @@ export const GO_BODY_CAPS: Record<GoGroup, number> = {
   "v1-audit": 16 * 1024,
   "v1-data": 16 * 1024,
   "config-status": 16 * 1024,
+  // Batch 14 GET tanpa body: cap nominal pelengkap peta.
+  "traffic-vlans": 16 * 1024,
   // Batch 8 GET tanpa body (body dibuang proxy): cap nominal.
   "map-read": 16 * 1024,
   "peta-read": 16 * 1024,
@@ -159,6 +165,9 @@ export const GO_PROXY_TIMEOUTS_MS: Record<GoGroup, number> = {
   "v1-audit": 12_000,
   "v1-data": 12_000,
   "config-status": 12_000,
+  // Batch 14 handler menunggu MikroTik + tulis DB: proxy 30
+  // detik/handler Go ctx 25 detik pola map-read.
+  "traffic-vlans": 30_000,
   // Batch 8 payload full-scan besar + GenieACS/MikroTik/seed VLAN:
   // proxy 30 detik, handler Go ctx 25 detik (Q tercatat).
   "map-read": 30_000,

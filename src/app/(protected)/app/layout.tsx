@@ -48,11 +48,16 @@ export default async function DashboardLayout({
       {/* Bunyi gangguan baru, terdengar di halaman mana pun yang dibuka. */}
       <AlertSoundController />
       {gateState.isLocked && (
-        <div className="mb-6">
+        <div className="mb-3 shrink-0">
           <ConfigurationGateBanner reason={gateState.reason} />
         </div>
       )}
-      {children}
+      {/* Sisa tinggi sesudah header+banner: halaman h-full/flex-1 mengisi
+          persis area ini di semua zoom; halaman panjang (form) menggulir
+          di dalam area ini, bukan menggeser body/sidebar. */}
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-clip overflow-y-auto">
+        {children}
+      </div>
       {/* Sarana penandaan elemen & fungsi untuk telemetri pengembang */}
       <FeatureMarkerInspector />
     </AppShell>

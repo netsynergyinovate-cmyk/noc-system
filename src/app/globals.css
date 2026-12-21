@@ -76,21 +76,21 @@
 @layer base {
   * {
     @apply border-border;
-    scrollbar-width: none !important;
-    -ms-overflow-style: none !important;
+    /* Scrollbar tipis tetap terlihat: petunjuk bahwa daftar di dalam kartu
+       masih bisa digulir (dulu disembunyikan global, tabel tampak kepotong). */
+    scrollbar-width: thin;
+    scrollbar-color: var(--border) transparent;
   }
-  html,
-  body {
-    scrollbar-width: none !important;
-    -ms-overflow-style: none !important;
+  *::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
   }
-  *::-webkit-scrollbar,
-  html::-webkit-scrollbar,
-  body::-webkit-scrollbar {
-    display: none !important;
-    width: 0 !important;
-    height: 0 !important;
-    background: transparent !important;
+  *::-webkit-scrollbar-thumb {
+    background: var(--border);
+    border-radius: 999px;
+  }
+  *::-webkit-scrollbar-track {
+    background: transparent;
   }
   body {
     @apply bg-background text-foreground font-sans antialiased;
@@ -235,5 +235,34 @@
   }
   75% {
     transform: rotate(4deg);
+  }
+}
+
+/* Rezim tinggi baku semua halaman NOC (audit tabel/kartu kepotong):
+   shell mengunci 100dvh dan menyediakan sisa tinggi; halaman mengisi sisa
+   itu (bukan calc(100dvh-…) yang tidak menghitung header/banner/zoom),
+   daftar panjang menggulir hanya di dalam kartunya. */
+@layer components {
+  .noc-page {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-height: 0;
+    min-width: 0;
+    width: 100%;
+  }
+  .noc-table-scroll {
+    position: relative;
+    flex: 1 1 auto;
+    min-height: 0;
+    min-width: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+  }
+  .noc-table-scroll thead {
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    background: var(--card);
   }
 }

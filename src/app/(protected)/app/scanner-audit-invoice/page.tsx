@@ -392,7 +392,7 @@ export default function ScannerAuditInvoicePage() {
   // aplikasi + padding main, lg hanya padding main). Daftar panjang
   // scroll di dalam kartunya sendiri.
   return (
-    <div className="flex h-[calc(100dvh-16.6rem)] w-full flex-col gap-3 overflow-hidden text-foreground lg:h-[calc(100dvh-3rem)]">
+    <div className="noc-page gap-3 overflow-hidden text-foreground">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">Scanner Audit Invoice</h1>

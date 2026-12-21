@@ -525,7 +525,7 @@ export function RunsnetBillingBoard() {
   ];
 
   return (
-    <div className="flex flex-col gap-5" data-testid="runsnet-billing-board">
+    <div className="noc-page gap-3 overflow-hidden" data-testid="runsnet-billing-board">
       {/* Bilah atas: periode, sembunyikan angka, sinkron */}
       <div className="flex flex-wrap items-center gap-3">
         <select
@@ -594,7 +594,7 @@ export function RunsnetBillingBoard() {
       )}
 
       {/* Ringkasan */}
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <div className="grid shrink-0 grid-cols-2 gap-3 lg:grid-cols-4">
         {kpis.map((k) => (
           <div key={k.label} className="rounded-xl border bg-card p-4">
             <div className="text-xs text-muted-foreground">{k.label}</div>
@@ -611,8 +611,8 @@ export function RunsnetBillingBoard() {
       </div>
 
       {/* Daftar */}
-      <div className="rounded-xl border bg-card">
-        <div className="flex flex-wrap items-center gap-3 border-b px-3 py-2">
+      <div className="flex min-h-[16rem] flex-1 flex-col overflow-hidden rounded-xl border bg-card">
+        <div className="flex shrink-0 flex-wrap items-center gap-3 border-b px-3 py-2">
           <div role="tablist" className="flex flex-wrap gap-1">
             {tabs.map((t) => (
               <button
@@ -654,11 +654,11 @@ export function RunsnetBillingBoard() {
           </div>
         </div>
 
-        <div className="overflow-x-auto">
+        <div className="noc-table-scroll">
           {tab === "delinquent" && (
             <>
               <table className="w-full text-sm">
-                <thead className="border-b">
+                <thead className="border-b bg-card">
                   <tr>
                     <th className={head}>Pelanggan</th>
                     <th className={head}>Paket</th>
@@ -711,7 +711,7 @@ export function RunsnetBillingBoard() {
           {tab === "customers" && (
             <>
               <table className="w-full text-sm">
-                <thead className="border-b">
+                <thead className="border-b bg-card">
                   <tr>
                     <th className={head}>Pelanggan</th>
                     <th className={head}>Paket</th>
@@ -783,7 +783,7 @@ export function RunsnetBillingBoard() {
           {tab === "invoices" && (
             <>
               <table className="w-full text-sm">
-                <thead className="border-b">
+                <thead className="border-b bg-card">
                   <tr>
                     <th className={head}>Invoice</th>
                     <th className={head}>Pelanggan</th>
@@ -861,7 +861,7 @@ export function RunsnetBillingBoard() {
           {tab === "payments" && (
             <>
               <table className="w-full text-sm">
-                <thead className="border-b">
+                <thead className="border-b bg-card">
                   <tr>
                     <th className={head}>Pembayaran</th>
                     <th className={head}>Pelanggan</th>

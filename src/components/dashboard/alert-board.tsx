@@ -24,7 +24,7 @@ export function AlertBoard({ operator }: { operator: string }) {
   const disconnected = connection === "disconnected";
 
   return (
-    <div className="flex flex-col gap-3">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-y-auto lg:overflow-hidden">
       {disconnected && (
         <div
           role="alert"
@@ -40,11 +40,11 @@ export function AlertBoard({ operator }: { operator: string }) {
       {(active !== null || !disconnected) && (
         <>
           <AlertMetricSummary active={active} resolved={resolved} />
-          <div className="grid grid-cols-1 items-start gap-2 lg:grid-cols-12">
-            <div className="min-w-0 lg:col-span-5">
+          <div className="grid min-h-0 flex-1 grid-cols-1 gap-2 lg:grid-cols-12">
+            <div className="flex min-h-[16rem] min-w-0 flex-col lg:min-h-0 lg:col-span-5">
               <ActiveAlertList alerts={active} now={now} operator={operator} />
             </div>
-            <div className="min-w-0 lg:col-span-7">
+            <div className="flex min-h-[16rem] min-w-0 flex-col lg:min-h-0 lg:col-span-7">
               <ResolvedAlertList alerts={resolved} now={now} />
             </div>
           </div>

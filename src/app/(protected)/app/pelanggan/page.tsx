@@ -18,9 +18,9 @@ export default async function PelangganPage({
   const focusId = readFocusId((await searchParams).focus);
 
   return (
-    <div className="flex w-full flex-col gap-6">
+    <div className="noc-page gap-3 overflow-hidden">
       {focusId && <MapFocusFromUrl customerId={focusId} />}
-      <div className="flex flex-col gap-2">
+      <div className="flex shrink-0 flex-col gap-1">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">
             Daftar Pelanggan

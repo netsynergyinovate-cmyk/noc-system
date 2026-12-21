@@ -21,7 +21,7 @@ export function AlertMetricSummary({ active, resolved }: Props) {
     [active, resolved, now],
   );
   return (
-    <section aria-label="Ringkasan alert" className="flex flex-col gap-2">
+    <section aria-label="Ringkasan alert" className="flex shrink-0 flex-col gap-2">
       <div className="grid grid-cols-2 gap-2 xl:grid-cols-4 [&>[data-slot=card]]:gap-0 [&>[data-slot=card]]:rounded [&>[data-slot=card]]:px-3 [&>[data-slot=card]]:py-2 [&_p.text-2xl]:mt-0 [&_p.text-2xl]:font-mono [&_p.text-2xl]:text-lg">
         <MetricCard
           label="Alert Kritis Aktif"

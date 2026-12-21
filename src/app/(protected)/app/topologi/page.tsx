@@ -20,7 +20,7 @@ export default async function PetaTopologiPage({
   const hierarchyData = await getNetworkHierarchyData();
 
   return (
-    <div className="w-full" data-testid="peta-topologi-page">
+    <div className="noc-page" data-testid="peta-topologi-page">
       <HierarchyMapBoard
         initialData={hierarchyData}
         initialFocusId={focusId ?? undefined}

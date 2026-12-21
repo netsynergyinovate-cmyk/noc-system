@@ -737,7 +737,7 @@ export function AnomalyBoard({
 
   return (
     <div
-      className="flex h-[calc(100dvh-17.5rem)] max-h-[calc(100dvh-17.5rem)] w-full flex-col gap-3 overflow-hidden font-sans lg:h-[calc(100dvh-3rem)] lg:max-h-[calc(100dvh-3rem)]"
+      className="noc-page gap-3 overflow-hidden font-sans"
       data-testid="anomaly-board"
     >
       {/* 1. Header Ringkas (sesuai referensi screen.png dan code.html) */}

@@ -18,8 +18,8 @@ const tabs = [
 export default async function AlertsPage() {
   const { user } = await requireSession();
   return (
-    <div className="flex w-full flex-col gap-3">
-      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b pb-2">
+    <div className="noc-page gap-3 overflow-hidden">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b pb-2">
         <div className="flex flex-wrap items-center gap-3">
           <h1 className="text-base font-semibold tracking-tight">Alert</h1>
         </div>

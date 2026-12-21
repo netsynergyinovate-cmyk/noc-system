@@ -646,7 +646,7 @@ export function HierarchyMapBoard({
 
   return (
     <div
-      className={cn("flex w-full flex-col gap-3.5", className)}
+      className={cn("flex min-h-0 w-full min-w-0 flex-1 flex-col gap-3 overflow-hidden", className)}
       data-testid="hierarchy-map-board"
     >
       {/* 1. Header Bar Informasi & Navigasi */}
@@ -1020,11 +1020,11 @@ export function HierarchyMapBoard({
       )}
 
       {/* 4. Konten Utama: Split Antara Panel Pohon Hierarki & Kanvas Peta Leaflet */}
-      <div className="relative flex flex-col md:flex-row w-full gap-3 h-[calc(100vh-210px)] min-h-[580px]">
+      <div className="relative flex min-h-0 w-full min-w-0 flex-1 flex-col gap-3 md:flex-row">
         {/* Panel Kiri: Pohon Susunan Bertingkat (Hierarchy Tree Explorer) */}
         {isTreeOpen && (
           <Card
-            className="w-full md:w-84 lg:w-96 shrink-0 border border-border/80 shadow-md bg-card flex flex-col overflow-hidden animate-in fade-in slide-in-from-left-2 duration-150"
+            className="max-h-[45%] w-full min-h-0 shrink-0 border border-border/80 shadow-md bg-card flex flex-col overflow-hidden md:max-h-none md:w-84 lg:w-96 animate-in fade-in slide-in-from-left-2 duration-150"
             data-testid="hierarchy-tree-panel"
           >
             {/* Header Panel Pohon & Search */}

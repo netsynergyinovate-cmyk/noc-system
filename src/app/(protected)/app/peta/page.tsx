@@ -11,9 +11,10 @@ export const metadata: Metadata = {
 export default async function PetaPage() {
   await requireSession();
   return (
-    // Lepas dari padding AppShell supaya peta mengisi sisa layar tanpa scroll halaman.
+    // Mengisi sisa tinggi shell persis (dulu margin negatif + calc 100dvh
+    // tidak cocok padding shell/banner sehingga tepi peta kepotong).
     <div
-      className="relative w-[calc(100%+2rem)] sm:w-[calc(100%+3rem)] -mx-4 -my-5 sm:-mx-6 sm:-my-6 h-[calc(100dvh-4.5rem)] lg:h-[100dvh] overflow-hidden bg-background"
+      className="relative h-full min-h-0 w-full min-w-0 flex-1 overflow-hidden rounded-xl border bg-background"
       data-testid="peta-page"
     >
       <MapClient />

@@ -58,6 +58,12 @@ export async function PATCH(
   request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
+  if (goFlag("map-infrastructure-write"))
+    return proxyGo(
+      request,
+      "map-infrastructure-write",
+      `/api/map/infrastructure/${encodeGoTextPathSegment((await params).id)}`,
+    );
   return withApiSession(request, async (session) => {
     try {
       const { id } = await params;
@@ -100,6 +106,12 @@ export async function DELETE(
   request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
+  if (goFlag("map-infrastructure-write"))
+    return proxyGo(
+      request,
+      "map-infrastructure-write",
+      `/api/map/infrastructure/${encodeGoTextPathSegment((await params).id)}`,
+    );
   return withApiSession(request, async (session) => {
     try {
       const { id } = await params;

@@ -2,12 +2,21 @@ import { NextResponse } from "next/server";
 import { withApiSession } from "@/lib/api";
 import { updateInfrastructureParent } from "@/services/map-infrastructure.service";
 
+import { goFlag, proxyGo } from "@/lib/go-proxy";
+import { encodeGoTextPathSegment } from "@/lib/go-proxy-core";
+
 export const runtime = "nodejs";
 
 export async function PATCH(
   request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
+  if (goFlag("map-infrastructure-write"))
+    return proxyGo(
+      request,
+      "map-infrastructure-write",
+      `/api/map/infrastructure/${encodeGoTextPathSegment((await params).id)}/parent`,
+    );
   return withApiSession(request, async () => {
     try {
       const { id } = await params;

@@ -4,6 +4,8 @@ import { ClassifiedCentralApiError } from "@/services/map/types";
 import { z } from "zod";
 import { geometrySchema } from "../routes/schema";
 
+import { goFlag, proxyGo } from "@/lib/go-proxy";
+
 export const runtime = "nodejs";
 
 const createDeviceSchema = z
@@ -31,6 +33,8 @@ const createDeviceSchema = z
   });
 
 export function POST(request: Request) {
+  if (goFlag("peta-devices-write"))
+    return proxyGo(request, "peta-devices-write", "/api/peta/devices");
   return withApiPermission(request, { map: ["manage"] }, async () => {
     const body = await readJson(request);
     const parsed = createDeviceSchema.parse(body);

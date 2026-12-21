@@ -54,6 +54,10 @@ export function goFlag(group: GoGroup): boolean {
       return goFlagEnabled(process.env.GO_MAP_LOCATION_WRITE);
     case "peta-location-write":
       return goFlagEnabled(process.env.GO_PETA_LOCATION_WRITE);
+    case "map-infrastructure-write":
+      return goFlagEnabled(process.env.GO_MAP_INFRASTRUCTURE_WRITE);
+    case "peta-devices-write":
+      return goFlagEnabled(process.env.GO_PETA_DEVICES_WRITE);
     case "map-read":
       return goFlagEnabled(process.env.GO_MAP_READ);
     case "peta-read":
@@ -111,6 +115,17 @@ function backendUnreachable(
     logPath = path.replace(
       /^\/api\/peta\/customers\/[^/]+/,
       "/api/peta/customers/{id}",
+    );
+  } else if (group === "map-infrastructure-write") {
+    // Id bisa nama perangkat (PII); koleksi tanpa id di path.
+    logPath = path.replace(
+      /^\/api\/map\/infrastructure\/[^/]+/,
+      "/api/map/infrastructure/{id}",
+    );
+  } else if (group === "peta-devices-write") {
+    logPath = path.replace(
+      /^\/api\/peta\/devices\/[^/]+/,
+      "/api/peta/devices/{id}",
     );
   }
   console.error(goProxyFailureLogLine(group, logPath, failure));

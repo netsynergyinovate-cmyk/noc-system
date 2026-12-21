@@ -60,10 +60,10 @@ func logPath(path string) string {
 		{"/api/map/customers/", []string{"viewport"},
 			[]string{"location"}},
 		{"/api/map/drawing-layers/", nil, nil},
-		{"/api/map/infrastructure/", nil, []string{"location"}},
+		{"/api/map/infrastructure/", nil, []string{"location", "parent"}},
 		{"/api/map/routes/", nil, []string{"tail"}},
 		{"/api/peta/customers/", nil, []string{"detail", "traffic"}},
-		{"/api/peta/devices/", nil, []string{"olt"}},
+		{"/api/peta/devices/", nil, []string{"olt", "location", "parent", "port"}},
 		// Batch 9: UUID layer peta diredaksi seperti id drawing.
 		{"/api/peta/layers/", nil, nil},
 	} {

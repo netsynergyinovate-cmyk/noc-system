@@ -50,6 +50,10 @@ export function goFlag(group: GoGroup): boolean {
       return goFlagEnabled(process.env.GO_MAP_DRAWING_WRITE);
     case "peta-layers-write":
       return goFlagEnabled(process.env.GO_PETA_LAYERS_WRITE);
+    case "map-location-write":
+      return goFlagEnabled(process.env.GO_MAP_LOCATION_WRITE);
+    case "peta-location-write":
+      return goFlagEnabled(process.env.GO_PETA_LOCATION_WRITE);
     case "map-read":
       return goFlagEnabled(process.env.GO_MAP_READ);
     case "peta-read":
@@ -96,6 +100,17 @@ function backendUnreachable(
     logPath = path.replace(
       /^\/api\/peta\/layers\/[^/]+/,
       "/api/peta/layers/{id}",
+    );
+  } else if (group === "map-location-write") {
+    // Id bisa PPPoE username (PII); hierarchy tanpa id di path.
+    logPath = path.replace(
+      /^\/api\/map\/customers\/[^/]+/,
+      "/api/map/customers/{id}",
+    );
+  } else if (group === "peta-location-write") {
+    logPath = path.replace(
+      /^\/api\/peta\/customers\/[^/]+/,
+      "/api/peta/customers/{id}",
     );
   }
   console.error(goProxyFailureLogLine(group, logPath, failure));

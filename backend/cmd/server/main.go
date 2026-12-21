@@ -242,10 +242,19 @@ func run() error {
 		apiOptions.PetaLayersWrite = store.NewPetaLayersWriteStore(pool)
 		logger.Info("rute Batch 9 map-drawing-write/peta-layers-write terdaftar, flag Next GO_MAP_DRAWING_WRITE/GO_PETA_LAYERS_WRITE yang menentukan")
 		apiOptions.MapRead = store.NewMapReadStore(pool)
-		apiOptions.PetaRead = store.NewPetaReadStore(pool, apiOptions.Routers)
+		petaReadStore := store.NewPetaReadStore(pool, apiOptions.Routers)
+		apiOptions.PetaRead = petaReadStore
 		// Antrean Kirim Billing baca-saja; flag Next GO_BILLING_WA
 		// (bawaan mati) yang menentukan trafik publik.
 		apiOptions.BillingWA = store.NewBillingWAStore(pool)
+		// Batch 10 location/hierarchy mutasi: flag Next
+		// GO_MAP_LOCATION_WRITE/GO_PETA_LOCATION_WRITE bawaan
+		// mati yang menentukan. Demo hierarchy dari env mentah
+		// DASHBOARD_DATA persis service legacy; peta berbagi
+		// PetaReadStore agar data gabungan sama Batch 8.
+		apiOptions.MapLocationWrite = store.NewMapLocationWriteStore(pool,
+			os.Getenv("DASHBOARD_DATA") == "demo")
+		apiOptions.PetaLocationWrite = store.NewPetaLocationWriteStore(petaReadStore)
 		if guard, err := httpapi.NewGuard(httpapi.GuardConfig{
 			Store:     store.NewGuardStore(pool),
 			Audit:     audit.NewPGRecorder(pool),
@@ -257,7 +266,7 @@ func run() error {
 				"errorClass", fmt.Sprintf("%T", err))
 		} else {
 			apiOptions.Guard = guard
-			logger.Info("guard mutasi Go siap; rute Batch 2 notes/tutorial + Batch 3 thresholds/feature-markers + Batch 4 devices/alignment + Batch 5 infrastructure + Batch 6 customers-read + Batch 7 customers-write + Batch 8 map-read/peta-read terdaftar, flag Next GO_NOTES/GO_TUTORIAL/GO_THRESHOLDS/GO_FEATURE_MARKERS/GO_DEVICES/GO_ALIGNMENT/GO_INFRASTRUCTURE/GO_CUSTOMERS_READ/GO_CUSTOMERS_WRITE/GO_MAP_READ/GO_PETA_READ/GO_BILLING_WA yang menentukan")
+			logger.Info("guard mutasi Go siap; rute Batch 2 notes/tutorial + Batch 3 thresholds/feature-markers + Batch 4 devices/alignment + Batch 5 infrastructure + Batch 6 customers-read + Batch 7 customers-write + Batch 8 map-read/peta-read + billing-wa + Batch 9 map-drawing-write/peta-layers-write + Batch 10 map-location-write/peta-location-write terdaftar, flag Next GO_NOTES/GO_TUTORIAL/GO_THRESHOLDS/GO_FEATURE_MARKERS/GO_DEVICES/GO_ALIGNMENT/GO_INFRASTRUCTURE/GO_CUSTOMERS_READ/GO_CUSTOMERS_WRITE/GO_MAP_READ/GO_PETA_READ/GO_BILLING_WA/GO_MAP_DRAWING_WRITE/GO_PETA_LAYERS_WRITE/GO_MAP_LOCATION_WRITE/GO_PETA_LOCATION_WRITE yang menentukan")
 		}
 		// Diagnosa pelanggan 100% Go: worker, trigger otomatis, dan API. Next.js
 		// hanya menampilkan hasil dari tabel diagnostic_runs/diagnostic_findings.

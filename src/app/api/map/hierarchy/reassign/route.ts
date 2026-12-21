@@ -3,9 +3,13 @@ import { withApiSession } from "@/lib/api";
 import { reassignHierarchyParentSchema } from "@/validators/hierarchy-reassign";
 import { reassignHierarchyParent } from "@/services/network-hierarchy.service";
 
+import { goFlag, proxyGo } from "@/lib/go-proxy";
+
 export const runtime = "nodejs";
 
 export async function POST(request: Request) {
+  if (goFlag("map-location-write"))
+    return proxyGo(request, "map-location-write", "/api/map/hierarchy/reassign");
   return withApiSession(request, async () => {
     try {
       const body = await request.json().catch(() => null);

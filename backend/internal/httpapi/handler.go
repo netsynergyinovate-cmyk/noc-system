@@ -192,6 +192,13 @@ type Options struct {
 	// trafik publik, independen flag baca Batch 8.
 	MapDrawingWrite MapDrawingWriteStore
 	PetaLayersWrite PetaLayersWriteStore
+	// MapLocationWrite melayani map location 3 + hierarchy 1
+	// (Batch 10), PetaLocationWrite peta location/port 2
+	// (Batch 10). Kosong berarti rute grup itu tidak terdaftar;
+	// flag Next GO_MAP_LOCATION_WRITE / GO_PETA_LOCATION_WRITE
+	// menentukan trafik publik, independen flag baca/drawing.
+	MapLocationWrite  MapLocationWriteStore
+	PetaLocationWrite PetaLocationWriteStore
 	// MapRead melayani map baca 21 GET (Batch 8), PetaRead peta
 	// baca 6 GET (Batch 8). Kosong berarti rute grup itu tidak
 	// terdaftar; dua grup independen, flag Next GO_MAP_READ /
@@ -346,6 +353,7 @@ func NewHandler(opts Options) http.Handler {
 	drawingWriteRegistered := opts.MapDrawingWrite != nil && opts.Guard != nil
 	petaReadRegistered := opts.PetaRead != nil && opts.Guard != nil
 	petaWriteRegistered := opts.PetaLayersWrite != nil && opts.Guard != nil
+	locationWriteRegistered := opts.MapLocationWrite != nil && opts.Guard != nil
 	if opts.MapDrawingWrite != nil {
 		if opts.Guard != nil {
 			registerMapDrawingWrite(mux, opts, mapReadRegistered)
@@ -363,7 +371,7 @@ func NewHandler(opts Options) http.Handler {
 
 	if opts.MapRead != nil {
 		if opts.Guard != nil {
-			registerMapRead(mux, opts, drawingWriteRegistered)
+			registerMapRead(mux, opts, drawingWriteRegistered, locationWriteRegistered)
 		} else if opts.Logger != nil {
 			opts.Logger.Warn("rute map-read Batch 8 tidak didaftarkan: guard kosong")
 		}
@@ -380,6 +388,20 @@ func NewHandler(opts Options) http.Handler {
 			registerBillingWA(mux, opts)
 		} else if opts.Logger != nil {
 			opts.Logger.Warn("rute billing-wa tidak didaftarkan: guard kosong")
+		}
+	}
+	if opts.MapLocationWrite != nil {
+		if opts.Guard != nil {
+			registerMapLocationWrite(mux, opts, mapReadRegistered)
+		} else if opts.Logger != nil {
+			opts.Logger.Warn("rute map-location-write Batch 10 tidak didaftarkan: guard kosong")
+		}
+	}
+	if opts.PetaLocationWrite != nil {
+		if opts.Guard != nil {
+			registerPetaLocationWrite(mux, opts)
+		} else if opts.Logger != nil {
+			opts.Logger.Warn("rute peta-location-write Batch 10 tidak didaftarkan: guard kosong")
 		}
 	}
 

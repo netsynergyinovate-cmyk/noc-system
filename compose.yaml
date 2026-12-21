@@ -77,6 +77,10 @@ services:
       GO_V1_AUDIT: ${GO_V1_AUDIT:-}
       GO_V1_DATA: ${GO_V1_DATA:-}
       GO_CONFIG_STATUS: ${GO_CONFIG_STATUS:-}
+      # Batch 14 traffic vlans: flag kepemilikan collector,
+      # wajib app+backend (app: proxy + collector Next mati;
+      # backend: collector Go hidup). Jangan jadikan app-saja.
+      GO_TRAFFIC_VLANS: ${GO_TRAFFIC_VLANS:-}
       GO_MAP_READ: ${GO_MAP_READ:-}
       GO_PETA_READ: ${GO_PETA_READ:-}
       GO_BILLING_WA: ${GO_BILLING_WA:-}
@@ -177,6 +181,10 @@ services:
       # Kunci yang sama dengan aplikasi: membuka kata sandi router terenkripsi di database.
       DEVICE_SECRET: ${DEVICE_SECRET:-noc-device-secret-key-32chars-ok}
       DASHBOARD_DATA: ${DASHBOARD_DATA:-live}
+      # Batch 14: sama dengan app (pemilik collector Go).
+      GO_TRAFFIC_VLANS: ${GO_TRAFFIC_VLANS:-}
+      # Alias demo/live yang sama dengan app (resolusi env.ts).
+      DATA_MODE: ${DATA_MODE:-nyata}
       # Batch 7 pullFresh RunsNet backend Go: config DB billing_credentials
       # dulu, env ini cadangan; kosong = pullFresh gagal (tanpa fallback tertanam).
       RUNSNET_URL: ${RUNSNET_URL:-}

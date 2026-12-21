@@ -34,6 +34,7 @@ test("peta grup -> nama flag env + cap body", () => {
     "v1-audit": "GO_V1_AUDIT",
     "v1-data": "GO_V1_DATA",
     "config-status": "GO_CONFIG_STATUS",
+    "traffic-vlans": "GO_TRAFFIC_VLANS",
     "map-read": "GO_MAP_READ",
     "peta-read": "GO_PETA_READ",
     "billing-wa": "GO_BILLING_WA",
@@ -62,6 +63,9 @@ test("peta grup -> nama flag env + cap body", () => {
   // Batch 13 cap 16 KiB keempat grup (POST export kecil).
   for (const group of ["export-reports", "v1-audit", "v1-data", "config-status"])
     assert.equal(core.GO_BODY_CAPS[group], 16 * 1024, group);
+  // Batch 14 cap nominal 16 KiB, proxy 30 detik (MikroTik+DB).
+  assert.equal(core.GO_BODY_CAPS["traffic-vlans"], 16 * 1024);
+  assert.equal(core.GO_PROXY_TIMEOUTS_MS["traffic-vlans"], 30_000);
   assert.equal(core.GO_BODY_CAPS["map-read"], 16 * 1024);
   assert.equal(core.GO_BODY_CAPS["peta-read"], 16 * 1024);
   assert.equal(core.GO_BODY_CAPS["billing-wa"], 16 * 1024);
@@ -1185,5 +1189,56 @@ test("route Batch 13 export/reports/v1 + config/status: wrapper alias path sendi
         `${compose} ${name}`,
       );
     assert.equal(src.match(/^\s+OSRM_BASE_URL:/gm).length, 2, compose);
+  }
+});
+
+test("route Batch 14 traffic/vlans: proxy + collector tunggal", () => {
+  assert.deepEqual(core.goPayloadTooLargeBody("traffic-vlans"), {
+    error: {
+      code: "PAYLOAD_TOO_LARGE",
+      message: "Body permintaan terlalu besar.",
+    },
+  });
+  assert.equal(core.GO_DELETE_BODY_GROUPS.has("traffic-vlans"), false);
+  const route = read("../src/app/api/traffic/vlans/route.ts");
+  assert.equal(route.match(/goFlag\("traffic-vlans"\)/g).length, 1);
+  assert.equal(
+    route.split('proxyGo(request, "traffic-vlans", "/api/traffic/vlans")')
+      .length - 1,
+    1,
+  );
+  assert.ok(route.indexOf("goFlag(") < route.indexOf("return withApiSession"));
+  assert.match(route, /export const runtime = "nodejs"/);
+  // Flag literal process.env di proxy + gerbang collector Next
+  // (satu gerbang di startVlanBackgroundCollector menutup pintu
+  // instrumentation + auto-start modul).
+  assert.match(read("../src/lib/go-proxy.ts"), /process\.env\.GO_TRAFFIC_VLANS/);
+  const service = read("../src/services/vlan-traffic.service.ts");
+  assert.equal(service.match(/process\.env\.GO_TRAFFIC_VLANS === "1"/g).length, 1);
+  assert.ok(
+    service.indexOf('process.env.GO_TRAFFIC_VLANS === "1"') <
+      service.indexOf("backgroundCollectorTimer = setInterval"),
+  );
+  assert.match(service, /startVlanBackgroundCollector\(\);\n\}/);
+  assert.match(
+    read("../src/instrumentation.ts"),
+    /startVlanBackgroundCollector\(\)/,
+  );
+  // Compose: flag kepemilikan collector tepat 2 (app+backend)
+  // kosong di kedua file; DATA_MODE juga dua sisi.
+  for (const compose of ["../compose.yaml", "../compose.coolify.yaml"]) {
+    const src = read(compose);
+    assert.equal(
+      src.match(/GO_TRAFFIC_VLANS: \$\{GO_TRAFFIC_VLANS:-\}/g).length,
+      2,
+      compose,
+    );
+    assert.equal(src.match(/^\s+DATA_MODE:/gm).length, 2, compose);
+    // Satu di app, satu di backend (bukan dua-duanya di app).
+    const backendAt = src.indexOf("\n  backend:");
+    assert.ok(src.indexOf("GO_TRAFFIC_VLANS:") < backendAt, compose);
+    assert.ok(src.lastIndexOf("GO_TRAFFIC_VLANS:") > backendAt, compose);
+    assert.ok(src.lastIndexOf("DATA_MODE:") > backendAt, compose);
+    assert.equal(src.match(/^\s+DASHBOARD_DATA:/gm).length, 2, compose);
   }
 });

@@ -228,6 +228,11 @@ type Options struct {
 	// ConfigStatusEnv sumber env config/status; kosong =
 	// os.Getenv. Tes mengisinya agar canary redaksi tetap.
 	ConfigStatusEnv func(string) string
+	// TrafficVlans melayani GET /api/traffic/vlans (Batch 14).
+	// Kosong berarti rute tidak terdaftar; flag GO_TRAFFIC_VLANS
+	// dibaca app (proxy+collector Next mati) dan backend
+	// (collector Go hidup) — pengecualian kepemilikan collector.
+	TrafficVlans TrafficVlansStore
 	// MapRead melayani map baca 21 GET (Batch 8), PetaRead peta
 	// baca 6 GET (Batch 8). Kosong berarti rute grup itu tidak
 	// terdaftar; dua grup independen, flag Next GO_MAP_READ /
@@ -479,6 +484,13 @@ func NewHandler(opts Options) http.Handler {
 			registerV1Audit(mux, opts)
 		} else if opts.Logger != nil {
 			opts.Logger.Warn("rute v1-audit Batch 13 tidak didaftarkan: guard kosong")
+		}
+	}
+	if opts.TrafficVlans != nil {
+		if opts.Guard != nil {
+			registerTrafficVlans(mux, opts)
+		} else if opts.Logger != nil {
+			opts.Logger.Warn("rute traffic-vlans Batch 14 tidak didaftarkan: guard kosong")
 		}
 	}
 	if opts.ConfigStatus {

@@ -281,6 +281,17 @@ func run() error {
 		// teredaksi, tidak dicatat di log).
 		apiOptions.ExportReports = store.NewExportReportsStore(pool)
 		apiOptions.ConfigStatus = true
+		// Batch 14 traffic vlans: berbagi PetaReadStore (satu
+		// cache/buffer/penulis dengan peta Batch 8). Flag
+		// GO_TRAFFIC_VLANS literal "1" di backend menyalakan
+		// collector ticker Go; flag sama di app mem-proxy
+		// endpoint + mematikan collector Next (tepat satu
+		// penulis tick). Mati = collector Next legacy utuh.
+		apiOptions.TrafficVlans = petaReadStore
+		if store.StartTrafficVlansCollector(ctx, petaReadStore,
+			os.Getenv("GO_TRAFFIC_VLANS"), logger) {
+			logger.Info("collector traffic-vlans Go aktif (GO_TRAFFIC_VLANS=1); collector Next harus mati")
+		}
 		if guard, err := httpapi.NewGuard(httpapi.GuardConfig{
 			Store:     store.NewGuardStore(pool),
 			Audit:     audit.NewPGRecorder(pool),
@@ -292,7 +303,7 @@ func run() error {
 				"errorClass", fmt.Sprintf("%T", err))
 		} else {
 			apiOptions.Guard = guard
-			logger.Info("guard mutasi Go siap; rute Batch 2 notes/tutorial + Batch 3 thresholds/feature-markers + Batch 4 devices/alignment + Batch 5 infrastructure + Batch 6 customers-read + Batch 7 customers-write + Batch 8 map-read/peta-read + billing-wa + Batch 9 map-drawing-write/peta-layers-write + Batch 10 map-location-write/peta-location-write + Batch 11 map-infrastructure-write/peta-devices-write + Batch 12 map-cables-routes-write/peta-routes-write + Batch 13 export-reports/v1-audit/v1-data/config-status terdaftar, flag Next GO_NOTES/GO_TUTORIAL/GO_THRESHOLDS/GO_FEATURE_MARKERS/GO_DEVICES/GO_ALIGNMENT/GO_INFRASTRUCTURE/GO_CUSTOMERS_READ/GO_CUSTOMERS_WRITE/GO_MAP_READ/GO_PETA_READ/GO_BILLING_WA/GO_MAP_DRAWING_WRITE/GO_PETA_LAYERS_WRITE/GO_MAP_LOCATION_WRITE/GO_PETA_LOCATION_WRITE/GO_MAP_INFRASTRUCTURE_WRITE/GO_PETA_DEVICES_WRITE/GO_MAP_CABLES_ROUTES_WRITE/GO_PETA_ROUTES_WRITE/GO_EXPORT_REPORTS/GO_V1_AUDIT/GO_V1_DATA/GO_CONFIG_STATUS yang menentukan")
+			logger.Info("guard mutasi Go siap; rute Batch 2 notes/tutorial + Batch 3 thresholds/feature-markers + Batch 4 devices/alignment + Batch 5 infrastructure + Batch 6 customers-read + Batch 7 customers-write + Batch 8 map-read/peta-read + billing-wa + Batch 9 map-drawing-write/peta-layers-write + Batch 10 map-location-write/peta-location-write + Batch 11 map-infrastructure-write/peta-devices-write + Batch 12 map-cables-routes-write/peta-routes-write + Batch 13 export-reports/v1-audit/v1-data/config-status + Batch 14 traffic-vlans terdaftar, flag Next GO_NOTES/GO_TUTORIAL/GO_THRESHOLDS/GO_FEATURE_MARKERS/GO_DEVICES/GO_ALIGNMENT/GO_INFRASTRUCTURE/GO_CUSTOMERS_READ/GO_CUSTOMERS_WRITE/GO_MAP_READ/GO_PETA_READ/GO_BILLING_WA/GO_MAP_DRAWING_WRITE/GO_PETA_LAYERS_WRITE/GO_MAP_LOCATION_WRITE/GO_PETA_LOCATION_WRITE/GO_MAP_INFRASTRUCTURE_WRITE/GO_PETA_DEVICES_WRITE/GO_MAP_CABLES_ROUTES_WRITE/GO_PETA_ROUTES_WRITE/GO_EXPORT_REPORTS/GO_V1_AUDIT/GO_V1_DATA/GO_CONFIG_STATUS/GO_TRAFFIC_VLANS yang menentukan")
 		}
 		// Diagnosa pelanggan 100% Go: worker, trigger otomatis, dan API. Next.js
 		// hanya menampilkan hasil dari tabel diagnostic_runs/diagnostic_findings.

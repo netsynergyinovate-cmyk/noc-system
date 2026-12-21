@@ -70,6 +70,8 @@ export function goFlag(group: GoGroup): boolean {
       return goFlagEnabled(process.env.GO_V1_DATA);
     case "config-status":
       return goFlagEnabled(process.env.GO_CONFIG_STATUS);
+    case "traffic-vlans":
+      return goFlagEnabled(process.env.GO_TRAFFIC_VLANS);
     case "map-read":
       return goFlagEnabled(process.env.GO_MAP_READ);
     case "peta-read":

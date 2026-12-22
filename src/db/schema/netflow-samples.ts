@@ -17,6 +17,10 @@ import { routers } from "./routers";
 // protokol), hanya 10 lawan terbesar per pelanggan per arah per bucket plus
 // satu baris "lainnya" (IP lawan 0.0.0.0). `captured_at` = awal bucket.
 //
+// Index hanya captured_at + customer_id: index src_ip/dst_port
+// dibuang 22 Des 2026 (idx_scan 0, ±315 MB di backup). Filter Situs
+// 7 hari dilayani rollup harian netflow_site_daily (backend Go),
+// mentah retensi 48 jam.
 // `dst_port` adalah port layanan lawan untuk KEDUA arah (unduh juga), supaya
 // pengelompokan per layanan (443 = HTTPS) berlaku sama; `src_port` = 0.
 // `src_ip`/`dst_ip` tetap arah sebenarnya.
@@ -48,8 +52,6 @@ export const netflowSamples = pgTable(
   },
   (table) => [
     index("netflow_captured_idx").on(table.capturedAt.desc()),
-    index("netflow_src_ip_idx").on(table.srcIp, table.capturedAt.desc()),
-    index("netflow_dst_port_idx").on(table.dstPort, table.capturedAt.desc()),
     index("netflow_customer_idx").on(table.customerId, table.capturedAt.desc()),
     check(
       "netflow_direction_check",

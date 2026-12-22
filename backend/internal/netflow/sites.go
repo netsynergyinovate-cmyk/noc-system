@@ -438,23 +438,53 @@ func lookupDomain(ctx context.Context, ip string) string {
 // untuk filter yang sama: "sedang dibuka saat scan terakhir".
 // Tanpa LIMIT: semua baris peer hasil GROUP BY dikembalikan.
 func (r *Reader) sitesRows(ctx context.Context, from time.Time, routerID, customerID, customerName string, liveOnly bool) ([]CustomerSiteRecord, error) {
+	// Rentang >24 jam (7d/30d): hari selesai dari rollup harian
+	// ramping, hari ini dari mentah 48 jam. Tanpa rollup terisi
+	// (baru deploy) jatuh ke mentah penuh supaya tidak kosong.
+	useRollup := !liveOnly && time.Since(from) > 24*time.Hour && r.siteDailyReady(ctx)
+	inner := `
+		SELECT customer_id, router_id, direction,
+			CASE WHEN direction = 'down' THEN src_ip ELSE dst_ip END AS peer_ip,
+			CASE WHEN direction = 'down' THEN src_port ELSE dst_port END AS peer_port,
+			protocol,
+			CASE WHEN direction = 'down' THEN dst_ip ELSE src_ip END AS client_ip,
+			bytes, packets, flows, captured_at AS seen_at
+		FROM netflow_samples
+		WHERE captured_at >= $1`
+	if useRollup {
+		inner = `
+		SELECT customer_id, router_id, direction, peer_ip::text, peer_port, protocol,
+			client_ip::text, bytes, packets, flows, last_seen
+		FROM netflow_site_daily
+		WHERE bucket_day >= ($1 AT TIME ZONE 'UTC')::date
+		  AND bucket_day < (now() AT TIME ZONE 'UTC')::date
+		UNION ALL
+		SELECT customer_id, router_id, direction,
+			CASE WHEN direction = 'down' THEN src_ip ELSE dst_ip END,
+			CASE WHEN direction = 'down' THEN src_port ELSE dst_port END,
+			protocol,
+			CASE WHEN direction = 'down' THEN dst_ip ELSE src_ip END,
+			bytes, packets, flows, captured_at
+		FROM netflow_samples
+		WHERE captured_at >= date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'`
+	}
 	query := `
 		SELECT
 			COALESCE(ns.customer_id::text, ''),
 			COALESCE(c.name, 'Belum terpetakan'),
 			COALESCE(c.pppoe_username, ''),
-			MAX(CASE WHEN ns.direction = 'down' THEN ns.dst_ip ELSE ns.src_ip END) AS client_ip,
-			CASE WHEN ns.direction = 'down' THEN ns.src_ip ELSE ns.dst_ip END AS peer_ip,
-			CASE WHEN ns.direction = 'down' THEN ns.src_port ELSE ns.dst_port END AS peer_port,
+			MAX(ns.client_ip) AS client_ip,
+			ns.peer_ip,
+			ns.peer_port,
 			ns.protocol,
 			COALESCE(SUM(CASE WHEN ns.direction = 'down' THEN ns.bytes ELSE 0 END), 0)::bigint,
 			COALESCE(SUM(CASE WHEN ns.direction = 'up' THEN ns.bytes ELSE 0 END), 0)::bigint,
 			COALESCE(SUM(ns.flows), 0)::bigint,
 			COALESCE(SUM(ns.packets), 0)::bigint,
-			EXTRACT(EPOCH FROM MAX(ns.captured_at))::bigint
-		FROM netflow_samples ns
+			EXTRACT(EPOCH FROM MAX(ns.seen_at))::bigint
+		FROM (` + inner + `) ns
 		LEFT JOIN customers c ON c.id = ns.customer_id
-		WHERE ns.captured_at >= $1`
+		WHERE 1 = 1`
 	args := []any{from}
 	add := func(cond string, val any) {
 		args = append(args, val)
@@ -471,7 +501,7 @@ func (r *Reader) sitesRows(ctx context.Context, from time.Time, routerID, custom
 	if liveOnly {
 		// Bucket terakhir pelanggan ini: subquery memakai filter yang
 		// sama persis (argumen $1..$n yang sudah terkumpul).
-		sub := " AND ns.captured_at = (SELECT MAX(ns2.captured_at) FROM netflow_samples ns2 LEFT JOIN customers c2 ON c2.id = ns2.customer_id WHERE ns2.captured_at >= $1"
+		sub := " AND ns.seen_at = (SELECT MAX(ns2.captured_at) FROM netflow_samples ns2 LEFT JOIN customers c2 ON c2.id = ns2.customer_id WHERE ns2.captured_at >= $1"
 		n := 1
 		if routerID != "" {
 			n++
@@ -520,8 +550,10 @@ func (r *Reader) sitesRows(ctx context.Context, from time.Time, routerID, custom
 
 var sitesIndexOnce sync.Once
 
-// ensureSitesIndexAsync membuat index penutup query Situs sekali
-// di latar belakang (tidak memblokir permintaan pertama).
+// ensureSitesIndexAsync membuang index penutup lama yang membengkak
+// (8 kolom + INCLUDE 4 kolom di tabel ±3,4 juta baris/hari).
+// Query Situs cukup index captured_at + customer_id yang sudah ada,
+// dan rentang 7 hari dilayani rollup harian ramping.
 func (r *Reader) ensureSitesIndexAsync() {
 	sitesIndexOnce.Do(func() {
 		ex, ok := r.db.(peerDomainExecer)
@@ -531,11 +563,18 @@ func (r *Reader) ensureSitesIndexAsync() {
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 			defer cancel()
-			_, _ = ex.Exec(ctx, `CREATE INDEX IF NOT EXISTS netflow_sites_cover_idx
-				ON netflow_samples (captured_at, customer_id, direction, src_ip, dst_ip, src_port, dst_port, protocol)
-				INCLUDE (bytes, flows, packets, router_id)`)
+			_, _ = ex.Exec(ctx, siteDailyDDL)
+			_, _ = ex.Exec(ctx, `DROP INDEX IF EXISTS netflow_sites_cover_idx`)
 		}()
 	})
+}
+
+// siteDailyReady: rollup hari kemarin sudah terisi?
+func (r *Reader) siteDailyReady(ctx context.Context) bool {
+	var n int
+	err := r.db.QueryRow(ctx, `SELECT count(*) FROM netflow_site_daily
+		WHERE bucket_day = (now() AT TIME ZONE 'UTC')::date - 1`).Scan(&n)
+	return err == nil && n > 0
 }
 
 func siteCustKey(rec CustomerSiteRecord) string {

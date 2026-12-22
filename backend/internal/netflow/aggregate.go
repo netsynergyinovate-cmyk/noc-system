@@ -364,6 +364,26 @@ func (a *Aggregator) store(ctx context.Context, rows []Row) {
 }
 
 func (a *Aggregator) purge(ctx context.Context) {
+	// Rollup harian Situs dulu (goroutine, grouping 48 jam tidak
+	// menahan flush), baru mentah dibuang sesuai retensi 48 jam.
+	if ex, ok := a.db.(peerDomainExecer); ok {
+		// Hapus mentah sesudah rollup selesai di goroutine yang sama:
+		// purge tidak menahan flush, mentah kemarin tidak terpotong
+		// di tengah grouping.
+		go func() {
+			rctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+			defer cancel()
+			if err := refreshSiteDaily(rctx, ex, a.now()); err != nil {
+				a.logger.Warn("rollup harian Situs gagal", "error", err)
+			}
+			a.deleteOld(rctx)
+		}()
+		return
+	}
+	a.deleteOld(ctx)
+}
+
+func (a *Aggregator) deleteOld(ctx context.Context) {
 	tag, err := a.db.Exec(ctx, `DELETE FROM netflow_samples WHERE captured_at < $1`, a.now().Add(-a.retention))
 	if err != nil {
 		if ctx.Err() == nil {

@@ -100,6 +100,18 @@ services:
       GO_ROUTERS_LIVE_READ: ${GO_ROUTERS_LIVE_READ:-}
       GO_OLTS_LIVE_READ: ${GO_OLTS_LIVE_READ:-}
       GO_CPE_DETAIL_READ: ${GO_CPE_DETAIL_READ:-}
+      # Batch 17 aksi OLT/ONU/ONT 8 flag app-saja kosong
+      # bawaan (backend tidak menerima flag; urutan nyala
+      # sync-read, probe, probe-adhoc Q1, description,
+      # tr069, sync-write, reboot, unbind terakhir).
+      GO_OLT_SYNC_NAMES_READ: ${GO_OLT_SYNC_NAMES_READ:-}
+      GO_OLT_PROBE: ${GO_OLT_PROBE:-}
+      GO_OLT_PROBE_ADHOC: ${GO_OLT_PROBE_ADHOC:-}
+      GO_ONU_DESCRIPTION: ${GO_ONU_DESCRIPTION:-}
+      GO_TR069_PROVISION: ${GO_TR069_PROVISION:-}
+      GO_OLT_SYNC_NAMES_WRITE: ${GO_OLT_SYNC_NAMES_WRITE:-}
+      GO_ONU_REBOOT: ${GO_ONU_REBOOT:-}
+      GO_ONU_UNBIND: ${GO_ONU_UNBIND:-}
       GO_MAP_READ: ${GO_MAP_READ:-}
       GO_PETA_READ: ${GO_PETA_READ:-}
       GO_BILLING_WA: ${GO_BILLING_WA:-}

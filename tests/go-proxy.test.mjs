@@ -47,6 +47,14 @@ test("peta grup -> nama flag env + cap body", () => {
     "routers-live-read": "GO_ROUTERS_LIVE_READ",
     "olts-live-read": "GO_OLTS_LIVE_READ",
     "cpe-detail-read": "GO_CPE_DETAIL_READ",
+    "olt-sync-names-read": "GO_OLT_SYNC_NAMES_READ",
+    "olt-probe": "GO_OLT_PROBE",
+    "olt-probe-adhoc": "GO_OLT_PROBE_ADHOC",
+    "onu-description": "GO_ONU_DESCRIPTION",
+    "tr069-provision": "GO_TR069_PROVISION",
+    "olt-sync-names-write": "GO_OLT_SYNC_NAMES_WRITE",
+    "onu-reboot": "GO_ONU_REBOOT",
+    "onu-unbind": "GO_ONU_UNBIND",
     "map-read": "GO_MAP_READ",
     "peta-read": "GO_PETA_READ",
     "billing-wa": "GO_BILLING_WA",
@@ -1512,4 +1520,85 @@ test("redaksi log legacy Batch 16: routerId/OLT id tidak dicatat", () => {
       false,
       "console.error tidak boleh menginterpolasi id perangkat",
     );
+});
+
+test("route Batch 17 aksi OLT/ONU/ONT: 8 grup proxy method saja", () => {
+  const groups = {
+    "olt-sync-names-read": ["GO_OLT_SYNC_NAMES_READ", 12_000, 16],
+    "olt-probe": ["GO_OLT_PROBE", 30_000, 16],
+    "olt-probe-adhoc": ["GO_OLT_PROBE_ADHOC", 30_000, 16],
+    "onu-description": ["GO_ONU_DESCRIPTION", 30_000, 16],
+    "tr069-provision": ["GO_TR069_PROVISION", 60_000, 16],
+    "olt-sync-names-write": ["GO_OLT_SYNC_NAMES_WRITE", 180_000, 64],
+    "onu-reboot": ["GO_ONU_REBOOT", 30_000, 16],
+    "onu-unbind": ["GO_ONU_UNBIND", 30_000, 16],
+  };
+  for (const [group, [, timeout, capKiB]] of Object.entries(groups)) {
+    assert.equal(core.GO_BODY_CAPS[group], capKiB * 1024, group);
+    assert.equal(core.GO_PROXY_TIMEOUTS_MS[group], timeout, group);
+    assert.equal(core.GO_DELETE_BODY_GROUPS.has(group), false, group);
+    assert.deepEqual(core.goPayloadTooLargeBody(group), {
+      error: {
+        code: "PAYLOAD_TOO_LARGE",
+        message: "Body permintaan terlalu besar.",
+      },
+    });
+  }
+  // 10 file route, 11 sisipan method (sync-names GET+POST),
+  // sebelum guard legacy; segmen ter-encode, literal utuh.
+  const routes = [
+    ["../src/app/api/olts/[id]/onus/[pon]/[onu]/description/route.ts",
+      ["onu-description"], "encodeGoPathSegment(onu)"],
+    ["../src/app/api/olts/[id]/onus/[pon]/[onu]/reboot/route.ts",
+      ["onu-reboot"], "/reboot"],
+    ["../src/app/api/olts/[id]/onus/[pon]/[onu]/tr069-bind/route.ts",
+      ["tr069-provision"], "/tr069-bind"],
+    ["../src/app/api/olts/[id]/sync-names/route.ts",
+      ["olt-sync-names-read", "olt-sync-names-write"], "/sync-names"],
+    ["../src/app/api/olts/[id]/ping/route.ts", ["olt-probe"], "/ping"],
+    ["../src/app/api/olts/[id]/test/route.ts", ["olt-probe"], "/test"],
+    ["../src/app/api/olts/discover-port/route.ts",
+      ["olt-probe-adhoc"], '"/api/olts/discover-port"'],
+    ["../src/app/api/olts/test/route.ts",
+      ["olt-probe-adhoc"], '"/api/olts/test"'],
+    ["../src/app/api/onus/[id]/unbind/route.ts",
+      ["onu-unbind"], "/unbind"],
+    ["../src/app/api/ont-web/tr069/route.ts",
+      ["tr069-provision"], '"/api/ont-web/tr069"'],
+  ];
+  assert.equal(routes.length, 10);
+  let inserts = 0;
+  for (const [file, fileGroups, needle] of routes) {
+    const src = read(file);
+    assert.equal(src.match(/goFlag\(/g).length, fileGroups.length, file);
+    inserts += fileGroups.length;
+    for (const group of fileGroups)
+      assert.equal(
+        src.match(new RegExp(`goFlag\\("${group}"\\)`, "g")).length, 1,
+        `${file} ${group}`);
+    assert.ok(src.includes(needle), `${file} path ${needle}`);
+    const guardAt = Math.min(
+      ...["return withApiSession", "return withApiPermission"]
+        .map((g) => src.indexOf(g)).filter((i) => i >= 0));
+    assert.ok(src.indexOf("goFlag(") < guardAt, `${file} sebelum guard`);
+  }
+  assert.equal(inserts, 11);
+  const proxy = read("../src/lib/go-proxy.ts");
+  for (const [name] of Object.values(groups))
+    assert.match(proxy, new RegExp(`process\\.env\\.${name}`), name);
+  for (const needle of ["discover-port", "sync-names", "unbind"])
+    assert.ok(proxy.includes(needle), needle);
+  // Log 502 meredaksi pon/onu aksi (m8), bukan hanya {id}.
+  assert.ok(proxy.includes("{pon}/{onu}"), "redaksi pon/onu log 502");
+  for (const compose of ["../compose.yaml", "../compose.coolify.yaml"]) {
+    const src = read(compose);
+    const backendAt = src.indexOf("\n  backend:");
+    for (const [name] of Object.values(groups)) {
+      assert.equal(
+        src.match(new RegExp(`${name}: \\$\\{${name}:-\\}`, "g")).length, 1,
+        `${compose} ${name}`);
+      assert.ok(src.indexOf(`${name}:`) < backendAt,
+        `${compose} ${name} app-saja`);
+    }
+  }
 });

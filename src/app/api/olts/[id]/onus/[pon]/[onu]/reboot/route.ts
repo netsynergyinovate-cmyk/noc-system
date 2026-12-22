@@ -5,6 +5,9 @@ import { env } from "@/lib/env";
 import { issueRealtimeTicket } from "@/lib/realtime-ticket";
 import { oltIdSchema, ponIndexSchema } from "@/validators/devices";
 
+import { encodeGoPathSegment } from "@/lib/go-proxy-core";
+import { goFlag, proxyGo } from "@/lib/go-proxy";
+
 export const runtime = "nodejs";
 
 type Context = { params: Promise<{ id: string; pon: string; onu: string }> };
@@ -14,7 +17,17 @@ const TIMEOUT_MS = 25_000; // sesi telnet backend dibatasi 20 dtk + sisa jalan j
 // Me-reboot SATU ONU lewat CLI OLT-nya (onu-reboot onu-id N), untuk modem yang tidak bisa dijangkau GenieACS.
 // Diteruskan ke backend Go seperti tr069-bind: tiket sekali pakai dengan izin "cpe:manage", dibuat HANYA setelah
 // withApiPermission meloloskan sesi ini. Setiap pemakaian tercatat di audit_log (siapa, OLT mana, ONU berapa).
-export function POST(request: Request, context: Context) {
+export async function POST(request: Request, context: Context) {
+  // Batch 17: flag menyala = Go Jalur A; gagal = 502
+  // eksplisit tanpa fallback legacy (aksi tak ter-retry).
+  if (goFlag("onu-reboot")) {
+    const { id, pon, onu } = await context.params;
+    return proxyGo(
+      request,
+      "onu-reboot",
+      `/api/olts/${encodeGoPathSegment(id)}/onus/${encodeGoPathSegment(pon)}/${encodeGoPathSegment(onu)}/reboot`,
+    );
+  }
   let target = "";
   const audit = withAudit({
     action: "cpe-changed", // aksi audit terdaftar; target "olt:… onu:p/o" membedakannya dari ikat TR-069

@@ -8,13 +8,26 @@ import { HSGQ_TELNET_DRIVER } from "@/lib/olt/hsgq-telnet";
 import { pingTcp } from "@/lib/olt/tcp-ping";
 import { oltIdSchema } from "@/validators/devices";
 
+import { encodeGoPathSegment } from "@/lib/go-proxy-core";
+import { goFlag, proxyGo } from "@/lib/go-proxy";
+
 export const runtime = "nodejs";
 
-export const POST = (
+export async function POST(
   request: Request,
   { params }: { params: Promise<{ id: string }> },
-) =>
-  withApiPermission(request, { router: ["manage"] }, async () => {
+) {
+  // Batch 17: flag menyala = Go Jalur A; gagal = 502
+  // eksplisit tanpa fallback legacy (aksi tak ter-retry).
+  if (goFlag("olt-probe")) {
+    const { id } = await params;
+    return proxyGo(
+      request,
+      "olt-probe",
+      `/api/olts/${encodeGoPathSegment(id)}/ping`,
+    );
+  }
+  return withApiPermission(request, { router: ["manage"] }, async () => {
     const { id } = await params;
     if (!oltIdSchema.safeParse(id).success) {
       throw new ApiError(404, "OLT_NOT_FOUND", "OLT tidak ditemukan.");
@@ -52,3 +65,4 @@ export const POST = (
       },
     });
   });
+}

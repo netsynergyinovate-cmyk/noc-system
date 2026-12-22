@@ -244,6 +244,16 @@ type Options struct {
 	// legacy routers/olts; CPE memakai env DASHBOARD_DATA
 	// mentah persis getGenieacsConfig).
 	NetworkReadDemo bool
+	// OltActions melayani aksi OLT/ONU/ONT 11 endpoint
+	// (Batch 17). Kosong berarti rute tidak terdaftar; 8 flag
+	// Next GO_OLT_*/GO_ONU_*/GO_TR069_*/GO_ONT_WEB_* bawaan
+	// mati yang menentukan. Mesin OltBind/OntWeb existing
+	// dipakai in-process.
+	OltActions OltActionsStore
+	// OltActionMachine/OltProber: fake tes; kosong = mesin
+	// OltBind/OntWeb + transport probe nyata.
+	OltActionMachine OltActionMachine
+	OltProber        *oltProber
 	// NetworkReadEnv sumber env CPE/config; kosong =
 	// os.Getenv. Nilai env tidak dicatat di log.
 	NetworkReadEnv func(string) string
@@ -523,6 +533,13 @@ func NewHandler(opts Options) http.Handler {
 			registerNetworkRead(mux, opts)
 		} else if opts.Logger != nil {
 			opts.Logger.Warn("rute network-read Batch 16 tidak didaftarkan: guard kosong")
+		}
+	}
+	if opts.OltActions != nil {
+		if opts.Guard != nil {
+			registerOltActions(mux, opts)
+		} else if opts.Logger != nil {
+			opts.Logger.Warn("rute olt-actions Batch 17 tidak didaftarkan: guard kosong")
 		}
 	}
 	if opts.ConfigStatus {

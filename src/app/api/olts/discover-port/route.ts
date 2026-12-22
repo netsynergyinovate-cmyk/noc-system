@@ -4,6 +4,8 @@ import { ApiError, readJson, withApiPermission } from "@/lib/api";
 import { resolveScanTarget, scanTelnetPorts } from "@/lib/olt/telnet-port-scan";
 import { parseTarget } from "@/services/device-connection-tester";
 
+import { goFlag, proxyGo } from "@/lib/go-proxy";
+
 export const runtime = "nodejs";
 
 const bodySchema = z.object({ host: z.string().trim().min(1).max(253) });
@@ -23,8 +25,13 @@ function allowScan(userId: string): boolean {
 // Mencari port telnet OLT dari server NOC untuk operator yang tidak tahu port forward-nya. Tanpa kredensial dan
 // tanpa mengirim data ke perangkat. Peran router:manage, sama seperti POST /api/olts. Nama host di-resolve sekali
 // dan yang dipindai adalah IP hasilnya (anti DNS rebinding); loopback, link-local, dan multicast ditolak.
-export const POST = (request: Request) =>
-  withApiPermission(request, { router: ["manage"] }, async (session) => {
+export function POST(request: Request) {
+  // Batch 17: flag menyala = Go Jalur A; gagal = 502
+  // eksplisit tanpa fallback legacy (aksi tak ter-retry).
+  if (goFlag("olt-probe-adhoc")) {
+    return proxyGo(request, "olt-probe-adhoc", "/api/olts/discover-port");
+  }
+  return withApiPermission(request, { router: ["manage"] }, async (session) => {
     const parsed = bodySchema.safeParse(await readJson(request));
     const target = parsed.success ? parseTarget(parsed.data.host) : null;
     if (!target || target.port !== undefined || target.useTls !== undefined) {
@@ -56,3 +63,4 @@ export const POST = (request: Request) =>
       data: await scanTelnetPorts(ip),
     });
   });
+}

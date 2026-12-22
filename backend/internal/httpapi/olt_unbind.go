@@ -50,7 +50,7 @@ func (a *OltBindAPI) unbind(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		a.logger.Error("hapus binding ONU: baca kredensial OLT gagal", "olt", oltID, "error", err.Error())
+		a.logger.Error("hapus binding ONU: baca kredensial OLT gagal", "errorClass", fmt.Sprintf("%T", err))
 		writeJSON(w, http.StatusInternalServerError, errorResponse{Error: "internal"})
 		return
 	}
@@ -63,7 +63,9 @@ func (a *OltBindAPI) unbind(w http.ResponseWriter, r *http.Request) {
 	defer drv.Close()
 
 	err = olt.UnbindOne(ctx, drv, olt.OnuRef{Pon: pon, Onu: onu}, req.MAC)
-	log := a.logger.With("olt", oltID, "pon", pon, "onu", onu, "mac", req.MAC, "oleh", identity.UserID)
+	// Log-saja: olt id/MAC/oleh tidak dicatat (temuan drill
+	// gerbang Batch 17); slot pon/onu tetap untuk operasi.
+	log := a.logger.With("pon", pon, "onu", onu)
 	conflict := func(code, msg string) { writeJSON(w, http.StatusConflict, errorResponse{Error: code, Message: msg}) }
 	switch {
 	case err == nil:
@@ -72,15 +74,15 @@ func (a *OltBindAPI) unbind(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, olt.ErrOnuNotBound):
 		conflict("not_bound", "Slot ONU sudah kosong di OLT")
 	case errors.Is(err, olt.ErrUnbindMismatch):
-		log.Warn("hapus binding dibatalkan: MAC berbeda", "error", err.Error())
+		log.Warn("hapus binding dibatalkan: MAC berbeda", "errorClass", fmt.Sprintf("%T", err))
 		conflict("mac_mismatch", "Slot ini sekarang berisi ONU lain; tidak ada yang dihapus")
 	case errors.Is(err, olt.ErrUnbindOnline):
 		conflict("onu_online", "ONU sedang online; tidak ada yang dihapus")
 	case errors.Is(err, olt.ErrUnbindNotSaved):
-		log.Error("binding terhapus tetapi save tidak dikonfirmasi", "error", err.Error())
+		log.Error("binding terhapus tetapi save tidak dikonfirmasi", "errorClass", fmt.Sprintf("%T", err))
 		writeJSON(w, http.StatusBadGateway, errorResponse{Error: "not_saved", Message: "Binding terhapus, tetapi OLT tidak mengonfirmasi save; jalankan save di OLT"})
 	case errors.Is(err, olt.ErrUnbindRejected):
-		log.Warn("hapus binding ditolak OLT", "error", err.Error())
+		log.Warn("hapus binding ditolak OLT", "errorClass", fmt.Sprintf("%T", err))
 		writeJSON(w, http.StatusBadGateway, errorResponse{Error: "unbind_rejected", Message: "OLT menolak penghapusan binding"})
 	case errors.Is(err, olt.ErrNotSupported):
 		writeJSON(w, http.StatusBadRequest, errorResponse{Error: "driver_unsupported", Message: err.Error()})
@@ -88,7 +90,7 @@ func (a *OltBindAPI) unbind(w http.ResponseWriter, r *http.Request) {
 		if r.Context().Err() != nil {
 			return
 		}
-		log.Error("hapus binding ONU gagal", "error", err.Error())
+		log.Error("hapus binding ONU gagal", "errorClass", fmt.Sprintf("%T", err))
 		writeJSON(w, http.StatusBadGateway, errorResponse{Error: "unbind_failed", Message: "Gagal menghapus binding di OLT"})
 	}
 }

@@ -50,7 +50,7 @@ func (r *statusRecorder) Unwrap() http.ResponseWriter { return r.ResponseWriter 
 // potongan id (mis. username ber-%2F yang terdekode jadi "/") tidak
 // ikut tercatat sebagian.
 func logPath(path string) string {
-	// Batch 16: segmen {id} routers/olts/onus/cpe diredaksi
+	// Batch 16+17: segmen {id} routers/olts/onus/cpe diredaksi
 	// (id perangkat/pelanggan PII), termasuk jalur legacy
 	// v1 routers/{id}/read|measure|service yang dipakai
 	// loadPppSessions Next (temuan drill: routerId mentah
@@ -64,13 +64,15 @@ func logPath(path string) string {
 	}{
 		{"/api/routers/", []string{"resources"},
 			[]string{"pppoe", "queues", "service"}},
-		{"/api/olts/", []string{"critical-optics"},
-			[]string{"onus", "optical", "pon", "onu-changes"}},
-		{"/api/onus/", []string{"stale"}, []string{"map"}},
+		{"/api/olts/", []string{"critical-optics", "discover-port", "test"},
+			[]string{"onus", "optical", "pon", "onu-changes",
+				"sync-names", "ping", "test"}},
+		{"/api/onus/", []string{"stale"}, []string{"map", "unbind"}},
 		{"/api/cpe/", []string{"config", "tasks"},
 			[]string{"detail"}},
 		{"/api/v1/routers/", []string{"health", "preflight"},
 			[]string{"read", "measure", "service"}},
+		{"/api/v1/olts/", nil, []string{"onu-names"}},
 	} {
 		rest, ok := strings.CutPrefix(path, spec.prefix)
 		if !ok || rest == "" {
@@ -84,6 +86,18 @@ func logPath(path string) string {
 		_, suffix, has := strings.Cut(rest, "/")
 		if !has {
 			return spec.prefix + "{id}"
+		}
+		// Batch 17: olts/{id}/onus/{pon}/{onu}/{aksi} ->
+		// templat teredaksi, aksi literal tetap informatif.
+		if strings.HasPrefix(suffix, "onus/") {
+			parts := strings.Split(suffix, "/")
+			if len(parts) == 4 {
+				switch parts[3] {
+				case "description", "reboot", "tr069-bind", "unbind":
+					return spec.prefix + "{id}/onus/{pon}/{onu}/" + parts[3]
+				}
+			}
+			return spec.prefix + "{id}/onus"
 		}
 		if strings.HasPrefix(suffix, "pon/") {
 			return spec.prefix + "{id}/pon/{ponIndex}"

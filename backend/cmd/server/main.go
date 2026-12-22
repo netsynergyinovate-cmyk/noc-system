@@ -299,6 +299,15 @@ func run() error {
 		apiOptions.NetworkRead = store.NewNetworkReadStore(pool,
 			cfg.DeviceSecret)
 		apiOptions.NetworkReadDemo = cfg.DashboardMode == "demo"
+		// Batch 17 aksi OLT/ONU/ONT 11 endpoint: 8 flag Next
+		// GO_OLT_SYNC_NAMES_READ/GO_OLT_PROBE/
+		// GO_OLT_PROBE_ADHOC/GO_ONU_DESCRIPTION/
+		// GO_TR069_PROVISION/GO_OLT_SYNC_NAMES_WRITE/
+		// GO_ONU_REBOOT/GO_ONU_UNBIND bawaan mati yang
+		// menentukan; backend tidak membaca flag. Mesin
+		// OltBind/OntWeb existing dipakai in-process.
+		apiOptions.OltActions = store.NewOltActionsStore(pool,
+			cfg.DeviceSecret)
 		if store.StartTrafficVlansCollector(ctx, petaReadStore,
 			os.Getenv("GO_TRAFFIC_VLANS"), logger) {
 			logger.Info("collector traffic-vlans Go aktif (GO_TRAFFIC_VLANS=1); collector Next harus mati")
@@ -314,7 +323,7 @@ func run() error {
 				"errorClass", fmt.Sprintf("%T", err))
 		} else {
 			apiOptions.Guard = guard
-			logger.Info("guard mutasi Go siap; rute Batch 2 notes/tutorial + Batch 3 thresholds/feature-markers + Batch 4 devices/alignment + Batch 5 infrastructure + Batch 6 customers-read + Batch 7 customers-write + Batch 8 map-read/peta-read + billing-wa + Batch 9 map-drawing-write/peta-layers-write + Batch 10 map-location-write/peta-location-write + Batch 11 map-infrastructure-write/peta-devices-write + Batch 12 map-cables-routes-write/peta-routes-write + Batch 13 export-reports/v1-audit/v1-data/config-status + Batch 14 traffic-vlans + Batch 15 diagnostics + Batch 16 network-read terdaftar, flag Next GO_NOTES/GO_TUTORIAL/GO_THRESHOLDS/GO_FEATURE_MARKERS/GO_DEVICES/GO_ALIGNMENT/GO_INFRASTRUCTURE/GO_CUSTOMERS_READ/GO_CUSTOMERS_WRITE/GO_MAP_READ/GO_PETA_READ/GO_BILLING_WA/GO_MAP_DRAWING_WRITE/GO_PETA_LAYERS_WRITE/GO_MAP_LOCATION_WRITE/GO_PETA_LOCATION_WRITE/GO_MAP_INFRASTRUCTURE_WRITE/GO_PETA_DEVICES_WRITE/GO_MAP_CABLES_ROUTES_WRITE/GO_PETA_ROUTES_WRITE/GO_EXPORT_REPORTS/GO_V1_AUDIT/GO_V1_DATA/GO_CONFIG_STATUS/GO_TRAFFIC_VLANS/GO_DIAGNOSTICS_READ/GO_DIAGNOSTICS_RUN/GO_DIAGNOSTICS_ATTACH/GO_DIAGNOSTICS_POLICY/GO_ONUS_READ/GO_OLTS_DB_READ/GO_ROUTERS_READ/GO_ONT_WEB_SETTINGS_READ/GO_CPE_READ/GO_ROUTERS_LIVE_READ/GO_OLTS_LIVE_READ/GO_CPE_DETAIL_READ yang menentukan")
+			logger.Info("guard mutasi Go siap; rute Batch 2 notes/tutorial + Batch 3 thresholds/feature-markers + Batch 4 devices/alignment + Batch 5 infrastructure + Batch 6 customers-read + Batch 7 customers-write + Batch 8 map-read/peta-read + billing-wa + Batch 9 map-drawing-write/peta-layers-write + Batch 10 map-location-write/peta-location-write + Batch 11 map-infrastructure-write/peta-devices-write + Batch 12 map-cables-routes-write/peta-routes-write + Batch 13 export-reports/v1-audit/v1-data/config-status + Batch 14 traffic-vlans + Batch 15 diagnostics + Batch 16 network-read + Batch 17 olt-actions terdaftar, flag Next GO_NOTES/GO_TUTORIAL/GO_THRESHOLDS/GO_FEATURE_MARKERS/GO_DEVICES/GO_ALIGNMENT/GO_INFRASTRUCTURE/GO_CUSTOMERS_READ/GO_CUSTOMERS_WRITE/GO_MAP_READ/GO_PETA_READ/GO_BILLING_WA/GO_MAP_DRAWING_WRITE/GO_PETA_LAYERS_WRITE/GO_MAP_LOCATION_WRITE/GO_PETA_LOCATION_WRITE/GO_MAP_INFRASTRUCTURE_WRITE/GO_PETA_DEVICES_WRITE/GO_MAP_CABLES_ROUTES_WRITE/GO_PETA_ROUTES_WRITE/GO_EXPORT_REPORTS/GO_V1_AUDIT/GO_V1_DATA/GO_CONFIG_STATUS/GO_TRAFFIC_VLANS/GO_DIAGNOSTICS_READ/GO_DIAGNOSTICS_RUN/GO_DIAGNOSTICS_ATTACH/GO_DIAGNOSTICS_POLICY/GO_ONUS_READ/GO_OLTS_DB_READ/GO_ROUTERS_READ/GO_ONT_WEB_SETTINGS_READ/GO_CPE_READ/GO_ROUTERS_LIVE_READ/GO_OLTS_LIVE_READ/GO_CPE_DETAIL_READ/GO_OLT_SYNC_NAMES_READ/GO_OLT_PROBE/GO_OLT_PROBE_ADHOC/GO_ONU_DESCRIPTION/GO_TR069_PROVISION/GO_OLT_SYNC_NAMES_WRITE/GO_ONU_REBOOT/GO_ONU_UNBIND yang menentukan")
 		}
 		// Diagnosa pelanggan 100% Go: worker, trigger otomatis, dan API. Next.js
 		// hanya menampilkan hasil dari tabel diagnostic_runs/diagnostic_findings.

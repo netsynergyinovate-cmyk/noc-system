@@ -12,14 +12,27 @@ import { parseTarget } from "@/services/device-connection-tester";
 import { recordClientTestResult } from "@/services/device-test-results.service";
 import { oltIdSchema } from "@/validators/devices";
 
+import { encodeGoPathSegment } from "@/lib/go-proxy-core";
+import { goFlag, proxyGo } from "@/lib/go-proxy";
+
 export const runtime = "nodejs";
 
 // Server menghubungi host OLT tersimpan: butuh router:manage.
-export const POST = (
+export async function POST(
   request: Request,
   { params }: { params: Promise<{ id: string }> },
-) =>
-  withApiPermission(request, { router: ["manage"] }, async (session) => {
+) {
+  // Batch 17: flag menyala = Go Jalur A; gagal = 502
+  // eksplisit tanpa fallback legacy (aksi tak ter-retry).
+  if (goFlag("olt-probe")) {
+    const { id } = await params;
+    return proxyGo(
+      request,
+      "olt-probe",
+      `/api/olts/${encodeGoPathSegment(id)}/test`,
+    );
+  }
+  return withApiPermission(request, { router: ["manage"] }, async (session) => {
     const { id } = await params;
     if (!oltIdSchema.safeParse(id).success) {
       throw new ApiError(404, "OLT_NOT_FOUND", "OLT tidak ditemukan.");
@@ -117,3 +130,4 @@ export const POST = (
 
     return NextResponse.json({ success: true, data: result });
   });
+}

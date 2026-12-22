@@ -369,7 +369,7 @@ func (g *Guard) authenticate(w http.ResponseWriter, r *http.Request, options gua
 	token, source, ok := credentialToken(r)
 	if !ok || token == "" {
 		writeGuardError(w, http.StatusUnauthorized, "UNAUTHORIZED",
-			"Silakan masuk untuk melanjutkan.")
+			"Sign in to continue.")
 		return auth.Actor{}, true
 	}
 	// Api-key HANYA dari Authorization Bearer. Token noc_ di cookie
@@ -451,7 +451,7 @@ func (g *Guard) authenticateAPIKey(w http.ResponseWriter, r *http.Request, token
 	}
 	if rec.Access == "read" && !isSafeMethod(r.Method) && !options.readsOnly {
 		writeGuardError(w, http.StatusForbidden, "READ_ONLY_API_KEY",
-			"API key ini hanya untuk membaca.")
+			"This API key is read-only.")
 		return auth.Actor{}, true
 	}
 	return auth.Actor{
@@ -468,7 +468,7 @@ func (g *Guard) authenticateAPIKey(w http.ResponseWriter, r *http.Request, token
 func (g *Guard) authenticateSession(w http.ResponseWriter, r *http.Request, token string) (auth.Actor, bool) {
 	unauthorized := func() (auth.Actor, bool) {
 		writeGuardError(w, http.StatusUnauthorized, "UNAUTHORIZED",
-			"Silakan masuk untuk melanjutkan.")
+			"Sign in to continue.")
 		return auth.Actor{}, true
 	}
 	userID, err := auth.VerifySessionJWT(token, g.jwtSecret, g.now())

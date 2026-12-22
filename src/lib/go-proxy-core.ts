@@ -43,6 +43,14 @@ export type GoGroup =
   | "routers-live-read"
   | "olts-live-read"
   | "cpe-detail-read"
+  | "olt-sync-names-read"
+  | "olt-probe"
+  | "olt-probe-adhoc"
+  | "onu-description"
+  | "tr069-provision"
+  | "olt-sync-names-write"
+  | "onu-reboot"
+  | "onu-unbind"
   | "billing-wa";
 
 // Nama flag env per grup (di Next; pengecualian Batch 14
@@ -89,6 +97,17 @@ export const GO_GROUPS: Record<GoGroup, string> = {
   "routers-live-read": "GO_ROUTERS_LIVE_READ",
   "olts-live-read": "GO_OLTS_LIVE_READ",
   "cpe-detail-read": "GO_CPE_DETAIL_READ",
+  // Batch 17 aksi OLT/ONU/ONT 11 endpoint pecah 8 grup
+  // app-saja, urutan nyala ini (sisa 183->172); reboot/
+  // unbind destruktif terakhir, unbind paling akhir.
+  "olt-sync-names-read": "GO_OLT_SYNC_NAMES_READ",
+  "olt-probe": "GO_OLT_PROBE",
+  "olt-probe-adhoc": "GO_OLT_PROBE_ADHOC",
+  "onu-description": "GO_ONU_DESCRIPTION",
+  "tr069-provision": "GO_TR069_PROVISION",
+  "olt-sync-names-write": "GO_OLT_SYNC_NAMES_WRITE",
+  "onu-reboot": "GO_ONU_REBOOT",
+  "onu-unbind": "GO_ONU_UNBIND",
   "map-read": "GO_MAP_READ",
   "peta-read": "GO_PETA_READ",
   "billing-wa": "GO_BILLING_WA",
@@ -149,6 +168,17 @@ export const GO_BODY_CAPS: Record<GoGroup, number> = {
   "routers-live-read": 16 * 1024,
   "olts-live-read": 16 * 1024,
   "cpe-detail-read": 16 * 1024,
+  // Batch 17 cap 16 KiB; sync-names-write 64 KiB (onuIds
+  // 512 UUID sah ~20 KiB). Body tanpa-body-sah legacy
+  // ditolak 413 tercatat Q8.
+  "olt-sync-names-read": 16 * 1024,
+  "olt-probe": 16 * 1024,
+  "olt-probe-adhoc": 16 * 1024,
+  "onu-description": 16 * 1024,
+  "tr069-provision": 16 * 1024,
+  "olt-sync-names-write": 64 * 1024,
+  "onu-reboot": 16 * 1024,
+  "onu-unbind": 16 * 1024,
   // Batch 8 GET tanpa body (body dibuang proxy): cap nominal.
   "map-read": 16 * 1024,
   "peta-read": 16 * 1024,
@@ -231,6 +261,18 @@ export const GO_PROXY_TIMEOUTS_MS: Record<GoGroup, number> = {
   "routers-live-read": 30_000,
   "olts-live-read": 30_000,
   "cpe-detail-read": 30_000,
+  // Batch 17: sync-read DB 12 dtk; probe/description/
+  // reboot/unbind 30 dtk (legacy 25); tr069-provision
+  // 60 dtk (ont-web legacy 50); sync-names-write 180 dtk
+  // vs formula legacy 25+3/item tanpa batas (Q2 blocker).
+  "olt-sync-names-read": 12_000,
+  "olt-probe": 30_000,
+  "olt-probe-adhoc": 30_000,
+  "onu-description": 30_000,
+  "tr069-provision": 60_000,
+  "olt-sync-names-write": 180_000,
+  "onu-reboot": 30_000,
+  "onu-unbind": 30_000,
   // Batch 8 payload full-scan besar + GenieACS/MikroTik/seed VLAN:
   // proxy 30 detik, handler Go ctx 25 detik (Q tercatat).
   "map-read": 30_000,

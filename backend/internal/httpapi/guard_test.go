@@ -253,7 +253,7 @@ func TestGuardCredentialExtraction(t *testing.T) {
 		assertGuardHeaders(t, rec)
 		if tc.want == 401 {
 			code, msg := errorCode(t, rec)
-			if code != "UNAUTHORIZED" || msg != "Silakan masuk untuk melanjutkan." {
+			if code != "UNAUTHORIZED" || msg != "Sign in to continue." {
 				t.Errorf("%s: error = %s %q", tc.name, code, msg)
 			}
 		}
@@ -456,7 +456,7 @@ func TestGuardAPIKeyReadOnlyAndTouchOrder(t *testing.T) {
 		"Authorization": "Bearer " + token,
 	})
 	code, msg := errorCode(t, rec)
-	if rec.Code != 403 || code != "READ_ONLY_API_KEY" || msg != "API key ini hanya untuk membaca." {
+	if rec.Code != 403 || code != "READ_ONLY_API_KEY" || msg != "This API key is read-only." {
 		t.Errorf("read-only: %d %s %q", rec.Code, code, msg)
 	}
 	assertGuardHeaders(t, rec)

@@ -9,6 +9,9 @@ import { env } from "@/lib/env";
 import { issueRealtimeTicket } from "@/lib/realtime-ticket";
 import { oltIdSchema, ponIndexSchema } from "@/validators/devices";
 
+import { encodeGoPathSegment } from "@/lib/go-proxy-core";
+import { goFlag, proxyGo } from "@/lib/go-proxy";
+
 export const runtime = "nodejs";
 
 type Context = { params: Promise<{ id: string; pon: string; onu: string }> };
@@ -19,7 +22,17 @@ const descBodySchema = z.object({
   description: z.string().trim().min(1).max(32),
 });
 
-export function POST(request: Request, context: Context) {
+export async function POST(request: Request, context: Context) {
+  // Batch 17: flag menyala = Go Jalur A; gagal = 502
+  // eksplisit tanpa fallback legacy (aksi tak ter-retry).
+  if (goFlag("onu-description")) {
+    const { id, pon, onu } = await context.params;
+    return proxyGo(
+      request,
+      "onu-description",
+      `/api/olts/${encodeGoPathSegment(id)}/onus/${encodeGoPathSegment(pon)}/${encodeGoPathSegment(onu)}/description`,
+    );
+  }
   let target = "";
   const audit = withAudit({
     action: "cpe-changed",

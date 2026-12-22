@@ -5,6 +5,9 @@ import { env } from "@/lib/env";
 import { issueRealtimeTicket } from "@/lib/realtime-ticket";
 import { oltIdSchema, ponIndexSchema } from "@/validators/devices";
 
+import { encodeGoPathSegment } from "@/lib/go-proxy-core";
+import { goFlag, proxyGo } from "@/lib/go-proxy";
+
 export const runtime = "nodejs";
 
 type Context = { params: Promise<{ id: string; pon: string; onu: string }> };
@@ -16,7 +19,17 @@ const TIMEOUT_MS = 25_000; // sesi telnet backend dibatasi 20 dtk + sisa jalan j
 // telnet. Diteruskan ke backend persis seperti sinkron billing manual
 // (src/lib/billing-proxy.ts): tiket realtime sekali pakai dengan izin
 // "cpe:manage", dibuat HANYA setelah withApiPermission meloloskan sesi ini.
-export function POST(request: Request, context: Context) {
+export async function POST(request: Request, context: Context) {
+  // Batch 17: flag menyala = Go Jalur A; gagal = 502
+  // eksplisit tanpa fallback legacy (aksi tak ter-retry).
+  if (goFlag("tr069-provision")) {
+    const { id, pon, onu } = await context.params;
+    return proxyGo(
+      request,
+      "tr069-provision",
+      `/api/olts/${encodeGoPathSegment(id)}/onus/${encodeGoPathSegment(pon)}/${encodeGoPathSegment(onu)}/tr069-bind`,
+    );
+  }
   // getTarget (withAudit) sinkron dan dipanggil SESUDAH handler selesai; path
   // params (async di Next.js ini) diurai di dalam handler dan ditaruh di sini
   // supaya getTarget tinggal membacanya.

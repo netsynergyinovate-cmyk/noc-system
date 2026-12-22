@@ -7,11 +7,18 @@ import { redactSecrets } from "@/services/device-connection-tester";
 import { recordClientTestResult } from "@/services/device-test-results.service";
 import { testOltSchema } from "@/validators/devices";
 
+import { goFlag, proxyGo } from "@/lib/go-proxy";
+
 export const runtime = "nodejs";
 
 // Server menghubungi host pemanggil: izin diperiksa sebelum body dibaca.
-export const POST = (request: Request) =>
-  withApiPermission(request, { router: ["manage"] }, async (session) => {
+export function POST(request: Request) {
+  // Batch 17: flag menyala = Go Jalur A; gagal = 502
+  // eksplisit tanpa fallback legacy (aksi tak ter-retry).
+  if (goFlag("olt-probe-adhoc")) {
+    return proxyGo(request, "olt-probe-adhoc", "/api/olts/test");
+  }
+  return withApiPermission(request, { router: ["manage"] }, async (session) => {
     const parsed = testOltSchema.safeParse(await readJson(request));
     if (!parsed.success) {
       throw new ApiError(
@@ -113,3 +120,4 @@ export const POST = (request: Request) =>
       result,
     });
   });
+}

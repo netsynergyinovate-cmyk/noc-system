@@ -96,6 +96,22 @@ export function goFlag(group: GoGroup): boolean {
       return goFlagEnabled(process.env.GO_OLTS_LIVE_READ);
     case "cpe-detail-read":
       return goFlagEnabled(process.env.GO_CPE_DETAIL_READ);
+    case "olt-sync-names-read":
+      return goFlagEnabled(process.env.GO_OLT_SYNC_NAMES_READ);
+    case "olt-probe":
+      return goFlagEnabled(process.env.GO_OLT_PROBE);
+    case "olt-probe-adhoc":
+      return goFlagEnabled(process.env.GO_OLT_PROBE_ADHOC);
+    case "onu-description":
+      return goFlagEnabled(process.env.GO_ONU_DESCRIPTION);
+    case "tr069-provision":
+      return goFlagEnabled(process.env.GO_TR069_PROVISION);
+    case "olt-sync-names-write":
+      return goFlagEnabled(process.env.GO_OLT_SYNC_NAMES_WRITE);
+    case "onu-reboot":
+      return goFlagEnabled(process.env.GO_ONU_REBOOT);
+    case "onu-unbind":
+      return goFlagEnabled(process.env.GO_ONU_UNBIND);
     case "map-read":
       return goFlagEnabled(process.env.GO_MAP_READ);
     case "peta-read":
@@ -207,19 +223,32 @@ function backendUnreachable(
     group === "cpe-read" ||
     group === "routers-live-read" ||
     group === "olts-live-read" ||
-    group === "cpe-detail-read"
+    group === "cpe-detail-read" ||
+    group === "olt-sync-names-read" ||
+    group === "olt-probe" ||
+    group === "olt-probe-adhoc" ||
+    group === "onu-description" ||
+    group === "tr069-provision" ||
+    group === "olt-sync-names-write" ||
+    group === "onu-reboot" ||
+    group === "onu-unbind"
   ) {
-    // Batch 16: segmen {id} perangkat/CPE diredaksi (PII);
-    // literal resources/critical-optics/stale/config/tasks
-    // tetap informatif, query tidak pernah dilog.
+    // Batch 16+17: segmen {id} perangkat/CPE diredaksi
+    // (PII); literal resources/critical-optics/stale/
+    // config/tasks/discover-port/test tetap informatif,
+    // query tidak pernah dilog.
     logPath = path
       .replace(
         /^\/api\/routers\/(?!resources(?:\/|$))[^/]+/,
         "/api/routers/{id}",
       )
       .replace(
-        /^\/api\/olts\/(?!critical-optics(?:\/|$))[^/]+/,
+        /^\/api\/olts\/(?!critical-optics(?:\/|$)|discover-port(?:\/|$)|test(?:\/|$))[^/]+/,
         "/api/olts/{id}",
+      )
+      .replace(
+        /^(\/api\/olts\/\{id\}\/onus\/)[^/]+\/[^/]+/,
+        "$1{pon}/{onu}",
       )
       .replace(/^\/api\/onus\/(?!stale(?:\/|$))[^/]+/, "/api/onus/{id}")
       .replace(

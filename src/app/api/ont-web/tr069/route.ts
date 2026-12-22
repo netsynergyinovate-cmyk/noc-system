@@ -5,6 +5,8 @@ import { env } from "@/lib/env";
 import { issueRealtimeTicket } from "@/lib/realtime-ticket";
 import { ontWebTr069Schema } from "@/validators/devices";
 
+import { goFlag, proxyGo } from "@/lib/go-proxy";
+
 export const runtime = "nodejs";
 
 const TIMEOUT_MS = 50_000; // backend membatasi sesi modem 45 dtk (ubah WAN: PPPoE sambung ulang)
@@ -26,6 +28,11 @@ type BackendBody = {
 // pesan untuk petugas. Kata sandi dari petugas diteruskan apa adanya dan tidak
 // pernah masuk log audit (withAudit hanya mencatat metode dan target).
 export function POST(request: Request) {
+  // Batch 17: flag menyala = Go Jalur A; gagal = 502
+  // eksplisit tanpa fallback legacy (aksi tak ter-retry).
+  if (goFlag("tr069-provision")) {
+    return proxyGo(request, "tr069-provision", "/api/ont-web/tr069");
+  }
   let target = "";
   const audit = withAudit({
     action: "cpe-changed",

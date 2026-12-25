@@ -38,7 +38,7 @@ export function AlertTrafficEvidence({
       size="xs"
       className={
         compact
-          ? "size-5 p-0 text-muted-foreground hover:text-foreground"
+          ? "size-[18px] p-0 text-muted-foreground hover:text-foreground"
           : "h-5 gap-1 px-1.5 font-mono text-[11px]"
       }
       data-testid="alert-traffic-evidence-btn"

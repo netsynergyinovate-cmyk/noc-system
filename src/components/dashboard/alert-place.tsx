@@ -14,12 +14,12 @@ export function AlertPlace({
   const { primary, secondary, hasPoint } = describeLocation(location);
   const Icon = hasPoint ? MapPin : MapPinOff;
   return (
-    <span className="inline-flex flex-col" data-has-point={hasPoint}>
+    <span className="inline-flex max-w-full min-w-0 flex-col" data-has-point={hasPoint}>
       <span
         className={
           compact
-            ? "inline-flex items-center gap-1 text-[10px] text-muted-foreground/80"
-            : "inline-flex items-center gap-1.5 font-medium"
+            ? "inline-flex min-w-0 items-start gap-1 text-[10px] text-muted-foreground/80"
+            : "inline-flex min-w-0 items-start gap-1.5 font-medium"
         }
       >
         <Icon
@@ -30,7 +30,9 @@ export function AlertPlace({
           }
           aria-hidden="true"
         />
-        {primary}
+        <span className="min-w-0 [overflow-wrap:break-word] [word-break:normal] hyphens-none">
+          {primary}
+        </span>
         <span className="sr-only">
           {hasPoint ? " (ada titik di peta)" : " (tidak ada titik di peta)"}
         </span>
@@ -39,8 +41,8 @@ export function AlertPlace({
         <span
           className={
             compact
-              ? "text-[10px] text-muted-foreground/70"
-              : "text-xs text-muted-foreground"
+              ? "min-w-0 text-[10px] text-muted-foreground/70 [overflow-wrap:break-word] [word-break:normal] hyphens-none"
+              : "min-w-0 text-xs text-muted-foreground [overflow-wrap:break-word] [word-break:normal] hyphens-none"
           }
         >
           {secondary}

@@ -66,7 +66,7 @@ function Field({
         {label}
       </Label>
       {Icon ? (
-        <div className="relative [&_select]:pl-6">
+        <div className="relative [&_select]:pl-5 lg:[&_select]:pl-6">
           <Icon
             className="pointer-events-none absolute top-1/2 left-1.5 size-3 -translate-y-1/2 text-muted-foreground"
             strokeWidth={1.75}
@@ -109,11 +109,11 @@ export function ResolvedFilterBar({
       role="search"
       aria-label="Cari dan saring riwayat alert"
       onSubmit={(event) => event.preventDefault()}
-      className="grid shrink-0 grid-cols-2 items-center gap-1"
+      className="grid shrink-0 grid-cols-3 items-center gap-1 lg:grid-cols-2"
     >
       {/* Satu baris rapat: kolom cari dan pilihan sejajar; label tetap ada
           untuk pembaca layar. */}
-      <div className="col-span-2 min-w-0">
+      <div className="col-span-3 min-w-0 lg:col-span-2">
         <Field id="resolved-search" label="Cari alert">
           <div className="relative">
             <Search
@@ -138,7 +138,7 @@ export function ResolvedFilterBar({
       <Field id="resolved-category" label="Kategori" Icon={Layers}>
         <select
           id="resolved-category"
-          className={`${selectClassName} h-6 border-input/50 bg-transparent px-1 text-[11px] text-muted-foreground shadow-none`}
+          className={`${selectClassName} h-6 border-input/50 bg-transparent px-0.5 text-[10px] text-muted-foreground shadow-none lg:px-1 lg:text-[11px]`}
           value={filters.category ?? "all"}
           onChange={(event) =>
             onChange({
@@ -158,7 +158,7 @@ export function ResolvedFilterBar({
       <Field id="resolved-kind" label="Jenis" Icon={ListFilter}>
         <select
           id="resolved-kind"
-          className={`${selectClassName} h-6 border-input/50 bg-transparent px-1 text-[11px] text-muted-foreground shadow-none`}
+          className={`${selectClassName} h-6 border-input/50 bg-transparent px-0.5 text-[10px] text-muted-foreground shadow-none lg:px-1 lg:text-[11px]`}
           value={filters.kind}
           onChange={(event) =>
             onChange({
@@ -178,7 +178,7 @@ export function ResolvedFilterBar({
       <Field id="resolved-severity" label="Tingkat" Icon={TriangleAlert}>
         <select
           id="resolved-severity"
-          className={`${selectClassName} h-6 border-input/50 bg-transparent px-1 text-[11px] text-muted-foreground shadow-none`}
+          className={`${selectClassName} h-6 border-input/50 bg-transparent px-0.5 text-[10px] text-muted-foreground shadow-none lg:px-1 lg:text-[11px]`}
           value={filters.severity}
           onChange={(event) =>
             onChange({
@@ -199,7 +199,7 @@ export function ResolvedFilterBar({
       <Field id="resolved-router" label="Router" Icon={Router}>
         <select
           id="resolved-router"
-          className={`${selectClassName} h-6 border-input/50 bg-transparent px-1 text-[11px] text-muted-foreground shadow-none`}
+          className={`${selectClassName} h-6 border-input/50 bg-transparent px-0.5 text-[10px] text-muted-foreground shadow-none lg:px-1 lg:text-[11px]`}
           value={filters.routerId}
           onChange={(event) =>
             onChange({ ...filters, routerId: event.target.value })
@@ -216,7 +216,7 @@ export function ResolvedFilterBar({
       <Field id="resolved-window" label="Selesai dalam" Icon={CalendarClock}>
         <select
           id="resolved-window"
-          className={`${selectClassName} h-6 border-input/50 bg-transparent px-1 text-[11px] text-muted-foreground shadow-none`}
+          className={`${selectClassName} h-6 border-input/50 bg-transparent px-0.5 text-[10px] text-muted-foreground shadow-none lg:px-1 lg:text-[11px]`}
           value={filters.window}
           onChange={(event) =>
             onChange({

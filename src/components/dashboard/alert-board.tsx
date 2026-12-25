@@ -43,11 +43,12 @@ export function AlertBoard({ operator }: { operator: string }) {
         <>
           <AlertMetricSummary active={active} resolved={resolved} />
           {/* Ukuran sesuai coretan pengguna pada screenshot (25 Des 2026):
-              kiri "Alert" 60% lebar, kanan Riwayat 40% (koreksi
-              pengguna 25 Des 2026 13.13 WIB, riwayat lebih besar).
-              HP tinggi alert 60% vs riwayat 40%, scroll di dalam
+              kiri "Alert" 55% lebar, kanan Riwayat 45% (koreksi
+              pengguna 25 Des 2026 13.31 WIB: riwayat live masih sempit,
+              teks patah per suku kata, jadi riwayat diperbesar lagi).
+              HP tinggi alert 55% vs riwayat 45%, scroll di dalam
               masing-masing panel. */}
-          <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-[minmax(0,60fr)_minmax(0,40fr)] gap-2 lg:grid-cols-[minmax(0,60fr)_minmax(0,40fr)] lg:grid-rows-1">
+          <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-[minmax(0,55fr)_minmax(0,45fr)] gap-2 lg:grid-cols-[minmax(0,55fr)_minmax(0,45fr)] lg:grid-rows-1">
             <div className="flex min-h-0 min-w-0 flex-col">
               <ActiveAlertList alerts={active} now={now} operator={operator} />
             </div>

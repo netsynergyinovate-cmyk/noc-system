@@ -60,7 +60,7 @@ import { AlertKindIcon } from "./alert-kind-icon";
 
 const days = ALERT_HISTORY_SECONDS / 86_400;
 
-// Panel riwayat kanan 38% sesuai coretan pengguna (25 Des 2026): bentuknya
+// Panel riwayat kanan 45% (koreksi pengguna 25 Des 2026 13.31 WIB): bentuknya
 // TABEL 5 kolom seperti gambar tanda — MULAI-SELESAI | ALERT | SUBJEK-LOKASI |
 // KETERANGAN | AKSI, kepala kolom berikon minimalis, kolom ALERT paling lebar
 // dengan ikon minimalis per jenis. Grid kanan DIRINGANKAN (pengguna: "masih
@@ -69,10 +69,16 @@ const days = ALERT_HISTORY_SECONDS / 86_400;
 // waktu mulai-selesai satu baris ringkas, aksi ikon minimalis saja, teks
 // sekunder redup — hanya nama alert + tingkat yang menonjol, panel Alert
 // kiri tetap yang utama. Di HP tabel yang sama ditumpuk per baris.
+// Lebar kolom (13.31 WIB, teks live patah per suku kata di panel sempit):
+// Waktu 16% | Alert 30% (paling lebar, "Router tidak terjangkau" utuh
+// per kata) | Subjek-Lokasi 22% ("BELAKANG PASAR SABTU" per kata) |
+// Keterangan 22% | Aksi 10% (hanya ikon peta/trafik, tanpa teks).
+// Patahan kata normal: overflow-wrap break-word hanya mematah kata yang
+// sendirian lebih lebar dari kolomnya, word-break normal, tanpa hyphen.
 const resolvedHeadClass =
-  "hidden px-1.5 py-0.5 text-left align-bottom font-mono text-[9px] font-medium tracking-wide text-muted-foreground/70 uppercase lg:table-cell";
+  "hidden px-1 py-0.5 text-left align-bottom font-mono text-[9px] leading-[1.15] font-medium tracking-normal whitespace-normal text-muted-foreground/70 uppercase [overflow-wrap:normal] [word-break:normal] hyphens-none lg:table-cell";
 const resolvedCellClass =
-  "col-start-1 block px-0 py-0 align-top break-words lg:table-cell lg:px-1.5 lg:py-1";
+  "col-start-1 block px-0 py-0 align-top [overflow-wrap:break-word] [word-break:normal] hyphens-none lg:table-cell lg:px-1.5 lg:py-1";
 
 // Warna teks kategori/tingkat tanpa kotak badge (token aplikasi saja).
 const categoryTextClass = {
@@ -113,10 +119,10 @@ function ResolvedAlertTable({
     >
       <table className="block w-full border-collapse text-[11px] leading-tight text-muted-foreground lg:table lg:table-fixed">
         <colgroup className="hidden lg:table-column-group">
-          <col className="w-[20%]" />
-          <col className="w-[27%]" />
-          <col className="w-[20%]" />
-          <col className="w-[23%]" />
+          <col className="w-[16%]" />
+          <col className="w-[30%]" />
+          <col className="w-[22%]" />
+          <col className="w-[22%]" />
           <col className="w-[10%]" />
         </colgroup>
         <thead className="sticky top-0 z-10 hidden bg-card shadow-[0_1px_0_color-mix(in_oklab,var(--border)_45%,transparent)] lg:table-header-group">
@@ -171,7 +177,7 @@ function ResolvedAlertTable({
                       alert={alert}
                       className="size-4 border-transparent bg-transparent"
                     />
-                    <span className="min-w-0 flex-1 text-[11px] font-medium break-words text-foreground/90">
+                    <span className="min-w-0 flex-1 text-[11px] font-medium text-foreground/90 [overflow-wrap:break-word] [word-break:normal] hyphens-none">
                       {alertKindLabel(alert)}
                     </span>
                   </div>
@@ -206,7 +212,7 @@ function ResolvedAlertTable({
                 <td
                   className={`${resolvedCellClass} col-start-2 row-span-2 row-start-1 lg:col-auto lg:row-auto`}
                 >
-                  <div className="flex flex-wrap gap-0.5 lg:flex-row lg:items-center">
+                  <div className="flex flex-nowrap gap-0.5 lg:flex-row lg:items-center">
                     <HighlightOnMap alert={alert} compact />
                     <AlertTrafficEvidence alert={alert} compact />
                   </div>

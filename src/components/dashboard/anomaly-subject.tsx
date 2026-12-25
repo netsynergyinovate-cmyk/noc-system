@@ -60,7 +60,7 @@ export function AnomalySubject({
   const routerName = lookup.routerNames.get(anomaly.routerId);
   if (!anomaly.customerId) {
     return (
-      <div className={compact ? "text-[11px]" : "font-medium"}>
+      <div className={compact ? "min-w-0 text-[11px] [overflow-wrap:break-word] [word-break:normal] hyphens-none" : "font-medium"}>
         {routerName ?? "Router"}
       </div>
     );
@@ -68,7 +68,7 @@ export function AnomalySubject({
   const customer = lookup.customerById.get(anomaly.customerId);
   return (
     <>
-      <div className={compact ? "text-[11px]" : "font-medium"}>
+      <div className={compact ? "min-w-0 text-[11px] [overflow-wrap:break-word] [word-break:normal] hyphens-none" : "font-medium"}>
         {customer?.name ?? anomaly.subjectName ?? UNKNOWN_CUSTOMER}
       </div>
       {customer?.pppoeUsername && (

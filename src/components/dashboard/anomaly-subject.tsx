@@ -46,6 +46,7 @@ export function subjectLabel(
 export function AnomalySubject({
   anomaly,
   lookup,
+  compact = false,
 }: {
   anomaly: {
     customerId: string | null;
@@ -53,23 +54,43 @@ export function AnomalySubject({
     subjectName?: string | null;
   };
   lookup: SubjectLookup;
+  // Grid riwayat ringan: nama 1 baris tidak tebal, rincian kecil redup.
+  compact?: boolean;
 }) {
   const routerName = lookup.routerNames.get(anomaly.routerId);
   if (!anomaly.customerId) {
-    return <div className="font-medium">{routerName ?? "Router"}</div>;
+    return (
+      <div className={compact ? "text-[11px]" : "font-medium"}>
+        {routerName ?? "Router"}
+      </div>
+    );
   }
   const customer = lookup.customerById.get(anomaly.customerId);
   return (
     <>
-      <div className="font-medium">
+      <div className={compact ? "text-[11px]" : "font-medium"}>
         {customer?.name ?? anomaly.subjectName ?? UNKNOWN_CUSTOMER}
       </div>
       {customer?.pppoeUsername && (
-        <div className="font-mono text-xs text-muted-foreground">
+        <div
+          className={
+            compact
+              ? "font-mono text-[10px] text-muted-foreground/80"
+              : "font-mono text-xs text-muted-foreground"
+          }
+        >
           {customer.pppoeUsername}
         </div>
       )}
-      <div className="text-xs text-muted-foreground">{routerName ?? ""}</div>
+      <div
+        className={
+          compact
+            ? "text-[10px] text-muted-foreground/80"
+            : "text-xs text-muted-foreground"
+        }
+      >
+        {routerName ?? ""}
+      </div>
     </>
   );
 }

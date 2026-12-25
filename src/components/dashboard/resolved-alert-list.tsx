@@ -1,7 +1,18 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { ChevronLeft, ChevronRight, History, SearchX } from "lucide-react";
+import {
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  FileText,
+  History,
+  ListOrdered,
+  MapPin,
+  MousePointerClick,
+  SearchX,
+  TriangleAlert,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -33,17 +44,48 @@ import {
 } from "@/lib/dashboard/resolved-filter";
 import { useDashboardStore } from "@/lib/dashboard/store";
 import { AlertPlace } from "./alert-place";
-import { alertPanelClass, alertTableClass } from "./active-alert-list";
+import { AlertInfo } from "./alert-info";
+import { alertPanelClass } from "./active-alert-list";
 import { AlertEndTime, AlertTime } from "./alert-time";
 import { AnomalySubject, useSubjectLookup } from "./anomaly-subject";
 import { HighlightOnMap } from "./highlight-on-map";
 import { AlertTrafficEvidence } from "./alert-traffic-evidence";
 import { ResolvedFilterBar } from "./resolved-filters";
-import { SeverityBadge } from "./status-badge";
-import { classifyAlertCategory } from "@/lib/dashboard/alert-categories";
-import { AlertCategoryBadge } from "./alert-category-badge";
+import {
+  ALERT_CATEGORY_MAP,
+  classifyAlertCategory,
+} from "@/lib/dashboard/alert-categories";
+import { incidentSeverityLabels } from "@/lib/dashboard/incidents";
+import { AlertKindIcon } from "./alert-kind-icon";
 
 const days = ALERT_HISTORY_SECONDS / 86_400;
+
+// Panel riwayat kanan 38% sesuai coretan pengguna (25 Des 2026): bentuknya
+// TABEL 5 kolom seperti gambar tanda — MULAI-SELESAI | ALERT | SUBJEK-LOKASI |
+// KETERANGAN | AKSI, kepala kolom berikon minimalis, kolom ALERT paling lebar
+// dengan ikon minimalis per jenis. Grid kanan DIRINGANKAN (pengguna: "masih
+// berat yg grid kanannya"): font 11px, padding rapat, garis pemisah sangat
+// tipis, kategori/tingkat teks kecil berwarna token tanpa kotak badge,
+// waktu mulai-selesai satu baris ringkas, aksi ikon minimalis saja, teks
+// sekunder redup — hanya nama alert + tingkat yang menonjol, panel Alert
+// kiri tetap yang utama. Di HP tabel yang sama ditumpuk per baris.
+const resolvedHeadClass =
+  "hidden px-1.5 py-0.5 text-left align-bottom font-mono text-[9px] font-medium tracking-wide text-muted-foreground/70 uppercase lg:table-cell";
+const resolvedCellClass =
+  "col-start-1 block px-0 py-0 align-top break-words lg:table-cell lg:px-1.5 lg:py-1";
+
+// Warna teks kategori/tingkat tanpa kotak badge (token aplikasi saja).
+const categoryTextClass = {
+  core: "text-destructive/80",
+  optical: "text-warning",
+  customer: "text-primary",
+  other: "text-muted-foreground",
+} as const;
+const severityTextClass = {
+  critical: "font-medium text-destructive",
+  warning: "text-warning",
+  info: "text-muted-foreground",
+} as const;
 
 function ResolvedAlertTable({
   alerts,
@@ -53,47 +95,45 @@ function ResolvedAlertTable({
   now: number;
 }) {
   const lookup = useSubjectLookup();
+  const heads = [
+    { label: "Mulai–Selesai", Icon: Clock },
+    { label: "Alert", Icon: TriangleAlert },
+    { label: "Subjek–Lokasi", Icon: MapPin },
+    { label: "Keterangan", Icon: FileText },
+    { label: "Aksi", Icon: MousePointerClick },
+  ];
   return (
     <div
-      // relative: teks sr-only di dalam sel bersifat absolute; tanpa penampung
-      // berposisi ia lolos dari overflow dan melebarkan seluruh halaman.
-      className="relative overflow-x-auto rounded border"
+      // relative: teks sr-only di dalam baris bersifat absolute; tanpa
+      // penampung berposisi ia lolos dari overflow dan melebarkan halaman.
+      className="relative min-h-0 flex-1 overflow-y-auto rounded border border-border/50"
       tabIndex={0}
       role="region"
       aria-label="Riwayat alert selesai"
     >
-      <table className={alertTableClass("min-w-[52rem]")}>
-        <caption className="sr-only">
-          Alert yang sudah selesai, yang paling akhir selesai di atas; waktu
-          mulai dan waktu selesai ditulis sampai detik beserta sumber waktunya,
-          dengan lamanya di bawah waktu selesai
-        </caption>
-        <thead className="bg-card text-muted-foreground shadow-[0_1px_0_var(--border)]">
+      <table className="block w-full border-collapse text-[11px] leading-tight text-muted-foreground lg:table lg:table-fixed">
+        <colgroup className="hidden lg:table-column-group">
+          <col className="w-[20%]" />
+          <col className="w-[27%]" />
+          <col className="w-[20%]" />
+          <col className="w-[23%]" />
+          <col className="w-[10%]" />
+        </colgroup>
+        <thead className="sticky top-0 z-10 hidden bg-card shadow-[0_1px_0_color-mix(in_oklab,var(--border)_45%,transparent)] lg:table-header-group">
           <tr>
-            <th scope="col" className="px-4 py-3 font-medium">
-              Waktu mulai
-            </th>
-            <th scope="col" className="px-4 py-3 font-medium">
-              Selesai
-            </th>
-            <th scope="col" className="px-4 py-3 font-medium">
-              Alert
-            </th>
-            <th scope="col" className="px-4 py-3 font-medium">
-              Subjek
-            </th>
-            <th scope="col" className="px-4 py-3 font-medium">
-              Keterangan
-            </th>
-            <th scope="col" className="px-4 py-3 font-medium">
-              Lokasi
-            </th>
-            <th scope="col" className="px-4 py-3 font-medium">
-              Peta
-            </th>
+            {heads.map(({ label, Icon }) => (
+              <th key={label} scope="col" className={resolvedHeadClass}>
+                <Icon
+                  className="mr-0.5 inline size-3 align-[-2px]"
+                  strokeWidth={1.75}
+                  aria-hidden="true"
+                />
+                {label}
+              </th>
+            ))}
           </tr>
         </thead>
-        <tbody>
+        <tbody className="block lg:table-row-group">
           {alerts.map((alert) => {
             const lasted = alert.endedAt - alert.startedAt;
             return (
@@ -104,16 +144,17 @@ function ResolvedAlertTable({
                 data-severity={alert.severity}
                 data-category={classifyAlertCategory(alert)}
                 data-handled={alert.handledBy !== null}
-                className="border-t"
+                className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-2 border-b border-border/35 px-2 py-1 last:border-b-0 lg:table-row lg:px-0 lg:py-0"
               >
-                <td className="px-4 py-3 whitespace-nowrap">
-                  <AlertTime alert={alert} now={now} />
-                </td>
-                <td className="px-4 py-3 whitespace-nowrap">
-                  <span className="inline-flex flex-col">
-                    <AlertEndTime alert={alert} now={now} />
-                    <span className="text-xs text-muted-foreground">
-                      selama{" "}
+                <td className={resolvedCellClass}>
+                  <span className="flex flex-wrap items-baseline gap-x-1 text-[11px]">
+                    <AlertTime alert={alert} now={now} compact />
+                    <span aria-hidden="true" className="text-muted-foreground/60">
+                      →
+                    </span>
+                    <AlertEndTime alert={alert} now={now} compact />
+                    <span className="text-[10px] text-muted-foreground/80">
+                      ·{" "}
                       <time
                         dateTime={isoDuration(lasted)}
                         data-testid="resolved-lasted"
@@ -124,33 +165,50 @@ function ResolvedAlertTable({
                     </span>
                   </span>
                 </td>
-                <td className="px-4 py-3">
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    <AlertCategoryBadge
-                      category={classifyAlertCategory(alert)}
-                      size="sm"
+                <td className={resolvedCellClass}>
+                  <div className="flex items-start gap-1">
+                    <AlertKindIcon
+                      alert={alert}
+                      className="size-4 border-transparent bg-transparent"
                     />
-                    <span className="font-medium text-foreground">
+                    <span className="min-w-0 flex-1 text-[11px] font-medium break-words text-foreground/90">
                       {alertKindLabel(alert)}
                     </span>
                   </div>
-                  <div className="mt-1">
-                    <SeverityBadge severity={alert.severity} />
+                  <div className="mt-0.5 pl-5 text-[9.5px] whitespace-nowrap">
+                    <span
+                      className={
+                        categoryTextClass[classifyAlertCategory(alert)]
+                      }
+                    >
+                      {
+                        ALERT_CATEGORY_MAP[classifyAlertCategory(alert)]
+                          .shortLabel
+                      }
+                    </span>
+                    <span aria-hidden="true" className="text-muted-foreground/50">
+                      {" · "}
+                    </span>
+                    <span className={severityTextClass[alert.severity]}>
+                      {incidentSeverityLabels[alert.severity]}
+                    </span>
                   </div>
                 </td>
-                <td className="px-4 py-3">
-                  <AnomalySubject anomaly={alert} lookup={lookup} />
+                <td className={resolvedCellClass}>
+                  <AnomalySubject anomaly={alert} lookup={lookup} compact />
+                  <AlertPlace location={alert.location} compact />
                 </td>
-                <td className="px-4 py-3 text-muted-foreground">
+                <td
+                  className={`${resolvedCellClass} text-[10.5px] leading-snug text-muted-foreground/85`}
+                >
                   {describeAnomaly(alert)}
                 </td>
-                <td className="min-w-40 px-4 py-3">
-                  <AlertPlace location={alert.location} />
-                </td>
-                <td className="px-4 py-3 whitespace-nowrap">
-                  <div className="flex items-center gap-1.5">
-                    <HighlightOnMap alert={alert} />
-                    <AlertTrafficEvidence alert={alert} />
+                <td
+                  className={`${resolvedCellClass} col-start-2 row-span-2 row-start-1 lg:col-auto lg:row-auto`}
+                >
+                  <div className="flex flex-wrap gap-0.5 lg:flex-row lg:items-center">
+                    <HighlightOnMap alert={alert} compact />
+                    <AlertTrafficEvidence alert={alert} compact />
                   </div>
                 </td>
               </tr>
@@ -178,16 +236,20 @@ function PageButton({
     <Button
       type="button"
       variant="outline"
-      size="sm"
+      size="xs"
       aria-disabled={!enabled}
       className="aria-disabled:pointer-events-none aria-disabled:opacity-50"
       onClick={() => {
         if (enabled) onPress();
       }}
     >
-      {direction === "previous" && <Icon aria-hidden="true" />}
+      {direction === "previous" && (
+        <Icon className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+      )}
       {direction === "previous" ? "Sebelumnya" : "Berikutnya"}
-      {direction === "next" && <Icon aria-hidden="true" />}
+      {direction === "next" && (
+        <Icon className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+      )}
     </Button>
   );
 }
@@ -252,25 +314,40 @@ export function ResolvedAlertList({
       data-total={alerts?.length}
       data-visible={alerts ? visible.length : undefined}
     >
-      <CardHeader>
-        <CardTitle>Riwayat alert selesai</CardTitle>
-        <CardDescription role="status">
+      <CardHeader className="flex flex-row flex-wrap items-center gap-x-2 gap-y-1">
+        <CardTitle className="inline-flex items-center gap-1.5">
+          <History className="size-3.5 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
+          Riwayat alert selesai
+        </CardTitle>
+        <CardDescription role="status" className="max-sm:hidden">
           {alerts
             ? filtered
               ? `Menampilkan ${formatInteger(visible.length)} dari ${formatInteger(alerts.length)} alert selesai dalam ${days} hari terakhir`
               : `${formatInteger(alerts.length)} alert selesai dalam ${days} hari terakhir`
             : "Memuat riwayat…"}
         </CardDescription>
+        <div className="ml-auto">
+          <AlertInfo label="Penjelasan riwayat alert selesai">
+            Alert yang sudah tidak berjalan lagi. Waktu mulai dan waktu selesai
+            sama-sama ditulis sampai detik, masing-masing dengan penanda sumber
+            waktunya seperti di daftar aktif (sumber keduanya bisa berbeda). Di
+            bawah waktu selesai tertulis <strong>lamanya</strong>, dihitung dari
+            waktu mulai sampai selesai. <strong>ditangani oleh N</strong>: alert
+            ditutup petugas dengan &quot;Tandai ditangani&quot;; waktu
+            selesainya adalah saat petugas mengonfirmasi, bukan saat jaringan
+            terbukti pulih.
+          </AlertInfo>
+        </div>
       </CardHeader>
-      <CardContent className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto">
+      <CardContent className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-hidden">
         {alerts === null ? (
           <div
             role="status"
             aria-label="Memuat riwayat alert"
-            className="h-64 animate-pulse rounded-lg bg-muted motion-reduce:animate-none"
+            className="min-h-0 flex-1 animate-pulse rounded bg-muted motion-reduce:animate-none"
           />
         ) : alerts.length === 0 ? (
-          <div className="rounded-lg border px-4 py-10 text-center text-sm text-muted-foreground">
+          <div className="rounded border px-3 py-4 text-center text-xs text-muted-foreground">
             <History className="mx-auto mb-2 size-6" aria-hidden="true" />
             Belum ada alert yang selesai dalam {days} hari terakhir.
           </div>
@@ -285,7 +362,7 @@ export function ResolvedAlertList({
             {visible.length === 0 ? (
               <div
                 data-testid="resolved-no-match"
-                className="rounded-lg border px-4 py-10 text-center text-sm text-muted-foreground"
+                className="rounded border px-3 py-4 text-center text-xs text-muted-foreground"
               >
                 <SearchX className="mx-auto mb-2 size-6" aria-hidden="true" />
                 <p>Tidak ada alert selesai yang cocok dengan filter.</p>
@@ -304,16 +381,17 @@ export function ResolvedAlertList({
                 <ResolvedAlertTable alerts={shown.items} now={now} />
                 <nav
                   aria-label="Halaman riwayat alert"
-                  className="flex flex-wrap items-center justify-between gap-3"
+                  className="flex shrink-0 flex-wrap items-center justify-between gap-2"
                 >
                   <p
                     role="status"
                     data-testid="resolved-page-status"
-                    className="text-sm text-muted-foreground"
+                    className="inline-flex items-center gap-1 text-[10.5px] text-muted-foreground/80"
                   >
+                    <ListOrdered className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
                     {`Halaman ${formatInteger(shown.page)} dari ${formatInteger(shown.pageCount)}, alert ${formatInteger(shown.from)}–${formatInteger(shown.to)} dari ${formatInteger(shown.total)}`}
                   </p>
-                  <div className="flex gap-2">
+                  <div className="flex gap-1.5">
                     <PageButton
                       direction="previous"
                       enabled={shown.page > 1}
@@ -330,15 +408,6 @@ export function ResolvedAlertList({
             )}
           </>
         )}
-        <p className="text-xs text-muted-foreground">
-          Alert yang sudah tidak berjalan lagi. Waktu mulai dan waktu selesai
-          sama-sama ditulis sampai detik, masing-masing dengan penanda sumber
-          waktunya seperti di daftar aktif (sumber keduanya bisa berbeda). Di
-          bawah waktu selesai tertulis <strong>lamanya</strong>, dihitung dari
-          waktu mulai sampai selesai. <strong>ditangani oleh N</strong>: alert
-          ditutup petugas dengan &quot;Tandai ditangani&quot;; waktu selesainya
-          adalah saat petugas mengonfirmasi, bukan saat jaringan terbukti pulih.
-        </p>
       </CardContent>
     </Card>
   );

@@ -139,7 +139,8 @@ test("menu membuka daftar alert aktif, dengan waktu sampai detik dan penanda sum
   const ranks = shown.map((row) => rank[row.severity as keyof typeof rank]);
   expect(ranks).toEqual([...ranks].sort((a, b) => a - b));
 
-  // Penjelasan penanda ditulis di halaman, bukan hanya di tooltip.
+  // Penjelasan penanda ada di pop-up ⓘ daftar aktif.
+  await page.getByLabel("Penjelasan daftar alert aktif").click();
   await expect(
     page.getByText("dari router", { exact: true }).first(),
   ).toBeVisible();

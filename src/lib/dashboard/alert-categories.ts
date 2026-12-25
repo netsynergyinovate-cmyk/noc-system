@@ -28,8 +28,7 @@ export const ALERT_CATEGORY_MAP: Record<
     shortLabel: "Core",
     description: "Router core, beban CPU, antrean traffic, port error",
     Icon: Server,
-    badgeClass:
-      "border-purple-500/40 bg-purple-500/10 text-purple-600 dark:text-purple-300",
+    badgeClass: "border-destructive/40 bg-destructive/10 text-destructive",
   },
   optical: {
     key: "optical",
@@ -37,8 +36,7 @@ export const ALERT_CATEGORY_MAP: Record<
     shortLabel: "Optik",
     description: "Sinyal optik redaman lemah atau abnormal",
     Icon: Activity,
-    badgeClass:
-      "border-amber-500/40 bg-amber-500/10 text-amber-600 dark:text-amber-300",
+    badgeClass: "border-warning/40 bg-warning/10 text-warning",
   },
   customer: {
     key: "customer",
@@ -46,8 +44,7 @@ export const ALERT_CATEGORY_MAP: Record<
     shortLabel: "Pelanggan",
     description: "Pelanggan PPPoE atau ONU terputus",
     Icon: WifiOff,
-    badgeClass:
-      "border-sky-500/40 bg-sky-500/10 text-sky-600 dark:text-sky-300",
+    badgeClass: "border-primary/40 bg-primary/10 text-primary",
   },
   other: {
     key: "other",

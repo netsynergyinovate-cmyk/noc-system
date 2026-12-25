@@ -7,9 +7,15 @@ import type { ActiveAlert, ResolvedAlert } from "@/lib/dashboard/alerts";
 
 interface AlertTrafficEvidenceProps {
   alert: ActiveAlert | ResolvedAlert;
+  // Di grid riwayat kanan yang diringankan: ikon minimalis saja tanpa
+  // kotak tombol; nama penuh tetap di aria-label/title.
+  compact?: boolean;
 }
 
-export function AlertTrafficEvidence({ alert }: AlertTrafficEvidenceProps) {
+export function AlertTrafficEvidence({
+  alert,
+  compact = false,
+}: AlertTrafficEvidenceProps) {
   // PRD §3.4 Fase 4: Bukti trafik pada jam kejadian alert.
   // Menyediakan tautan dua arah antara alert dan analisis trafik NetFlow pada rentang waktu kejadian.
   if (!alert.startedAt) return null;
@@ -28,15 +34,26 @@ export function AlertTrafficEvidence({ alert }: AlertTrafficEvidenceProps) {
   return (
     <Button
       asChild
-      variant="outline"
-      size="sm"
-      className="h-7 gap-1 px-2 text-xs font-mono"
+      variant={compact ? "ghost" : "outline"}
+      size="xs"
+      className={
+        compact
+          ? "size-5 p-0 text-muted-foreground hover:text-foreground"
+          : "gap-1 px-1 font-mono text-[11px] sm:px-2"
+      }
       data-testid="alert-traffic-evidence-btn"
       title="Buka bukti trafik NetFlow pada jam kejadian alert ini"
     >
-      <Link href={href}>
-        <Activity className="size-3.5 text-primary" aria-hidden="true" />
-        <span>Bukti Trafik</span>
+      <Link href={href} aria-label="Bukti Trafik">
+        <Activity
+          className={compact ? "size-3.5" : "size-3.5 text-primary"}
+          strokeWidth={1.75}
+          aria-hidden="true"
+        />
+        {/* Grid riwayat ringan: ikon saja; label untuk pembaca layar,
+            nama penuh di aria-label/title. */}
+        <span className={compact ? "sr-only" : "sm:hidden"}>Trafik</span>
+        {!compact && <span className="hidden sm:inline">Bukti Trafik</span>}
       </Link>
     </Button>
   );

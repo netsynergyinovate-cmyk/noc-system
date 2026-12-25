@@ -159,7 +159,9 @@ test("tanpa alert kartu menulis semua normal, dan tabelnya menjelaskan kosongnya
   await expect(
     card(page).getByText("Tidak ada alert aktif. Semua jaringan normal."),
   ).toBeVisible();
-  // Keterangan penanda sumber waktu tetap ada, juga saat daftarnya kosong.
+  // Keterangan penanda sumber waktu tetap ada di pop-up ⓘ, juga saat
+  // daftarnya kosong.
+  await card(page).getByLabel("Penjelasan daftar alert aktif").click();
   await expect(card(page).getByText(/polling ±N/)).toBeVisible();
   await context.close();
 });

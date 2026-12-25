@@ -1,7 +1,16 @@
 "use client";
 
 import type { ReactNode } from "react";
-import { Search } from "lucide-react";
+import {
+  CalendarClock,
+  Layers,
+  ListFilter,
+  RotateCcw,
+  Router,
+  Search,
+  TriangleAlert,
+  type LucideIcon,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -42,18 +51,32 @@ const days = ALERT_HISTORY_SECONDS / 86_400;
 function Field({
   id,
   label,
+  Icon,
   children,
 }: {
   id: string;
   label: string;
+  // Ikon minimalis di kiri pilihan saringan; teks pilihan tetap utuh.
+  Icon?: LucideIcon;
   children: ReactNode;
 }) {
   return (
-    <div className="flex min-w-32 flex-1 flex-col">
+    <div className="flex min-w-0 flex-col">
       <Label htmlFor={id} className="sr-only">
         {label}
       </Label>
-      {children}
+      {Icon ? (
+        <div className="relative [&_select]:pl-6">
+          <Icon
+            className="pointer-events-none absolute top-1/2 left-1.5 size-3 -translate-y-1/2 text-muted-foreground"
+            strokeWidth={1.75}
+            aria-hidden="true"
+          />
+          {children}
+        </div>
+      ) : (
+        children
+      )}
     </div>
   );
 }
@@ -86,23 +109,24 @@ export function ResolvedFilterBar({
       role="search"
       aria-label="Cari dan saring riwayat alert"
       onSubmit={(event) => event.preventDefault()}
-      className="flex flex-wrap items-center gap-2"
+      className="grid shrink-0 grid-cols-2 items-center gap-1"
     >
       {/* Satu baris rapat: kolom cari dan pilihan sejajar; label tetap ada
           untuk pembaca layar. */}
-      <div className="min-w-56 flex-[3_1_14rem]">
+      <div className="col-span-2 min-w-0">
         <Field id="resolved-search" label="Cari alert">
           <div className="relative">
             <Search
-              className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground"
+              className="pointer-events-none absolute top-1/2 left-2 size-3 -translate-y-1/2 text-muted-foreground/70"
+              strokeWidth={1.75}
               aria-hidden="true"
             />
             <Input
               id="resolved-search"
               type="search"
               autoComplete="off"
-              placeholder="Nama pelanggan, username PPPoE, router, ODP, alamat, atau petugas"
-              className="pl-9"
+              placeholder="Cari nama / router / ODP"
+              className="h-6 border-input/50 bg-transparent pl-7 text-[11px] shadow-none"
               value={filters.query}
               onChange={(event) =>
                 onChange({ ...filters, query: event.target.value })
@@ -111,10 +135,10 @@ export function ResolvedFilterBar({
           </div>
         </Field>
       </div>
-      <Field id="resolved-category" label="Kategori">
+      <Field id="resolved-category" label="Kategori" Icon={Layers}>
         <select
           id="resolved-category"
-          className={selectClassName}
+          className={`${selectClassName} h-6 border-input/50 bg-transparent px-1 text-[11px] text-muted-foreground shadow-none`}
           value={filters.category ?? "all"}
           onChange={(event) =>
             onChange({
@@ -131,10 +155,10 @@ export function ResolvedFilterBar({
           ))}
         </select>
       </Field>
-      <Field id="resolved-kind" label="Jenis">
+      <Field id="resolved-kind" label="Jenis" Icon={ListFilter}>
         <select
           id="resolved-kind"
-          className={selectClassName}
+          className={`${selectClassName} h-6 border-input/50 bg-transparent px-1 text-[11px] text-muted-foreground shadow-none`}
           value={filters.kind}
           onChange={(event) =>
             onChange({
@@ -151,10 +175,10 @@ export function ResolvedFilterBar({
           ))}
         </select>
       </Field>
-      <Field id="resolved-severity" label="Tingkat">
+      <Field id="resolved-severity" label="Tingkat" Icon={TriangleAlert}>
         <select
           id="resolved-severity"
-          className={selectClassName}
+          className={`${selectClassName} h-6 border-input/50 bg-transparent px-1 text-[11px] text-muted-foreground shadow-none`}
           value={filters.severity}
           onChange={(event) =>
             onChange({
@@ -172,10 +196,10 @@ export function ResolvedFilterBar({
           ))}
         </select>
       </Field>
-      <Field id="resolved-router" label="Router">
+      <Field id="resolved-router" label="Router" Icon={Router}>
         <select
           id="resolved-router"
-          className={selectClassName}
+          className={`${selectClassName} h-6 border-input/50 bg-transparent px-1 text-[11px] text-muted-foreground shadow-none`}
           value={filters.routerId}
           onChange={(event) =>
             onChange({ ...filters, routerId: event.target.value })
@@ -189,10 +213,10 @@ export function ResolvedFilterBar({
           ))}
         </select>
       </Field>
-      <Field id="resolved-window" label="Selesai dalam">
+      <Field id="resolved-window" label="Selesai dalam" Icon={CalendarClock}>
         <select
           id="resolved-window"
-          className={selectClassName}
+          className={`${selectClassName} h-6 border-input/50 bg-transparent px-1 text-[11px] text-muted-foreground shadow-none`}
           value={filters.window}
           onChange={(event) =>
             onChange({
@@ -214,11 +238,12 @@ export function ResolvedFilterBar({
       <Button
         type="button"
         variant="ghost"
-        size="sm"
-        className="lg:mb-0.5"
+        size="xs"
+        className="h-6 justify-self-start px-1 text-[11px] text-muted-foreground"
         onClick={() => onChange(defaultResolvedFilters)}
         disabled={!hasActiveResolvedFilters(filters)}
       >
+        <RotateCcw className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
         Reset filter
       </Button>
     </form>

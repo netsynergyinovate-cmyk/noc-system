@@ -5,6 +5,8 @@ import {
   CircleCheck,
   CircleCheckBig,
   Info,
+  LayoutGrid,
+  ListChecks,
   MessageSquarePlus,
   OctagonAlert,
   TriangleAlert,
@@ -23,6 +25,7 @@ import {
   type AlertCategoryKey,
 } from "@/lib/dashboard/alert-categories";
 import { AlertCategoryBadge } from "./alert-category-badge";
+import { AlertKindIcon } from "./alert-kind-icon";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -44,6 +47,7 @@ import {
   incidentSeverityLabels,
 } from "@/lib/dashboard/incidents";
 import { AlertPlace } from "./alert-place";
+import { AlertInfo } from "./alert-info";
 
 const offlineCauseLabels: Record<string, string> = {
   fiber: "Kabel putus / LOS",
@@ -71,10 +75,10 @@ import { SeverityBadge } from "./status-badge";
 // kelas dipasang pada pembungkus, jadi sel dan kepala tabel tidak diulang satu
 // per satu. Dipakai juga oleh riwayat alert selesai.
 export const alertPanelClass =
-  "flex min-h-0 flex-1 flex-col gap-2 overflow-hidden rounded py-3 shadow-none [&_[data-slot=card-header]]:px-3 [&_[data-slot=card-content]]:px-3 [&_[data-slot=card-title]]:text-sm [&_[data-slot=card-description]]:text-xs";
+  "flex min-h-0 min-w-0 flex-1 flex-col gap-1 overflow-hidden rounded py-1.5 shadow-none [&_[data-slot=card-header]]:px-2.5 [&_[data-slot=card-content]]:px-2.5 [&_[data-slot=card-title]]:text-[13px] [&_[data-slot=card-description]]:text-[11px]";
 
-export const alertTableClass = (minWidth: string) =>
-  `w-full ${minWidth} text-left text-xs [&_th]:px-3 [&_th]:py-1.5 [&_th]:font-mono [&_th]:text-[10px] [&_th]:font-semibold [&_th]:uppercase [&_th]:tracking-wider [&_td]:px-3 [&_td]:py-2`;
+export const alertTableClass = () =>
+  "w-full table-fixed text-left text-[10px] sm:text-[11px] [&_th]:px-1.5 [&_th]:py-1 [&_th]:font-mono [&_th]:text-[10px] [&_th]:font-semibold [&_th]:uppercase [&_th]:tracking-wider sm:[&_th]:px-2 [&_td]:px-1.5 [&_td]:py-1.5 [&_td]:align-top sm:[&_td]:px-2";
 
 // Kartu alert aktif (acuan ref-folder/Alert  Designn): satu kartu per alert,
 // garis tepi kiri menurut tingkatnya. Hanya isian yang memang dimiliki alert
@@ -92,6 +96,7 @@ export function AlertCardList({
   onRespond,
   tickets,
   regionRef,
+  footer,
 }: {
   alerts: ActiveAlert[];
   now: number;
@@ -104,12 +109,16 @@ export function AlertCardList({
   tickets?: Record<string, AlertTicketResponseRecord>;
   // Untuk memindahkan fokus ke daftar setelah barisnya hilang.
   regionRef?: React.Ref<HTMLDivElement>;
+  // Isi tambahan di bawah daftar, ikut menggulir di dalam panel yang sama
+  // (ringkasan alert aktif), supaya panel besar tidak kosong saat alert
+  // sedikit dan tidak memakan tempat tetap saat alert banyak.
+  footer?: React.ReactNode;
 }) {
   const lookup = useSubjectLookup();
   return (
     <div
       ref={regionRef}
-      className={cn("relative overflow-y-auto", maxHeight)}
+      className={cn("relative min-h-0 flex-1 overflow-y-auto", maxHeight)}
       tabIndex={0}
       role="region"
       aria-label={label}
@@ -121,7 +130,7 @@ export function AlertCardList({
       {alerts.length === 0 ? (
         <div
           data-testid="alert-empty"
-          className="rounded border px-3 py-8 text-center text-xs text-muted-foreground"
+          className="rounded border px-3 py-4 text-center text-xs text-muted-foreground"
         >
           <CircleCheck
             className="mx-auto mb-2 size-6 text-success"
@@ -141,7 +150,7 @@ export function AlertCardList({
                 data-severity={alert.severity}
                 data-category={category}
                 className={cn(
-                  "rounded border bg-card p-2 text-xs",
+                  "rounded border bg-card p-2.5 text-xs sm:p-3",
                   alert.severity === "critical" &&
                     "border-destructive/30 bg-destructive/5 shadow-[inset_2px_0_0_var(--destructive)]",
                   alert.severity === "warning" &&
@@ -150,19 +159,20 @@ export function AlertCardList({
               >
                 <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b pb-1.5">
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <SeverityBadge severity={alert.severity} />
-                    <AlertCategoryBadge category={category} />
-                    <span className="font-mono font-semibold">
+                    <SeverityBadge severity={alert.severity} size="sm" />
+                    <AlertCategoryBadge category={category} size="sm" />
+                    <span className="inline-flex items-center gap-1.5 font-mono font-semibold">
+                      <AlertKindIcon alert={alert} />
                       {alertKindLabel(alert)}
                     </span>
                   </div>
                   <AlertTime alert={alert} now={now} />
                 </div>
-                <div className="mt-1.5 grid gap-1.5 sm:grid-cols-2">
-                  <div className="min-w-0">
+                <div className="mt-1.5 flex min-w-0 flex-col gap-1">
+                  <div className="min-w-0 text-[13px] font-semibold">
                     <AnomalySubject anomaly={alert} lookup={lookup} />
                   </div>
-                  <div className="min-w-0 rounded border bg-muted/30 p-1.5 font-mono text-[11px]">
+                  <div className="min-w-0 rounded border bg-muted/30 px-2.5 py-2 font-mono text-xs leading-relaxed break-words">
                     <p className="text-muted-foreground">
                       {describeAnomaly(alert)}
                     </p>
@@ -173,8 +183,9 @@ export function AlertCardList({
                         className="mt-0.5"
                       >
                         <span className="font-semibold">
-                          {offlineCauseLabels[alert.offlineCause ?? "unknown"] ??
-                            "Penyebab belum pasti"}
+                          {offlineCauseLabels[
+                            alert.offlineCause ?? "unknown"
+                          ] ?? "Penyebab belum pasti"}
                           :
                         </span>{" "}
                         {alert.offlineEvidence}
@@ -185,7 +196,7 @@ export function AlertCardList({
                     </div>
                   </div>
                 </div>
-                <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 border-t pt-1.5">
+                <div className="mt-1 flex flex-wrap items-center justify-between gap-1.5 border-t pt-1">
                   <div className="min-w-0">
                     {tickets?.[alert.id] && (
                       <div
@@ -207,12 +218,12 @@ export function AlertCardList({
                       <Button
                         type="button"
                         variant="outline"
-                        size="sm"
+                        size="xs"
                         data-testid="respond-alert"
                         aria-label={`Tanggapi tiket: ${alertKindLabel(alert)}, ${subjectLabel(alert, lookup)}, mulai ${formatAlertTime(alert.startedAt, now)}`}
                         onClick={() => onRespond(alert)}
                       >
-                        <MessageSquarePlus aria-hidden="true" />
+                        <MessageSquarePlus className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
                         Tanggapi / Tiket
                       </Button>
                     )}
@@ -220,7 +231,7 @@ export function AlertCardList({
                       <Button
                         type="button"
                         variant="outline"
-                        size="sm"
+                        size="xs"
                         data-testid="handle-alert"
                         // Namanya memuat tulisan yang terlihat, ditambah alert yang
                         // mana (jenis, subjek, dan waktu mulai sampai detik, supaya dua
@@ -229,7 +240,7 @@ export function AlertCardList({
                         aria-label={`Tandai ditangani: ${alertKindLabel(alert)}, ${subjectLabel(alert, lookup)}, mulai ${formatAlertTime(alert.startedAt, now)}`}
                         onClick={() => onHandle(alert)}
                       >
-                        <CircleCheckBig aria-hidden="true" />
+                        <CircleCheckBig className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
                         Tandai ditangani
                       </Button>
                     )}
@@ -240,6 +251,7 @@ export function AlertCardList({
           })}
         </ul>
       )}
+      {footer && <div className="mt-2">{footer}</div>}
     </div>
   );
 }
@@ -276,11 +288,11 @@ function SeverityChip({
       data-testid="severity-chip"
       data-severity={tone}
       className={cn(
-        "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium whitespace-nowrap",
+        "inline-flex items-center gap-1 rounded-full border px-2 py-px text-[11px] font-medium whitespace-nowrap",
         className,
       )}
     >
-      <Icon className="size-3.5" aria-hidden="true" />
+      <Icon className="size-3" strokeWidth={1.75} aria-hidden="true" />
       {children}
     </span>
   );
@@ -293,7 +305,7 @@ function SeverityChips({ summary }: { summary: SeveritySummary }) {
     <div
       role="group"
       aria-label="Jumlah alert aktif menurut tingkatnya"
-      className="flex w-full flex-wrap gap-2"
+      className="flex flex-wrap gap-1"
     >
       {summary.total === 0 ? (
         <SeverityChip tone="ok">Semua normal</SeverityChip>
@@ -308,6 +320,104 @@ function SeverityChips({ summary }: { summary: SeveritySummary }) {
           ))
       )}
     </div>
+  );
+}
+
+// Ringkasan kecil di kaki panel alert aktif: hitungan per tingkat dan per
+// kategori dari data yang sama, supaya panel kiri yang besar tidak kosong
+// melompong saat alertnya sedikit. Angka nol tetap ditulis apa adanya.
+function ActiveAlertSummary({
+  summary,
+  categoryCounts,
+}: {
+  summary: SeveritySummary;
+  categoryCounts: Record<AlertCategoryKey, number>;
+}) {
+  const levels = [
+    { label: "Kritis", value: summary.critical, Icon: OctagonAlert, tone: "text-destructive" },
+    { label: "Peringatan", value: summary.warning, Icon: TriangleAlert, tone: "text-warning" },
+    { label: "Info", value: summary.info, Icon: Info, tone: "text-muted-foreground" },
+    { label: "Total aktif", value: summary.total, Icon: ListChecks, tone: "text-foreground" },
+  ] as const;
+  return (
+    <section
+      aria-label="Ringkasan alert aktif"
+      className="rounded border bg-muted/20 px-2.5 py-2"
+    >
+      <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold">
+        <ListChecks className="size-3.5 text-warning" strokeWidth={1.75} aria-hidden="true" />
+        Ringkasan alert aktif
+      </div>
+      <div className="grid grid-cols-4 gap-1.5">
+        {levels.map(({ label, value, Icon, tone }) => (
+          <div key={label} className="min-w-0 rounded border bg-card px-2 py-1.5">
+            <div className="flex items-center gap-1 text-[10px] text-muted-foreground">
+              <Icon className={cn("size-3 shrink-0", tone)} strokeWidth={1.75} aria-hidden="true" />
+              <span className="break-words">{label}</span>
+            </div>
+            <div className="font-mono text-sm font-bold tabular-nums">
+              {formatInteger(value)}
+            </div>
+          </div>
+        ))}
+        {(["core", "optical", "customer", "other"] as const).map((key) => {
+          const meta = ALERT_CATEGORY_MAP[key];
+          const Icon = meta.Icon;
+          return (
+            <div key={key} className="hidden min-w-0 rounded border bg-card px-2 py-1.5 sm:block">
+              <div className="flex items-center gap-1 text-[10px] text-muted-foreground">
+                <Icon className="size-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                <span className="break-words">{meta.shortLabel}</span>
+              </div>
+              <div className="font-mono text-sm font-bold tabular-nums">
+                {formatInteger(categoryCounts[key])}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      <div className="mt-2 hidden flex-col gap-1 sm:flex">
+        {(["core", "optical", "customer", "other"] as const).map((key) => {
+          const meta = ALERT_CATEGORY_MAP[key];
+          const Icon = meta.Icon;
+          const count = categoryCounts[key];
+          const pct = summary.total > 0 ? Math.round((count / summary.total) * 100) : 0;
+          return (
+            <div
+              key={key}
+              className="flex items-center gap-2 rounded border bg-card px-2.5 py-1.5"
+            >
+              <span className="inline-flex size-6 shrink-0 items-center justify-center rounded border bg-muted/40">
+                <Icon className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block text-[11px] font-semibold">{meta.label}</span>
+                <span className="block text-[10px] break-words text-muted-foreground">
+                  {meta.description}
+                </span>
+                <span
+                  aria-hidden="true"
+                  className="mt-1 block h-1 overflow-hidden rounded-full bg-muted"
+                >
+                  <span
+                    className="block h-full rounded-full bg-warning"
+                    style={{ width: `${pct}%` }}
+                  />
+                </span>
+              </span>
+              <span className="shrink-0 text-right">
+                <span className="block font-mono text-sm font-bold tabular-nums">
+                  {formatInteger(count)}
+                </span>
+                <span className="block text-[10px] text-muted-foreground tabular-nums">
+                  {pct}%
+                </span>
+              </span>
+            </div>
+          );
+        })}
+      </div>
+    </section>
   );
 }
 
@@ -354,24 +464,36 @@ export function ActiveAlertList({
       data-warning={summary?.warning}
       data-tone={summary?.tone}
     >
-      <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-x-4 gap-y-2">
-        <div className="flex flex-col gap-1">
-          <CardTitle>Daftar alert aktif</CardTitle>
-          <CardDescription role="status">
+      <CardHeader className="flex flex-row flex-wrap items-center gap-x-2 gap-y-1">
+        <CardTitle className="inline-flex items-center gap-1.5">
+          <ListChecks className="size-3.5 text-warning" strokeWidth={1.75} aria-hidden="true" />
+          Daftar alert aktif
+        </CardTitle>
+        <CardDescription role="status">
+          <span className="max-sm:hidden">
             {alerts
               ? `${formatInteger(alerts.length)} alert sedang berjalan`
               : "Memuat alert…"}
-            {handle.done && <HandledNotice alert={handle.done} now={now} />}
-          </CardDescription>
-        </div>
+          </span>
+          {handle.done && <HandledNotice alert={handle.done} now={now} />}
+        </CardDescription>
         {summary && <SeverityChips summary={summary} />}
+        <div className="ml-auto">
+          <AlertInfo label="Penjelasan daftar alert aktif">
+            Waktu mulai ditulis sampai detik. <strong>dari router</strong>:
+            dicatat router saat kejadian. <strong>polling ±N</strong>: backend
+            baru mengetahuinya lewat polling, jadi kejadian sebenarnya bisa
+            sampai N lebih awal. <strong>Tandai ditangani</strong> memindahkan
+            alert ke riwayat setelah Anda mengonfirmasi.
+          </AlertInfo>
+        </div>
       </CardHeader>
-      <CardContent className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden">
+      <CardContent className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-hidden">
         {alerts && alerts.length > 0 && categoryCounts && (
           <div
             role="tablist"
             aria-label="Filter kategori alert"
-            className="flex flex-wrap items-center gap-1.5 border-b pb-2 text-xs"
+            className="flex flex-wrap items-center gap-1 border-b pb-1.5 text-[11px]"
           >
             <button
               type="button"
@@ -380,12 +502,13 @@ export function ActiveAlertList({
               data-testid="filter-cat-all"
               onClick={() => setCategoryFilter("all")}
               className={cn(
-                "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors border cursor-pointer",
+                "inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium transition-colors border cursor-pointer",
                 categoryFilter === "all"
                   ? "bg-secondary text-foreground border-border font-semibold shadow-2xs"
                   : "bg-muted/40 text-muted-foreground border-transparent hover:bg-muted hover:text-foreground",
               )}
             >
+              <LayoutGrid className="size-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
               <span>Semua Kategori</span>
               <span className="rounded-full bg-background/80 px-1.5 py-0.2 font-mono text-[10px] text-foreground border border-border/50">
                 {formatInteger(categoryCounts.all)}
@@ -406,13 +529,13 @@ export function ActiveAlertList({
                   data-testid={`filter-cat-${key}`}
                   onClick={() => setCategoryFilter(key)}
                   className={cn(
-                    "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors border cursor-pointer",
+                    "inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium transition-colors border cursor-pointer",
                     isSelected
                       ? "bg-secondary text-foreground border-border font-semibold shadow-2xs"
                       : "bg-muted/40 text-muted-foreground border-transparent hover:bg-muted hover:text-foreground",
                   )}
                 >
-                  <Icon className="size-3.5 shrink-0" aria-hidden="true" />
+                  <Icon className="size-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
                   <span>{meta.label}</span>
                   <span className="rounded-full bg-background/80 px-1.5 py-0.2 font-mono text-[10px] text-foreground border border-border/50">
                     {formatInteger(count)}
@@ -430,21 +553,22 @@ export function ActiveAlertList({
             onRespond={setTicketAlert}
             tickets={tickets}
             regionRef={handle.regionRef}
+            footer={
+              summary && categoryCounts ? (
+                <ActiveAlertSummary
+                  summary={summary}
+                  categoryCounts={categoryCounts}
+                />
+              ) : undefined
+            }
           />
         ) : (
           <div
             role="status"
             aria-label="Memuat daftar alert"
-            className="h-64 animate-pulse rounded-lg bg-muted motion-reduce:animate-none"
+            className="min-h-0 flex-1 animate-pulse rounded bg-muted motion-reduce:animate-none"
           />
         )}
-        <p className="text-xs text-muted-foreground">
-          Waktu mulai ditulis sampai detik. <strong>dari router</strong>:
-          dicatat router saat kejadian. <strong>polling ±N</strong>: backend
-          baru mengetahuinya lewat polling, jadi kejadian sebenarnya bisa sampai
-          N lebih awal. <strong>Tandai ditangani</strong> memindahkan alert ke
-          riwayat setelah Anda mengonfirmasi.
-        </p>
       </CardContent>
       <AlertTicketDialog
         alert={ticketAlert}

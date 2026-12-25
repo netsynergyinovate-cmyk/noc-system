@@ -87,7 +87,7 @@ test("AlertMetricSummary diekspor dan dipasang di AlertBoard", () => {
     "Selesai 24 Jam Terakhir",
     "Total Riwayat 7 Hari",
   ]) {
-    assert.ok(src.includes(`label="${t}"`), t);
+    assert.ok(src.includes(`label: "${t}"`), t);
   }
   const board = read("../src/components/dashboard/alert-board.tsx");
   const a = board.indexOf(

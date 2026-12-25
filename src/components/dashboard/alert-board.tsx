@@ -1,5 +1,6 @@
 "use client";
 
+import { WifiOff } from "lucide-react";
 import { useAlertStore } from "@/lib/dashboard/alert-store";
 import { useDashboardStore } from "@/lib/dashboard/store";
 import { useNowMinute } from "@/lib/dashboard/use-now";
@@ -24,12 +25,13 @@ export function AlertBoard({ operator }: { operator: string }) {
   const disconnected = connection === "disconnected";
 
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-y-auto lg:overflow-hidden">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-hidden">
       {disconnected && (
         <div
           role="alert"
-          className="rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive"
+          className="flex shrink-0 items-center gap-1.5 rounded border border-destructive/40 bg-destructive/10 px-2.5 py-1.5 text-xs text-destructive"
         >
+          <WifiOff className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
           Koneksi data terputus.
           {active
             ? " Yang tampil adalah alert terakhir yang diterima."
@@ -40,11 +42,15 @@ export function AlertBoard({ operator }: { operator: string }) {
       {(active !== null || !disconnected) && (
         <>
           <AlertMetricSummary active={active} resolved={resolved} />
-          <div className="grid min-h-0 flex-1 grid-cols-1 gap-2 lg:grid-cols-12">
-            <div className="flex min-h-[16rem] min-w-0 flex-col lg:min-h-0 lg:col-span-5">
+          {/* Ukuran sesuai coretan pengguna pada screenshot (25 Des 2026):
+              kotak kiri "Alert" 70% lebar, kotak kanan Riwayat 30%.
+              HP tinggi alert 70% vs riwayat 30%, scroll di dalam
+              masing-masing panel. */}
+          <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-[minmax(0,70fr)_minmax(0,30fr)] gap-2 lg:grid-cols-[minmax(0,70fr)_minmax(0,30fr)] lg:grid-rows-1">
+            <div className="flex min-h-0 min-w-0 flex-col">
               <ActiveAlertList alerts={active} now={now} operator={operator} />
             </div>
-            <div className="flex min-h-[16rem] min-w-0 flex-col lg:min-h-0 lg:col-span-7">
+            <div className="flex min-h-0 min-w-0 flex-col">
               <ResolvedAlertList alerts={resolved} now={now} />
             </div>
           </div>

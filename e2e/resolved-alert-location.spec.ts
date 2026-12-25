@@ -179,9 +179,9 @@ test("kolom lokasi dan tombol sorot sesuai jenis alert di setiap baris riwayat",
   // Dua tabel di halaman ini punya kolom bernama sama; yang diperiksa riwayat.
   const table = page.getByRole("region", { name: "Riwayat alert selesai" });
   await expect(
-    table.getByRole("columnheader", { name: "Lokasi" }),
+    table.getByRole("columnheader", { name: "Subjek · Lokasi" }),
   ).toBeVisible();
-  await expect(table.getByRole("columnheader", { name: "Peta" })).toBeVisible();
+  await expect(table.getByRole("columnheader", { name: "Aksi" })).toBeVisible();
   for (const alert of shown) await expectLocationCells(page, alert);
   expect(errors).toEqual([]);
   await context.close();

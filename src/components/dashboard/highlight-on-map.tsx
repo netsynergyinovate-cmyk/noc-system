@@ -9,22 +9,44 @@ import { mapFocusHref } from "@/lib/dashboard/map-focus";
 // titik; alert router tidak, dan itu ditulis, bukan dibiarkan kosong.
 export function HighlightOnMap({
   alert,
+  compact = false,
 }: {
   alert: Pick<ActiveAlert, "customerId" | "location">;
+  // Di grid riwayat kanan yang diringankan: ikon minimalis saja tanpa
+  // kotak tombol; nama penuh tetap di aria-label/title.
+  compact?: boolean;
 }) {
   const { latitude, longitude } = alert.location;
   const href =
     alert.customerId === null ? null : mapFocusHref(alert.customerId);
   if (href === null || latitude === null || longitude === null) {
     return (
-      <span className="text-xs text-muted-foreground">Tidak ada titik</span>
+      <span className="text-[9.5px] leading-tight text-muted-foreground/70">
+        Tidak ada titik
+      </span>
     );
   }
   return (
-    <Button variant="outline" size="sm" asChild>
-      <Link href={href} aria-label={`Sorot ${alert.location.name} di peta`}>
-        <MapPin aria-hidden="true" />
-        Sorot di peta
+    <Button
+      variant={compact ? "ghost" : "outline"}
+      size="xs"
+      asChild
+      className={
+        compact
+          ? "size-5 p-0 text-muted-foreground hover:text-foreground"
+          : "px-1 sm:px-2"
+      }
+    >
+      <Link
+        href={href}
+        aria-label={`Sorot ${alert.location.name} di peta`}
+        title="Sorot di peta"
+      >
+        <MapPin className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+        {/* Grid riwayat ringan: ikon saja; label untuk pembaca layar,
+            nama penuh tetap di aria-label/title. */}
+        <span className={compact ? "sr-only" : "sm:hidden"}>Peta</span>
+        {!compact && <span className="hidden sm:inline">Sorot di peta</span>}
       </Link>
     </Button>
   );

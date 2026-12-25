@@ -46,11 +46,19 @@ function SourcedTime({
   );
   const Icon = icons[source];
   return (
-    <span className="inline-flex flex-col">
+    <span
+      className={
+        compact
+          ? "inline-flex items-baseline gap-0.5"
+          : "inline-flex flex-col"
+      }
+    >
       <time
         dateTime={new Date(seconds * 1000).toISOString()}
         data-testid={timeTestId}
-        className="font-medium tabular-nums"
+        className={
+          compact ? "tabular-nums" : "font-medium tabular-nums"
+        }
       >
         {formatAlertTime(seconds, now)}
       </time>
@@ -66,8 +74,8 @@ function SourcedTime({
             "max-w-56 whitespace-normal [overflow-wrap:anywhere]",
         )}
       >
-        <Icon className="size-3 shrink-0" aria-hidden="true" />
-        {compact ? (
+        <Icon className="size-2.5 shrink-0 self-center opacity-70" aria-hidden="true" />
+        {compact && source !== "operator" ? (
           <span className="sr-only">{description.short}</span>
         ) : (
           description.short
@@ -109,12 +117,14 @@ export function AlertTime({
 export function AlertEndTime({
   alert,
   now,
+  compact,
 }: {
   alert: Pick<
     ResolvedAlert,
     "endedAt" | "endTimeSource" | "endTimeUncertaintySeconds" | "handledBy"
   >;
   now: number;
+  compact?: boolean;
 }) {
   return (
     <SourcedTime
@@ -125,6 +135,7 @@ export function AlertEndTime({
       moment="end"
       now={now}
       timeTestId="resolved-ended-at"
+      compact={compact}
     />
   );
 }

@@ -48,11 +48,27 @@ const severityStyles = {
 } as const;
 
 // Tingkat anomali; ikon dan teks membedakannya, tidak hanya warna.
-export function SeverityBadge({ severity }: { severity: IncidentSeverity }) {
+export function SeverityBadge({
+  severity,
+  size = "md",
+}: {
+  severity: IncidentSeverity;
+  size?: "sm" | "md";
+}) {
   const { Icon, className } = severityStyles[severity];
   return (
-    <span className={cn(badgeBase, className)}>
-      <Icon className="size-3.5" aria-hidden="true" />
+    <span
+      className={cn(
+        badgeBase,
+        className,
+        size === "sm" && "gap-1 px-1.5 py-px text-[10px]",
+      )}
+    >
+      <Icon
+        className={size === "sm" ? "size-3" : "size-3.5"}
+        strokeWidth={1.75}
+        aria-hidden="true"
+      />
       {incidentSeverityLabels[severity]}
     </span>
   );

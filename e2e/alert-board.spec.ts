@@ -162,13 +162,11 @@ test("halaman Alert memuat dua daftar: yang aktif dan riwayat yang selesai", asy
   await expect(table).toBeVisible();
   const headersText = await table.getByRole("columnheader").allTextContents();
   expect(headersText.map((text) => text.trim())).toEqual([
-    "Waktu mulai",
-    "Selesai",
+    "Mulai → Selesai",
     "Alert",
-    "Subjek",
+    "Subjek · Lokasi",
     "Keterangan",
-    "Lokasi",
-    "Peta",
+    "Aksi",
   ]);
   await expect(
     page.getByRole("table", { name: /Alert yang sudah selesai/ }),

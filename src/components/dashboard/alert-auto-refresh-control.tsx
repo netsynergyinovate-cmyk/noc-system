@@ -1,6 +1,6 @@
 "use client";
 
-import { RefreshCw } from "lucide-react";
+import { Radio, RefreshCw, Timer } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ALERT_REFRESH_INTERVALS,
@@ -77,32 +77,34 @@ export function AlertAutoRefreshControl() {
     <div
       data-testid="alert-auto-refresh-control"
       data-mode={mode}
-      className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded border bg-card px-3 py-1.5 text-xs"
+      className="flex shrink-0 flex-wrap items-center gap-x-2.5 gap-y-1 rounded border bg-card px-2 py-1 text-[11px]"
     >
       <button
         type="button"
         onClick={() => void refresh()}
         aria-disabled={isRefreshing}
-        className="inline-flex items-center gap-1.5 rounded border px-2 py-1 font-medium hover:bg-secondary focus-visible:outline-2 focus-visible:outline-offset-2 aria-disabled:opacity-60"
+        className="inline-flex h-7 items-center gap-1 rounded border px-2 font-medium hover:bg-secondary focus-visible:outline-2 focus-visible:outline-offset-2 aria-disabled:opacity-60"
       >
         <RefreshCw
           aria-hidden="true"
+          strokeWidth={1.75}
           className={cn(
-            "size-4",
+            "size-3.5",
             isRefreshing && "animate-spin motion-reduce:animate-none",
           )}
         />
         {isRefreshing ? "Menyegarkan…" : "Segarkan Alert"}
       </button>
 
-      <label className="flex items-center gap-2">
+      <label className="flex items-center gap-1.5">
+        <Timer className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
         <span className="text-muted-foreground">Pembaruan</span>
         <select
           value={intervalMs}
           onChange={(e) =>
             setIntervalMs(Number(e.target.value) as AlertAutoRefreshInterval)
           }
-          className="rounded border bg-background px-1.5 py-1"
+          className="h-7 rounded border bg-background px-1.5 text-[11px]"
         >
           {ALERT_REFRESH_INTERVALS.map((ms) => (
             <option key={ms} value={ms}>
@@ -112,25 +114,20 @@ export function AlertAutoRefreshControl() {
         </select>
       </label>
 
-      <div
-        role="status"
-        className="flex flex-col text-xs text-muted-foreground"
-      >
-        <span>
-          {describeAlertRefreshMode(mode, intervalMs)}
-          {mode === "polling_fallback" && connection === "disconnected"
-            ? " — hub terputus"
-            : ""}
-        </span>
-        <span>
-          {lastRefreshAt === null
-            ? "Pembaruan terakhir: belum ada"
-            : `Pembaruan terakhir: ${formatClock(lastRefreshAt)}`}
-          {mode === "polling_fallback" && next !== null
-            ? ` · berikutnya ${formatClock(next)}`
-            : ""}
-        </span>
-        {error && <span className="text-destructive">{error}</span>}
+      <div role="status" className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
+        <Radio className="size-3.5 shrink-0 text-success" strokeWidth={1.75} aria-hidden="true" />
+        {describeAlertRefreshMode(mode, intervalMs)}
+        {mode === "polling_fallback" && connection === "disconnected"
+          ? " — hub terputus"
+          : ""}
+        {" · "}
+        {lastRefreshAt === null
+          ? "Pembaruan terakhir: belum ada"
+          : `Pembaruan terakhir: ${formatClock(lastRefreshAt)}`}
+        {mode === "polling_fallback" && next !== null
+          ? ` · berikutnya ${formatClock(next)}`
+          : ""}
+        {error && <span className="text-destructive"> · {error}</span>}
       </div>
     </div>
   );

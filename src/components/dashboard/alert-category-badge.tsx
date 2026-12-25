@@ -38,7 +38,8 @@ export function AlertCategoryBadge({
       )}
     >
       <Icon
-        className={cn("shrink-0", size === "sm" ? "size-2.5" : "size-3")}
+        className={cn("shrink-0", size === "sm" ? "size-3" : "size-3.5")}
+        strokeWidth={1.75}
         aria-hidden="true"
       />
       <span>{short ? meta.shortLabel : meta.label}</span>

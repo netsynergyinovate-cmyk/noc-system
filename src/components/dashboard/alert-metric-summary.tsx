@@ -59,14 +59,14 @@ export function AlertMetricSummary({ active, resolved }: Props) {
         <div
           key={label}
           title={hint}
-          className="flex min-w-0 items-center gap-1 bg-card px-2 py-1.5 sm:gap-1.5 sm:px-2.5"
+          className="flex min-w-0 items-center gap-1 bg-card px-1.5 py-1 sm:gap-1 sm:px-2"
         >
-          <Icon className={`size-3.5 shrink-0 ${tone}`} strokeWidth={1.75} aria-hidden="true" />
-          <span className="min-w-0 text-[10px] leading-tight text-muted-foreground sm:text-[11px]">
+          <Icon className={`size-3 shrink-0 ${tone}`} strokeWidth={1.75} aria-hidden="true" />
+          <span className="min-w-0 text-[10px] leading-tight text-muted-foreground sm:text-[10.5px]">
             {label}
             <span className="hidden xl:inline"> · {hint}</span>
           </span>
-          <span className="ml-auto font-mono text-sm leading-none font-bold tabular-nums sm:text-base">
+          <span className="ml-auto font-mono text-[13px] leading-none font-bold tabular-nums sm:text-sm">
             {formatInteger(value)}
           </span>
         </div>

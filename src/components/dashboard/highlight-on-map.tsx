@@ -34,7 +34,7 @@ export function HighlightOnMap({
       className={
         compact
           ? "size-5 p-0 text-muted-foreground hover:text-foreground"
-          : "px-1 sm:px-2"
+          : "h-5 px-1.5 text-[11px]"
       }
     >
       <Link
@@ -42,7 +42,7 @@ export function HighlightOnMap({
         aria-label={`Sorot ${alert.location.name} di peta`}
         title="Sorot di peta"
       >
-        <MapPin className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+        <MapPin className="size-3" strokeWidth={1.75} aria-hidden="true" />
         {/* Grid riwayat ringan: ikon saja; label untuk pembaca layar,
             nama penuh tetap di aria-label/title. */}
         <span className={compact ? "sr-only" : "sm:hidden"}>Peta</span>

@@ -266,3 +266,39 @@
     background: var(--card);
   }
 }
+
+/* Lazy loading glossy halus (ACC pengguna 25 Des 2026): skeleton semua halaman.
+   Gelombang cahaya lebar, kontras rendah, 2,4 detik per sapuan, easing lembut.
+   Skeleton lama (animate-pulse + bg-muted) otomatis jadi glossy; titik status
+   berwarna tidak disentuh. Warna dari token aplikasi, tanpa gradasi ungu/biru. */
+@keyframes noc-glossy {
+  0% { background-position: 120% 0; }
+  100% { background-position: -120% 0; }
+}
+.noc-skeleton,
+[class*="animate-pulse"][class*="bg-muted"] {
+  background-color: var(--muted);
+  background-image: linear-gradient(100deg,
+    transparent 32%,
+    rgb(255 255 255 / 0.045) 42%,
+    rgb(255 255 255 / 0.10) 50%,
+    rgb(255 255 255 / 0.045) 58%,
+    transparent 68%);
+  background-size: 240% 100%;
+  background-repeat: no-repeat;
+  animation: noc-glossy 2.4s cubic-bezier(0.45, 0.05, 0.35, 0.95) infinite;
+  will-change: background-position;
+}
+:root:not(.dark) .noc-skeleton,
+:root:not(.dark) [class*="animate-pulse"][class*="bg-muted"] {
+  background-image: linear-gradient(100deg,
+    transparent 32%,
+    rgb(0 0 0 / 0.03) 42%,
+    rgb(0 0 0 / 0.07) 50%,
+    rgb(0 0 0 / 0.03) 58%,
+    transparent 68%);
+}
+@media (prefers-reduced-motion: reduce) {
+  .noc-skeleton,
+  [class*="animate-pulse"][class*="bg-muted"] { animation: none; }
+}

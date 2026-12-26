@@ -40,7 +40,7 @@ export function AnomalyBadge() {
       <span
         role="status"
         className={cn(
-          "inline-flex items-center rounded-full border px-3 py-1 text-xs font-medium text-muted-foreground",
+          "inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium text-muted-foreground",
           !disconnected && "animate-pulse motion-reduce:animate-none",
         )}
       >
@@ -60,7 +60,7 @@ export function AnomalyBadge() {
 
   return (
     <span role="status" className="inline-flex">
-      <Link
+      <Link prefetch={false}
         href="/app/alert"
         data-testid="anomaly-badge"
         data-tone={tone}
@@ -68,11 +68,11 @@ export function AnomalyBadge() {
         data-critical={critical}
         aria-label={`${text}. Buka daftar alert aktif`}
         className={cn(
-          "inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium whitespace-nowrap outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50",
+          "inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium whitespace-nowrap outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50",
           className,
         )}
       >
-        <Icon className="size-3.5" aria-hidden="true" />
+        <Icon className="size-3" aria-hidden="true" />
         {text}
         {disconnected && <span className="sr-only"> (koneksi terputus)</span>}
       </Link>

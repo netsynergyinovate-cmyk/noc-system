@@ -31,7 +31,7 @@ export function AppShell({
     <div className="flex h-dvh max-h-dvh w-full overflow-hidden">
       {/* overflow-y-auto: di layar pendek (mis. 1366x768) isi sidebar lebih tinggi
           dari layar; tanpa itu tombol Keluar terpotong dan tak terjangkau. */}
-      <aside className="hidden h-full min-h-0 w-60 shrink-0 flex-col gap-6 overflow-y-auto border-r bg-card px-4 py-5 lg:flex">
+      <aside className="hidden h-full min-h-0 w-52 shrink-0 flex-col gap-3 overflow-y-auto border-r bg-card px-2.5 py-3 lg:flex">
         <div className="flex flex-col gap-2">
           <NocBrand />
           <ConfigurationStatusBadge incomplete={locked} />
@@ -45,13 +45,13 @@ export function AppShell({
           </div>
 
           {/* Menu Profil Akun Minimalis */}
-          <div className="flex flex-col gap-2 rounded-xl border border-border/60 bg-muted/20 p-2.5">
+          <div className="flex flex-col gap-2 rounded-xl border border-border/60 bg-muted/20 p-2">
             <Link
               href="/app/pengaturan/akun"
               title="Buka Pengaturan Akun & Profil"
               className="group flex items-center gap-2.5 min-w-0 transition-opacity hover:opacity-85"
             >
-              <div className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary font-semibold text-xs border border-primary/20">
+              <div className="flex size-6 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary font-semibold text-xs border border-primary/20">
                 {user.email.slice(0, 2).toUpperCase()}
               </div>
               <div className="flex min-w-0 flex-1 flex-col">
@@ -89,7 +89,7 @@ export function AppShell({
         </div>
       </aside>
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <header className="flex min-w-0 shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1.5 border-b bg-card px-3 py-2 sm:px-4 sm:py-3 lg:hidden">
+        <header className="flex min-w-0 shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1.5 border-b bg-card px-2.5 py-1.5 sm:px-4 sm:py-2 lg:hidden">
           <div className="flex min-w-0 items-center gap-2">
             <NocBrand />
             <span className="font-mono text-[10px] text-muted-foreground/80 font-medium px-1.5 py-0.5 rounded border border-border/60 bg-muted/30">
@@ -121,7 +121,7 @@ export function AppShell({
         </header>
         <main
           id="main-content"
-          className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden px-3 py-2.5 sm:px-6 sm:py-5 lg:px-6 lg:py-6"
+          className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden px-2.5 py-2 sm:px-4 sm:py-3 lg:px-4 lg:py-3"
         >
           {children}
         </main>

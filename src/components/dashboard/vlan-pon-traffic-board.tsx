@@ -40,9 +40,6 @@ export function VlanPonTrafficBoard({
     data: VlanPonTrafficSummary;
   } | null>(null);
   const [range, setRange] = useState<TrafficRangeId>("live");
-  const [hoveredPointMap, setHoveredPointMap] = useState<
-    Record<string, { time: string; dl: number; ul: number } | null>
-  >({});
   const router = useDashboardStore((s) => s.telemetry?.routers[0]);
   const connection = useDashboardStore((s) => s.connection);
   const [nowSec, setNowSec] = useState(() => Math.floor(Date.now() / 1000));
@@ -158,16 +155,16 @@ export function VlanPonTrafficBoard({
   const items = data?.items ?? [];
 
   return (
-    <div className="mt-2.5 pt-2 border-t border-border">
+    <div className="mt-1.5 pt-1.5 border-t border-border">
       {/* HEADER SECTION: SINKRON DENGAN TEMA UTAMA DASHBOARD */}
-      <div className="flex flex-col gap-2 mb-2.5">
+      <div className="flex flex-col gap-1 mb-1.5">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           {/* Judul & Badge */}
           <div className="flex items-center gap-2">
-            <Layers className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+            <Layers className="w-2.5 h-2.5 text-emerald-500 shrink-0" />
             <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-xs sm:text-sm font-bold text-foreground">
-                Trafik VLAN per PON OLT (MikroTik Core CIARA)
+              <h2 className="text-[11px] sm:text-xs font-bold text-foreground">
+                Trafik Jalur
               </h2>
               {range === "live" &&
                 (isTrafficDown ? (
@@ -179,15 +176,7 @@ export function VlanPonTrafficBoard({
                     <span className="w-1.5 h-1.5 rounded-full bg-rose-400 animate-ping" />
                     {downLabel} ({secondsSinceLastSample}s)
                   </span>
-                ) : (
-                  <span className="flex items-center gap-1 px-1.5 py-0.2 rounded bg-emerald-950/60 border border-emerald-500/40 text-[9px] font-mono text-emerald-400 font-semibold">
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                    1 DTK
-                  </span>
-                ))}
-              <span className="px-1.5 py-0.5 rounded bg-muted border border-border text-[9px] font-mono text-muted-foreground">
-                VLAN 1101–1106
-              </span>
+                ) : null)}
             </div>
           </div>
 
@@ -198,19 +187,13 @@ export function VlanPonTrafficBoard({
         </div>
 
         {/* Baris Ringkasan Status */}
-        <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded bg-muted/40 border border-border text-[10px] font-mono">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-2 py-1 rounded bg-muted/40 border border-border text-[10px] font-mono">
           {isTrafficDown ? (
             <div className="flex items-center gap-1.5 text-rose-400 font-medium">
               <span className="w-2 h-2 rounded-full bg-rose-500 animate-ping shrink-0" />
               <span>Trafik terhenti: {downMessage}</span>
             </div>
-          ) : (
-            <p className="text-muted-foreground text-[10px]">
-              {range === "live"
-                ? "Laju unduh & unggah real-time per detik (MikroTik Core CIARA ↔ PON OLT HSGQ)"
-                : "Histori laju unduh & unggah antarmuka VLAN per port PON OLT HSGQ"}
-            </p>
-          )}
+          ) : null}
           <div className="flex items-center gap-2 text-muted-foreground">
             <span>
               Aktif:{" "}
@@ -228,7 +211,7 @@ export function VlanPonTrafficBoard({
             <span className="text-zinc-700">•</span>
             <span>
               Total DL:{" "}
-              <strong className="text-sky-400 font-bold font-mono">
+              <strong className="text-emerald-500 font-bold font-mono">
                 {(data?.totalDownloadMbps ?? 0).toFixed(1).replace(".", ",")}{" "}
                 Mbps
               </strong>
@@ -245,23 +228,22 @@ export function VlanPonTrafficBoard({
       </div>
 
       {/* GRID KARTU TRAFIK VLAN PER PON DENGAN PALET TENANG (SUBDUED) */}
-      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2">
+      <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2 xl:grid-cols-3">
         {!loading && items.length === 0 ? (
           <p className="col-span-full py-4 text-center font-mono text-[10px] text-muted-foreground">
             {range === "live"
-              ? "Belum ada VLAN PON (vlan1101…) terbaca dari router."
-              : "Belum ada histori VLAN PON untuk rentang ini."}
+              ? "Belum ada PON terbaca dari router."
+              : "Belum ada histori PON untuk rentang ini."}
           </p>
         ) : loading ? (
           Array.from({ length: 6 }).map((_, i) => (
             <div
               key={i}
-              className="min-h-[220px] rounded-lg bg-muted/40 border border-border p-2.5 flex flex-col justify-between"
+              className="rounded-lg bg-muted/40 border border-border p-1.5 flex flex-col justify-between"
               aria-label={`Memuat trafik PON${i + 1}`}
             >
               <div className="mb-2 flex items-center justify-between">
                 <span className="font-mono text-xs font-bold text-foreground">PON{i + 1}</span>
-                <span className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[9px] text-muted-foreground">vlan110{i + 1}</span>
               </div>
               <p className="mb-2 text-[11px] text-muted-foreground">Memuat data trafik PON{i + 1}…</p>
               <div className="h-4 bg-muted rounded w-1/3 mb-2 animate-pulse" />
@@ -272,7 +254,6 @@ export function VlanPonTrafficBoard({
         ) : (
           items.map((item) => {
             const isSelected = selectedVlanName === item.vlanName;
-            const inspected = hoveredPointMap[item.vlanName];
 
             return (
               <VlanPonCard
@@ -282,13 +263,6 @@ export function VlanPonTrafficBoard({
                 isSelected={isSelected}
                 isTrafficDown={isTrafficDown}
                 downLabel={downLabel}
-                inspectedPoint={inspected}
-                onInspectPoint={(pt) =>
-                  setHoveredPointMap((prev) => ({
-                    ...prev,
-                    [item.vlanName]: pt,
-                  }))
-                }
                 onClick={() => onSelectPon?.(item)}
               />
             );
@@ -305,10 +279,6 @@ interface VlanPonCardProps {
   isSelected?: boolean;
   isTrafficDown?: boolean;
   downLabel?: string;
-  inspectedPoint?: { time: string; dl: number; ul: number } | null;
-  onInspectPoint?: (
-    pt: { time: string; dl: number; ul: number } | null,
-  ) => void;
   onClick?: () => void;
 }
 
@@ -317,27 +287,25 @@ function VlanPonCard({
   isSelected,
   isTrafficDown = false,
   downLabel = "RTO",
-  inspectedPoint,
-  onInspectPoint,
   onClick,
 }: VlanPonCardProps) {
   const isOnline = !isTrafficDown && item.running && item.onuCount > 0;
-  const currentDl = inspectedPoint
-    ? inspectedPoint.dl
-    : item.currentDownloadMbps;
-  const currentUl = inspectedPoint ? inspectedPoint.ul : item.currentUploadMbps;
+  // Data hover tidak ditampilkan di card: angka selalu nilai sekarang,
+  // tanda titik+garis hover hanya di grafik.
+  const currentDl = item.currentDownloadMbps;
+  const currentUl = item.currentUploadMbps;
 
   return (
     <div
       onClick={onClick}
-      className={`rounded-lg border p-2.5 flex flex-col justify-between transition-all cursor-pointer relative overflow-hidden group ${
+      className={`rounded-lg border p-1.5 flex flex-col justify-between transition-all cursor-pointer relative overflow-hidden group ${
         isSelected
           ? "border-primary/60 bg-card ring-1 ring-primary/40 shadow-xs"
           : "border-border bg-card hover:border-border/80 hover:bg-muted/30"
       }`}
     >
       {/* HEADER CARD: PON, VLAN ID, STATUS & OLT ONU COUNT */}
-      <div className="flex items-center justify-between mb-2">
+      <div className="flex flex-wrap items-center justify-between gap-1 mb-2">
         <div className="flex items-center gap-1.5">
           {isTrafficDown ? (
             <span
@@ -352,16 +320,13 @@ function VlanPonCard({
           <span className="font-bold text-foreground text-xs font-mono tracking-tight">
             {item.ponName}
           </span>
-          <span className="px-1.5 py-0.5 rounded bg-muted border border-border text-[9px] font-mono text-muted-foreground">
-            {item.vlanName} ({item.vlanId})
-          </span>
           {isTrafficDown && (
             <span className="px-1.5 py-0.2 rounded bg-rose-950/80 border border-rose-500/50 text-[8.5px] font-mono text-rose-300 font-semibold animate-pulse">
               {downLabel}
             </span>
           )}
           {isSelected && (
-            <span className="px-1.5 py-0.5 rounded bg-sky-950/70 border border-sky-500/50 text-[8.5px] font-mono text-sky-400 font-semibold">
+            <span className="px-1.5 py-0.5 rounded bg-emerald-950/60 border border-emerald-500/50 text-[8.5px] font-mono text-emerald-500 font-semibold">
               Fokus
             </span>
           )}
@@ -380,38 +345,30 @@ function VlanPonCard({
       </div>
 
       {/* ANGKA KECEPATAN: SINKRON DENGAN STATSGRID & TRAFFICCHART (--chart-1: SKY BLUE, --chart-2: ORANGE) */}
-      <div className="grid grid-cols-2 gap-1.5 mb-2">
-        {/* Unduh */}
+      <div className="grid grid-cols-2 gap-1 mb-1">
+        {/* Download */}
         <div
-          className={`rounded p-1.5 border transition-all ${
-            inspectedPoint
-              ? "bg-sky-500/10 border-sky-500/50"
-              : "bg-muted/40 border-border"
-          }`}
+          className="rounded p-1 border bg-muted/40 border-border"
         >
           <div className="flex items-center justify-between text-[9px]">
             <span className="flex items-center gap-1.5 text-muted-foreground font-medium">
               <span
                 aria-hidden="true"
-                className={`w-3 border-t-[2.5px] border-solid rounded-full ${isTrafficDown ? "border-rose-400" : "border-sky-400"}`}
+                className={`w-3 border-t-[2.5px] border-solid rounded-full ${isTrafficDown ? "border-rose-400" : "border-emerald-500"}`}
               />
-              {inspectedPoint
-                ? "Unduh titik"
-                : isTrafficDown
-                  ? `Unduh (${downLabel})`
-                  : "Unduh sekarang"}
+              {isTrafficDown ? `Download (${downLabel})` : "Download"}
             </span>
             <span className="font-mono text-muted-foreground text-[8.5px]">
-              {inspectedPoint ? inspectedPoint.time : "WIB"}
+              WIB
             </span>
           </div>
-          <div className="mt-0.5 text-base font-bold text-foreground font-mono tabular-nums leading-tight">
+          <div className="mt-0.5 text-sm font-bold text-foreground font-mono tabular-nums leading-tight">
             {currentDl.toFixed(1).replace(".", ",")}{" "}
             <span className="text-[10px] text-muted-foreground font-normal">
               Mbps
             </span>
           </div>
-          <div className="flex items-center justify-between text-[8.5px] font-mono text-muted-foreground mt-1 pt-0.5 border-t border-border">
+          <div className="flex items-center justify-between gap-1 whitespace-nowrap text-[8px] font-mono text-muted-foreground mt-1 pt-0.5 border-t border-border">
             <span>
               Puncak:{" "}
               <strong className="text-foreground/90 font-mono">
@@ -427,13 +384,9 @@ function VlanPonCard({
           </div>
         </div>
 
-        {/* Unggah */}
+        {/* Upload */}
         <div
-          className={`rounded p-1.5 border transition-all ${
-            inspectedPoint
-              ? "bg-orange-500/10 border-orange-500/50"
-              : "bg-muted/40 border-border"
-          }`}
+          className="rounded p-1 border bg-muted/40 border-border"
         >
           <div className="flex items-center justify-between text-[9px]">
             <span className="flex items-center gap-1.5 text-muted-foreground font-medium">
@@ -441,23 +394,19 @@ function VlanPonCard({
                 aria-hidden="true"
                 className={`w-3 border-t-[2.5px] border-solid rounded-full ${isTrafficDown ? "border-rose-400" : "border-orange-400"}`}
               />
-              {inspectedPoint
-                ? "Unggah titik"
-                : isTrafficDown
-                  ? `Unggah (${downLabel})`
-                  : "Unggah sekarang"}
+              {isTrafficDown ? `Upload (${downLabel})` : "Upload"}
             </span>
             <span className="font-mono text-muted-foreground text-[8.5px]">
-              {inspectedPoint ? inspectedPoint.time : "WIB"}
+              WIB
             </span>
           </div>
-          <div className="mt-0.5 text-base font-bold text-foreground font-mono tabular-nums leading-tight">
+          <div className="mt-0.5 text-sm font-bold text-foreground font-mono tabular-nums leading-tight">
             {currentUl.toFixed(1).replace(".", ",")}{" "}
             <span className="text-[10px] text-muted-foreground font-normal">
               Mbps
             </span>
           </div>
-          <div className="flex items-center justify-between text-[8.5px] font-mono text-muted-foreground mt-1 pt-0.5 border-t border-border">
+          <div className="flex items-center justify-between gap-1 whitespace-nowrap text-[8px] font-mono text-muted-foreground mt-1 pt-0.5 border-t border-border">
             <span>
               Puncak:{" "}
               <strong className="text-foreground/90 font-mono">
@@ -475,8 +424,8 @@ function VlanPonCard({
       </div>
 
       {/* GRAFIK CANVAS AREA TRAFIK (BERSIH DENGAN BG #0c0e12 IDENTIK TRAFFICCHART) */}
-      <div className="relative w-full h-[110px] bg-muted/20 rounded border border-border overflow-hidden">
-        <VlanRichChart series={item.series} onInspect={onInspectPoint} />
+      <div className="relative w-full h-[56px] bg-muted/20 rounded border border-border overflow-hidden">
+        <VlanRichChart series={item.series} />
         {isTrafficDown && (
           <div className="absolute inset-0 bg-black/40 backdrop-blur-[1px] flex items-center justify-center pointer-events-none">
             <span className="px-2 py-0.5 rounded bg-rose-950/85 border border-rose-500/50 text-[8.5px] font-mono text-rose-300 font-semibold animate-pulse">
@@ -491,7 +440,7 @@ function VlanPonCard({
         <span className="truncate">
           {item.txTotalBytes + item.rxTotalBytes > 0
             ? `Total: DL ${formatBytes(item.txTotalBytes)} • UL ${formatBytes(item.rxTotalBytes)}`
-            : `${item.oltName || "OLT"} • ${item.series.length} titik`}
+            : `${item.oltName || "OLT"}`}
         </span>
         <span
           className={
@@ -509,10 +458,9 @@ function VlanPonCard({
 
 interface VlanRichChartProps {
   series: VlanPonTrafficItem["series"];
-  onInspect?: (pt: { time: string; dl: number; ul: number } | null) => void;
 }
 
-function VlanRichChart({ series, onInspect }: VlanRichChartProps) {
+function VlanRichChart({ series }: VlanRichChartProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const hoveredIdxRef = useRef<number | null>(null);
@@ -594,13 +542,13 @@ function VlanRichChart({ series, onInspect }: VlanRichChartProps) {
       ctx.fillText(labelText, x, padTop + plotH + 3);
     });
 
-    // 3. Area & Garis Unduh (Sky Blue / Cyan #38bdf8 - Sinkron dengan --chart-1)
+    // 3. Area & Garis Download (Hijau unduh #10b981 - Sinkron dengan --chart-1)
     ctx.beginPath();
     ctx.moveTo(getX(0), getY(series[0].downloadMbps));
     for (let i = 1; i < n; i++) {
       ctx.lineTo(getX(i), getY(series[i].downloadMbps));
     }
-    ctx.strokeStyle = "#38bdf8";
+    ctx.strokeStyle = "#10b981";
     ctx.lineWidth = 1.5;
     ctx.stroke();
 
@@ -614,7 +562,7 @@ function VlanRichChart({ series, onInspect }: VlanRichChartProps) {
     ctx.fillStyle = gradDl;
     ctx.fill();
 
-    // 4. Area & Garis Unggah (Orange #fb923c - Sinkron dengan --chart-2 uPlot)
+    // 4. Area & Garis Upload (Orange #fb923c - Sinkron dengan --chart-2 uPlot)
     ctx.beginPath();
     ctx.moveTo(getX(0), getY(series[0].uploadMbps));
     for (let i = 1; i < n; i++) {
@@ -643,26 +591,25 @@ function VlanRichChart({ series, onInspect }: VlanRichChartProps) {
 
       // Garis vertikal putus-putus
       ctx.save();
-      ctx.setLineDash([3, 3]);
-      ctx.strokeStyle = "#52525b";
-      ctx.lineWidth = 1;
+      ctx.setLineDash([4, 3]);
+      ctx.strokeStyle = "#d4d4d8";
+      ctx.lineWidth = 1.5;
       ctx.beginPath();
       ctx.moveTo(hX, padTop);
       ctx.lineTo(hX, padTop + plotH);
       ctx.stroke();
       ctx.restore();
 
-      // Lingkaran titik unduh
-      ctx.fillStyle = "#38bdf8";
-      ctx.beginPath();
-      ctx.arc(hX, hDlY, 2.5, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Lingkaran titik unggah
-      ctx.fillStyle = "#fb923c";
-      ctx.beginPath();
-      ctx.arc(hX, hUlY, 2.5, 0, Math.PI * 2);
-      ctx.fill();
+      // Titik penanda hover: lingkaran warna garis + ring putih, terlihat jelas.
+      for (const [y, color] of [[hDlY, "#10b981"], [hUlY, "#fb923c"]] as const) {
+        ctx.beginPath();
+        ctx.arc(hX, y, 4.5, 0, Math.PI * 2);
+        ctx.fillStyle = color;
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = "#fafafa";
+        ctx.stroke();
+      }
     }
   }, [series]);
 
@@ -680,21 +627,11 @@ function VlanRichChart({ series, onInspect }: VlanRichChartProps) {
     const idx = Math.round(ratio * (series.length - 1));
     hoveredIdxRef.current = idx;
     renderCanvas();
-
-    const point = series[idx];
-    if (point && onInspect) {
-      onInspect({
-        time: point.timeLabel,
-        dl: point.downloadMbps,
-        ul: point.uploadMbps,
-      });
-    }
   };
 
   const handleMouseLeave = () => {
     hoveredIdxRef.current = null;
     renderCanvas();
-    if (onInspect) onInspect(null);
   };
 
   return (
@@ -702,6 +639,8 @@ function VlanRichChart({ series, onInspect }: VlanRichChartProps) {
       ref={containerRef}
       onMouseMove={handleMouseMove}
       onMouseLeave={handleMouseLeave}
+      onPointerDown={handleMouseMove}
+      onPointerMove={handleMouseMove}
       className="relative w-full h-full cursor-crosshair"
     >
       <canvas ref={canvasRef} className="w-full h-full block" />

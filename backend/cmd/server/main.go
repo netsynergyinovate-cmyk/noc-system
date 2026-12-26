@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"os"
 	"os/signal"
 	"strconv"
@@ -127,7 +128,7 @@ func run() error {
 	// Telemetri dashboard (resource router, OLT, VLAN PON, latensi, optik, alert): dihitung
 	// di sini dan didorong ke browser lewat hub; browser tidak melakukan polling. Database
 	// dipasang di bawah bila ada.
-	telemetrySvc := telemetry.New(telemetry.Options{Source: manager, Logger: logger, Publish: publishTelemetry})
+	telemetrySvc := telemetry.New(telemetry.Options{Source: manager, Logger: logger, Publish: publishTelemetry, ExtraTargets: latencyEnvTargets()})
 
 	// Arsip traffic (histori). Koneksi dibuat saat dibutuhkan, jadi database yang
 	// belum siap tidak menghalangi backend naik; pemantauan real-time tidak
@@ -186,6 +187,7 @@ func run() error {
 			apiOptions.OntWeb = httpapi.NewOntWebAPI(pool, cfg.DeviceSecret, ontNets, logger)
 		}
 		apiOptions.History = archive.NewPGStore(pool)
+		apiOptions.DashboardPanels = store.NewDashboardPanelsStore(pool)
 		apiOptions.NetflowQuery = netflow.NewReader(pool)
 		apiOptions.Scanner = httpapi.NewScannerAPI(&scanner.Store{Pool: pool})
 		apiOptions.Torch = netflow.NewTorchRunner(pool, cfg.DeviceSecret, logger)
@@ -896,4 +898,49 @@ func serve(ctx context.Context, srv *http.Server, listener net.Listener, grace t
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), grace)
 	defer cancel()
 	return srv.Shutdown(shutdownCtx)
+}
+
+// latencyEnvTargets: target latensi dashboard dari env. GenieACS dari
+// GENIEACS_NBI_URL yang sudah ada; Server NOC/Backup/WA Gateway/Upstream
+// hanya bila env targetnya diisi (URL atau host:port), selain itu tidak
+// diukur dan dashboard menampilkan — jujur, bukan angka karangan.
+func latencyEnvTargets() []telemetry.Target {
+	var out []telemetry.Target
+	for _, e := range []struct{ name, env string }{
+		{"GenieACS", "GENIEACS_NBI_URL"},
+		{"Server NOC", "DASHBOARD_LATENCY_SERVER_NOC"},
+		{"Server Backup", "DASHBOARD_LATENCY_SERVER_BACKUP"},
+		{"WA Gateway", "DASHBOARD_LATENCY_WA_GATEWAY"},
+		{"Upstream", "DASHBOARD_LATENCY_UPSTREAM"},
+	} {
+		if addr, ok := latencyAddr(os.Getenv(e.env)); ok {
+			out = append(out, telemetry.Target{Name: e.name, Addr: addr})
+		}
+	}
+	return out
+}
+
+func latencyAddr(raw string) (string, bool) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "", false
+	}
+	if strings.Contains(raw, "://") {
+		u, err := url.Parse(raw)
+		if err != nil || u.Hostname() == "" {
+			return "", false
+		}
+		port := u.Port()
+		if port == "" {
+			port = "80"
+			if u.Scheme == "https" {
+				port = "443"
+			}
+		}
+		return net.JoinHostPort(u.Hostname(), port), true
+	}
+	if _, _, err := net.SplitHostPort(raw); err == nil {
+		return raw, true
+	}
+	return net.JoinHostPort(raw, "443"), true
 }

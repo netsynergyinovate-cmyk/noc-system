@@ -547,7 +547,6 @@ services:
       BILLING_USERNAME: ${BILLING_USERNAME:-}
       BILLING_PASSWORD: ${BILLING_PASSWORD:-}
       BILLING_MODE: ${BILLING_MODE:-}
-      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:-noc-system-secure-auth-secret-32-chars}
       # Batch 33: bawaan sama efektif app di file ini
       # agar wsUrl/apiUrl tiket Go identik legacy;
       # nilai .env menang dua sisi (Q6).

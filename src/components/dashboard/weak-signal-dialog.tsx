@@ -40,10 +40,10 @@ export function WeakSignalDialog({
     () =>
       customers
         .filter((c) => getCustomerHealth(c) === "warning")
-        .sort((a, b) => a.opticalPowerDbm - b.opticalPowerDbm),
+        .sort((a, b) => (a.opticalPowerDbm ?? 0) - (b.opticalPowerDbm ?? 0)),
     [customers],
   );
-  const critical = weak.filter((c) => c.opticalPowerDbm < CRITICAL_DBM).length;
+  const critical = weak.filter((c) => c.opticalPowerDbm !== null && c.opticalPowerDbm < CRITICAL_DBM).length;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -70,7 +70,7 @@ export function WeakSignalDialog({
             <li className="text-muted-foreground">Tidak ada.</li>
           ) : (
             weak.map((c) => {
-              const isCritical = c.opticalPowerDbm < CRITICAL_DBM;
+              const isCritical = c.opticalPowerDbm !== null && c.opticalPowerDbm < CRITICAL_DBM;
               const l = live?.[c.id];
               const hasOnu = l?.ponIndex != null && l?.onuIndex != null;
               return (
@@ -100,7 +100,7 @@ export function WeakSignalDialog({
                     </div>
                     <div className="shrink-0 text-right">
                       <div className="font-mono text-[12px] font-bold">
-                        {c.opticalPowerDbm.toFixed(1)} dBm
+                        {c.opticalPowerDbm !== null ? `${c.opticalPowerDbm.toFixed(1)} dBm` : "—"}
                       </div>
                       <span
                         className={`rounded border px-1 text-[9px] ${

@@ -177,9 +177,9 @@ export function AppNav({
                     <button
                       type="button"
                       onClick={onClick}
-                      className="flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-[13px] font-medium whitespace-nowrap text-primary hover:bg-primary/10 sm:px-3 sm:text-sm cursor-pointer"
+                      className="flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium whitespace-nowrap text-primary hover:bg-primary/10 sm:px-2.5 sm:text-[12px] cursor-pointer"
                     >
-                      <Icon className="size-4" aria-hidden="true" />
+                      <Icon className="size-3" aria-hidden="true" />
                       {label}
                     </button>
                   </li>
@@ -191,9 +191,9 @@ export function AppNav({
                   <li key={label} className="shrink-0">
                     <span
                       aria-disabled="true"
-                      className="flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-[13px] font-medium whitespace-nowrap text-muted-foreground sm:px-3 sm:text-sm"
+                      className="flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium whitespace-nowrap text-muted-foreground sm:px-2.5 sm:text-[12px]"
                     >
-                      <Icon className="size-4" aria-hidden="true" />
+                      <Icon className="size-3" aria-hidden="true" />
                       {label}
                       <span className="rounded-full border px-2 py-0.5 text-[10px] leading-4">
                         Terkunci
@@ -202,20 +202,20 @@ export function AppNav({
                   </li>
                 ) : (
                   <li key={label} className="shrink-0">
-                    <Link
+                    <Link prefetch={false}
                       href={href}
                       aria-current={
                         isCurrent(pathname, href) ? "page" : undefined
                       }
                       aria-describedby={alerts ? alertsId : undefined}
                       className={cn(
-                        "flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-[13px] font-medium whitespace-nowrap sm:px-3 sm:text-sm",
+                        "flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium whitespace-nowrap sm:px-2.5 sm:text-[12px]",
                         isCurrent(pathname, href)
                           ? "bg-secondary"
                           : "text-muted-foreground hover:text-foreground",
                       )}
                     >
-                      <Icon className="size-4" aria-hidden="true" />
+                      <Icon className="size-3" aria-hidden="true" />
                       {label}
                       {alerts && <AlertCountBadge />}
                     </Link>
@@ -235,11 +235,11 @@ export function AppNav({
     <nav aria-label="Menu utama" className="flex-1 space-y-3">
       {/* Item Utama: Dashboard */}
       <div className="space-y-1">
-        <Link
+        <Link prefetch={false}
           href="/app"
           aria-current={isDashboardActive ? "page" : undefined}
           className={cn(
-            "group relative flex items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium transition-all duration-150",
+            "group relative flex items-center gap-2 rounded-lg px-2 py-1.5 text-[12px] font-medium transition-all duration-150",
             isDashboardActive
               ? "bg-primary/10 text-primary font-semibold shadow-xs dark:bg-primary/15 dark:text-primary"
               : "text-muted-foreground hover:bg-secondary/60 hover:text-foreground",
@@ -247,7 +247,7 @@ export function AppNav({
         >
           <LayoutDashboard
             className={cn(
-              "size-4 shrink-0 transition-transform duration-150 group-hover:scale-105",
+              "size-3 shrink-0 transition-transform duration-150 group-hover:scale-105",
               isDashboardActive
                 ? "text-primary"
                 : "text-muted-foreground group-hover:text-foreground",
@@ -275,18 +275,18 @@ export function AppNav({
                 onClick={() => toggleCategory(category.title)}
                 aria-expanded={isOpen}
                 className={cn(
-                  "group flex w-full items-center justify-between rounded-xl px-3 py-2 text-sm font-medium transition-all duration-150 cursor-pointer",
+                  "group flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-[12px] font-medium transition-all duration-150 cursor-pointer",
                   hasActiveItem
                     ? "text-foreground font-semibold"
                     : "text-muted-foreground hover:bg-secondary/40 hover:text-foreground",
                 )}
               >
-                <div className="flex items-center gap-3">
+                <div className="flex items-center gap-2">
                   <CategoryIcon
                     className={cn(
-                      "size-4 shrink-0 transition-colors",
+                      "size-3 shrink-0 transition-colors",
                       hasActiveItem
-                        ? "text-blue-500 dark:text-blue-400"
+                        ? "text-emerald-500 dark:text-emerald-400"
                         : "text-muted-foreground group-hover:text-foreground",
                     )}
                     aria-hidden="true"
@@ -295,7 +295,7 @@ export function AppNav({
                 </div>
                 <ChevronRight
                   className={cn(
-                    "size-3.5 text-muted-foreground/60 transition-transform duration-200",
+                    "size-3 text-muted-foreground/60 transition-transform duration-200",
                     isOpen ? "rotate-90 text-foreground" : "rotate-0",
                   )}
                   aria-hidden="true"
@@ -317,7 +317,7 @@ export function AppNav({
                               >
                                 <div className="flex items-center gap-2.5 truncate">
                                   <Icon
-                                    className="size-3.5 shrink-0 text-primary"
+                                    className="size-3 shrink-0 text-primary"
                                     aria-hidden="true"
                                   />
                                   <span className="truncate">{label}</span>
@@ -336,7 +336,7 @@ export function AppNav({
                           <li key={label} className="shrink-0">
                             {href && !isItemLocked ? (
                               <>
-                                <Link
+                                <Link prefetch={false}
                                   href={href}
                                   aria-current={
                                     isItemActive ? "page" : undefined
@@ -345,7 +345,7 @@ export function AppNav({
                                     alerts ? alertsId : undefined
                                   }
                                   className={cn(
-                                    "flex items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors",
+                                    "flex items-center gap-2 rounded-lg px-2 py-1 text-xs font-medium transition-colors",
                                     isItemActive
                                       ? "bg-primary/10 text-primary font-semibold shadow-2xs dark:bg-primary/15 dark:text-primary"
                                       : "text-muted-foreground hover:bg-secondary/60 hover:text-foreground",
@@ -353,7 +353,7 @@ export function AppNav({
                                 >
                                   <Icon
                                     className={cn(
-                                      "size-3.5 shrink-0",
+                                      "size-3 shrink-0",
                                       isItemActive
                                         ? "text-primary"
                                         : "text-muted-foreground/70",
@@ -372,10 +372,10 @@ export function AppNav({
                             ) : (
                               <span
                                 aria-disabled="true"
-                                className="flex items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-xs text-muted-foreground"
+                                className="flex items-center gap-2 rounded-lg px-2 py-1 text-xs text-muted-foreground"
                               >
                                 <Icon
-                                  className="size-3.5 shrink-0"
+                                  className="size-3 shrink-0"
                                   aria-hidden="true"
                                 />
                                 <span className="truncate">{label}</span>

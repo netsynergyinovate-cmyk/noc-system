@@ -69,20 +69,20 @@ export function SeriesStat({
   return (
     <section
       aria-label={`Traffic ${label.toLowerCase()}`}
-      className="flex items-center justify-between bg-muted/40 px-3 py-2 rounded border border-border"
+      className="flex min-w-0 flex-col items-stretch justify-between gap-0.5 overflow-hidden bg-muted/40 px-2 py-1 rounded border border-border min-[560px]:flex-row min-[560px]:items-center min-[560px]:gap-1.5"
     >
-      <div>
-        <h3 className="flex items-center gap-1.5 text-xs text-muted-foreground">
+      <div className="min-w-0">
+        <h3 className="flex items-center gap-1 whitespace-nowrap text-[11px] text-muted-foreground">
           <span
             aria-hidden="true"
-            className="w-4 border-t-[3px] border-solid rounded-full"
+            className="w-3 shrink-0 border-t-[3px] border-solid rounded-full sm:w-4"
             style={{ borderColor: swatchColor }}
           />
           {label}
           <span className="flex items-center gap-1 text-[10px]">
             <span className="text-muted-foreground">{latestLabel}</span>
             {labelSuffix && (
-              <span className="font-mono text-muted-foreground text-[9px]">
+              <span className="hidden font-mono text-muted-foreground text-[9px] min-[560px]:inline">
                 {labelSuffix}
               </span>
             )}
@@ -95,20 +95,20 @@ export function SeriesStat({
               ? "traffic-download-val"
               : "traffic-upload-val"
           }
-          className="mt-0.5 text-lg font-bold text-foreground tracking-tight tabular-nums font-mono"
+          className="mt-0.5 whitespace-nowrap text-sm font-bold leading-tight text-foreground tracking-tight tabular-nums font-mono"
         >
           {show(stats?.now)}
         </p>
       </div>
-      <dl className="text-right text-[11px] text-muted-foreground space-y-0.5 font-mono">
-        <div className="flex justify-end gap-1.5">
-          <dt>Puncak</dt>
+      <dl className="shrink-0 text-[9px] sm:text-[10px] text-muted-foreground space-y-0.5 font-mono min-[560px]:text-right">
+        <div className="flex justify-between gap-1 whitespace-nowrap min-[560px]:justify-end">
+          <dt>Peak</dt>
           <dd className="font-medium text-foreground tabular-nums">
             {show(stats?.peak)}
           </dd>
         </div>
-        <div className="flex justify-end gap-1.5">
-          <dt>Rata-rata</dt>
+        <div className="flex justify-between gap-1 whitespace-nowrap min-[560px]:justify-end">
+          <dt>Avg</dt>
           <dd className="font-medium text-foreground/90 tabular-nums">
             {show(stats?.average)}
           </dd>
@@ -142,19 +142,19 @@ export function StatsGrid({
   }
 
   return (
-    <div className="grid grid-cols-2 gap-2">
+    <div className="grid grid-cols-2 gap-1.5">
       <SeriesStat
-        label="Unduh"
+        label="Download"
         latestLabel={latestLabel}
-        labelSuffix={labelSuffix}
+        labelSuffix=""
         testId="download-now"
         swatchColor="var(--chart-1)"
         values={rx}
       />
       <SeriesStat
-        label="Unggah"
+        label="Upload"
         latestLabel={latestLabel}
-        labelSuffix={labelSuffix}
+        labelSuffix=""
         testId="upload-now"
         swatchColor="var(--chart-2)"
         values={tx}
@@ -167,7 +167,7 @@ export function StatsGrid({
 // membaca deret traffic langsung.
 export function LiveStats() {
   const { rx, tx, times } = useDashboardStore((state) => state.traffic);
-  return <StatsGrid rx={rx} tx={tx} times={times} latestLabel="sekarang" />;
+  return <StatsGrid rx={rx} tx={tx} times={times} latestLabel="" />;
 }
 
 export type HistoryState =

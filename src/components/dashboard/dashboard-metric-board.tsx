@@ -74,8 +74,8 @@ export function DashboardMetricBoard() {
     for (const c of customers) {
       if (c.isOnline) {
         onlineCount += 1;
-        if (c.opticalPowerDbm <= WEAK_OPTICAL_DBM) weakSignalCount += 1;
-        if (c.opticalPowerDbm < -28) criticalSignalCount += 1;
+        if (c.opticalPowerDbm !== null && c.opticalPowerDbm <= WEAK_OPTICAL_DBM) weakSignalCount += 1;
+        if (c.opticalPowerDbm !== null && c.opticalPowerDbm < -28) criticalSignalCount += 1;
       }
       if (c.billingStatus === "lunas") billingPaidCount += 1;
       else if (c.billingStatus === "isolir") billingIsolatedCount += 1;

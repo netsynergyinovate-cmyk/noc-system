@@ -105,7 +105,7 @@ export function NotificationBell() {
           }
           title={count > 0 ? summary : "Tidak ada notifikasi"}
           className={cn(
-            "relative inline-flex size-8 shrink-0 items-center justify-center rounded-full border bg-muted/20 transition-colors hover:bg-muted",
+            "relative inline-flex size-6 shrink-0 items-center justify-center rounded-full border bg-muted/20 transition-colors hover:bg-muted",
             count > 0
               ? "border-destructive/50 text-destructive"
               : "border-border/60 text-muted-foreground hover:text-foreground",
@@ -115,18 +115,18 @@ export function NotificationBell() {
             <BellRing
               key={signature}
               aria-hidden="true"
-              className="size-4 origin-top motion-safe:animate-[noc-bell-ring_0.9s_ease-in-out_3]"
+              className="size-3 origin-top motion-safe:animate-[noc-bell-ring_0.9s_ease-in-out_3]"
             />
           ) : (
-            <Bell aria-hidden="true" className="size-4" />
+            <Bell aria-hidden="true" className="size-3" />
           )}
           {count > 0 && (
-            <span className="absolute -right-1 -top-1 flex size-4">
+            <span className="absolute -right-1 -top-1 flex size-3.5">
               <span
                 aria-hidden="true"
                 className="absolute inline-flex size-full rounded-full bg-destructive opacity-60 motion-safe:animate-ping"
               />
-              <span className="relative inline-flex size-4 items-center justify-center rounded-full bg-destructive text-[10px] font-semibold text-white">
+              <span className="relative inline-flex size-3.5 items-center justify-center rounded-full bg-destructive text-[10px] font-semibold text-white">
                 {count}
               </span>
             </span>

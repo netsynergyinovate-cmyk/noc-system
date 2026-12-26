@@ -22,7 +22,8 @@ export interface DashboardCustomer {
   longitude: number;
   billingStatus: BillingStatus;
   // Rx power ONU dalam dBm, makin negatif makin lemah.
-  opticalPowerDbm: number;
+  // null = belum terbaca (wire Go mengirim null), bukan 0/lemah.
+  opticalPowerDbm: number | null;
   isOnline: boolean;
   isLos?: boolean;
   // Paket langganan (Mbps) dari profil layanan pelanggan.
@@ -59,6 +60,9 @@ export interface TrafficPoint {
 export interface StatusChange {
   customerId: string;
   isOnline: boolean;
+  // Rx terbaru dari backend Go; null = tidak terbaca. Kunci bisa absen
+  // pada pesan lama: absen berarti tidak berubah, null berarti kosong.
+  opticalPowerDbm?: number | null;
 }
 
 // Status tagihan satu pelanggan yang berganti setelah sinkron billing selesai.

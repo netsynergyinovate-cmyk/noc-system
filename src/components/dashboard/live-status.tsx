@@ -26,12 +26,12 @@ export function LiveStatus() {
 
   return (
     <div
-      className="inline-flex items-center gap-1.5 rounded-full border border-border/60 bg-muted/20 px-3 py-1 text-xs text-muted-foreground whitespace-nowrap backdrop-blur-xs"
+      className="inline-flex items-center gap-1 rounded-full border border-border/60 bg-muted/20 px-2 py-0.5 text-[11px] text-muted-foreground whitespace-nowrap backdrop-blur-xs"
       role="status"
       aria-live="polite"
     >
       <span
-        className={cn("size-2 shrink-0 rounded-full", view.dot)}
+        className={cn("size-1.5 shrink-0 rounded-full", view.dot)}
         aria-hidden="true"
       />
       <span className="font-medium text-foreground">{view.label}</span>

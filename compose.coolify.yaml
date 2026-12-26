@@ -471,6 +471,8 @@ services:
       # kosong (nilai app tidak disalin); token QR/
       # verifyUrl Go cocok hanya bila nilai efektif
       # app=backend sama, ori beda backup (Q2).
+      # Duplikat wajib di bawah dihapus 26 Des 2026:
+      # definisi kedua menimpa whitelist kosong ini.
       BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:-}
       # Alias demo/live yang sama dengan app (resolusi env.ts).
       DATA_MODE: ${DATA_MODE:-nyata}
@@ -487,6 +489,12 @@ services:
       BETTER_AUTH_URL: ${BETTER_AUTH_URL:-}
       # Fitur CPE di backend Go membaca GenieACS lewat NBI (antar-kontainer).
       GENIEACS_NBI_URL: http://genieacs:7557
+      # Latensi dashboard: target opsional (URL/host:port). Kosong =
+      # tidak diukur, dashboard menampilkan — (bukan angka karangan).
+      DASHBOARD_LATENCY_SERVER_NOC: ${DASHBOARD_LATENCY_SERVER_NOC:-}
+      DASHBOARD_LATENCY_SERVER_BACKUP: ${DASHBOARD_LATENCY_SERVER_BACKUP:-}
+      DASHBOARD_LATENCY_WA_GATEWAY: ${DASHBOARD_LATENCY_WA_GATEWAY:-}
+      DASHBOARD_LATENCY_UPSTREAM: ${DASHBOARD_LATENCY_UPSTREAM:-}
       # Batch 8 map/peta: env yang sama ke app+backend agar
       # config/tile/GenieACS Go identik legacy; kosong = bawaan
       # legacy. URL tile dapat memuat kunci: jangan dicatat log.
@@ -539,7 +547,6 @@ services:
       BILLING_USERNAME: ${BILLING_USERNAME:-}
       BILLING_PASSWORD: ${BILLING_PASSWORD:-}
       BILLING_MODE: ${BILLING_MODE:-}
-      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?Wajib isi BETTER_AUTH_SECRET min 32 karakter}
       # Batch 33: bawaan sama efektif app di file ini
       # agar wsUrl/apiUrl tiket Go identik legacy;
       # nilai .env menang dua sisi (Q6).

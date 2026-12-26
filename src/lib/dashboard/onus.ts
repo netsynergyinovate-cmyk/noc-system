@@ -145,7 +145,7 @@ const round1 = (n: number) => Math.round(n * 10) / 10;
 export function getCustomerOpticalInfo(customer: {
   id: string;
   pppoeUsername: string;
-  opticalPowerDbm: number;
+  opticalPowerDbm: number | null;
   isOnline: boolean;
 }): CustomerOpticalInfo {
   const onu = mockOnus.find(
@@ -174,7 +174,7 @@ export function getCustomerOpticalInfo(customer: {
   const h = hashString(customer.id || customer.pppoeUsername);
   const olt = OLTS[h % 2];
   const tx = round1(2.2 + (h % 5) * 0.1); // ~2.2..2.6
-  const rx = isOnline ? round1(customer.opticalPowerDbm) : null;
+  const rx = isOnline && customer.opticalPowerDbm !== null ? round1(customer.opticalPowerDbm) : null;
   return {
     rxPowerDbm: rx,
     txPowerDbm: tx,

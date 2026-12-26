@@ -240,6 +240,9 @@ function tooltipPlugin(
   noteColor: string,
   onInspect?: (point: InspectedTrafficPoint | null) => void,
   live = false,
+  // true: data hover tidak ditampilkan di card (kotak info disembunyikan),
+  // tanda titik+garis kursor di grafik tetap.
+  hideHoverData = false,
 ): uPlot.Plugin {
   let tip: HTMLDivElement;
   const lines = (["time", "rx", "tx", "incident", "note"] as const).map(() =>
@@ -311,6 +314,11 @@ function tooltipPlugin(
         const r = rx[idx] ?? 0;
         const x = tx[idx] ?? 0;
 
+        if (hideHoverData) {
+          tip.hidden = true;
+          onInspect?.({ time: t, rx: r, tx: x, note: null });
+          return;
+        }
         lines[0].textContent = `${timeFormat.format(new Date(t * 1000))} WIB`;
         lines[1].textContent = `Unduh ${mbpsFormat.format(r)} Mbps`;
         lines[2].textContent = `Unggah ${mbpsFormat.format(x)} Mbps`;
@@ -367,6 +375,8 @@ export function TrafficChart({
   followLive = true,
   label,
   lineOnly = false,
+  compact = false,
+  hideHoverData = false,
 }: {
   rangeId: TrafficRangeId;
   history?: HistoryWindow;
@@ -379,6 +389,10 @@ export function TrafficChart({
   label?: string;
   // true: garis saja tanpa area menggunung (NetFlow).
   lineOnly?: boolean;
+  // true: grafik dashboard ringkas, tinggi minimum lebih kecil.
+  compact?: boolean;
+  // true: tanpa data hover di card, tanda titik grafik tetap.
+  hideHoverData?: boolean;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<uPlot | null>(null);
@@ -476,6 +490,7 @@ export function TrafficChart({
               token("--warning"),
               (p) => onInspectRef.current?.(p),
               !history,
+              hideHoverData,
             ),
             ...(history
               ? []
@@ -715,7 +730,7 @@ export function TrafficChart({
     <div
       role="img"
       aria-label={`Grafik traffic unduh dan unggah, ${label ?? getRange(rangeId).label} terakhir`}
-      className="relative min-h-64 w-full flex-1"
+      className={compact ? "relative min-h-[124px] w-full flex-1 sm:min-h-[140px]" : "relative min-h-64 w-full flex-1"}
     >
       <div ref={containerRef} className="traffic-chart absolute inset-0" />
     </div>

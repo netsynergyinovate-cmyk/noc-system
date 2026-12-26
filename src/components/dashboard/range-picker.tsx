@@ -27,7 +27,7 @@ export function RangePicker({
             aria-pressed={active}
             onClick={() => onChange(range.id)}
             className={cn(
-              "rounded-md px-3 py-1 text-xs font-medium transition-colors outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50",
+              "rounded-md px-2 py-0.5 text-[11px] font-medium transition-colors outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50",
               active
                 ? "bg-card text-foreground shadow-sm"
                 : "text-muted-foreground hover:text-foreground",

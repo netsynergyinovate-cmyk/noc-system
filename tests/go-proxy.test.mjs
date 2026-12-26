@@ -1297,9 +1297,9 @@ test("route Batch 13 export/reports/v1 + config/status: wrapper alias path sendi
     for (const name of parity)
       assert.equal(
         src.match(new RegExp(`^\\s+${name}:`, "gm")).length,
-        // Batch 28: BETTER_AUTH_SECRET kini app+migrator+
-        // backend whitelist kosong (3), sisanya tetap 2.
-        name === "BETTER_AUTH_SECRET" ? 3 : 2,
+        // BETTER_AUTH_SECRET: app + backend whitelist kosong
+        // tepat 2 (duplikat backend dihapus 26 Des 2026).
+        2,
         `${compose} ${name}`,
       );
     assert.equal(src.match(/^\s+OSRM_BASE_URL:/gm).length, 2, compose);

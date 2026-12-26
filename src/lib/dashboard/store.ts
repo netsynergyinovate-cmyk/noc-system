@@ -152,6 +152,11 @@ export const useDashboardStore = create<DashboardState>()((set, get) => ({
             change.isOnline,
           ]),
         );
+        const optical = new Map(
+          delta.statusChanges
+            .filter((change) => "opticalPowerDbm" in change)
+            .map((change) => [change.customerId, change.opticalPowerDbm ?? null]),
+        );
         const billing = new Map(
           billingChanges.map((change) => [change.customerId, change.status]),
         );
@@ -162,16 +167,21 @@ export const useDashboardStore = create<DashboardState>()((set, get) => ({
         const next = state.customers.map((customer) => {
           const isOnline = online.get(customer.id);
           const billingStatus = billing.get(customer.id);
+          const opticalPowerDbm = optical.get(customer.id);
+          const opticalDiffers =
+            optical.has(customer.id) &&
+            opticalPowerDbm !== customer.opticalPowerDbm;
           const onlineDiffers =
             isOnline !== undefined && isOnline !== customer.isOnline;
           const billingDiffers =
             billingStatus !== undefined &&
             billingStatus !== customer.billingStatus;
-          if (!onlineDiffers && !billingDiffers) return customer;
+          if (!onlineDiffers && !billingDiffers && !opticalDiffers) return customer;
           changed = true;
           return {
             ...customer,
             ...(onlineDiffers ? { isOnline } : {}),
+            ...(opticalDiffers ? { opticalPowerDbm } : {}),
             ...(billingDiffers ? { billingStatus } : {}),
           };
         });

@@ -14,6 +14,6 @@ export function getCustomerHealth(
   customer: Pick<DashboardCustomer, "isOnline" | "opticalPowerDbm">,
 ): CustomerHealth {
   if (!customer.isOnline) return "critical";
-  if (customer.opticalPowerDbm <= WEAK_OPTICAL_DBM) return "warning";
+  if (customer.opticalPowerDbm !== null && customer.opticalPowerDbm <= WEAK_OPTICAL_DBM) return "warning";
   return "ok";
 }

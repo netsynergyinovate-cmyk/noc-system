@@ -62,6 +62,10 @@ type Options struct {
 	// PublicTargets: pembanding di luar jaringan sendiri. Nil memakai DNS Cloudflare
 	// dan Google; slice kosong (non-nil) mematikannya.
 	PublicTargets []Target
+	// ExtraTargets: target latensi tambahan dari env (GenieACS, Server NOC,
+	// Server Backup, WA Gateway, Upstream). Hanya yang env-nya diisi yang
+	// masuk; yang tidak diisi tidak diukur dan frontend menampilkan —.
+	ExtraTargets []Target
 }
 
 // Target adalah alamat yang diukur latensinya.
@@ -460,6 +464,7 @@ func (s *Service) targets() []Target {
 		out = append(out, Target{Name: name, Addr: addr})
 	}
 	s.mu.Unlock()
+	out = append(out, s.opts.ExtraTargets...)
 	return append(out, s.opts.PublicTargets...)
 }
 

@@ -128,6 +128,10 @@ type Options struct {
 	// WebSocket "telemetry"). Kosong berarti rute itu tidak terdaftar.
 	Telemetry TelemetrySource
 
+	// DashboardPanels melayani GET /api/v1/dashboard/panels (agregat BOT/WA/
+	// aktivitas/ping platform, cache 20 detik). Kosong = rute tidak terdaftar.
+	DashboardPanels DashboardPanelsSource
+
 	// Netflow melayani GET /api/v1/netflow/status dan /healthz/netflow bila diisi.
 	Netflow NetflowStatusSource
 	// NetflowQuery melayani agregasi dan data sesi NetFlow dari database bila diisi.
@@ -914,6 +918,9 @@ func NewHandler(opts Options) http.Handler {
 				}
 				writeJSON(w, http.StatusOK, dataResponse[wire.Telemetry]{Data: opts.Telemetry.Latest()})
 			}))
+		}
+		if opts.DashboardPanels != nil {
+			newDashboardPanelsAPI(opts.DashboardPanels).register(api)
 		}
 		if opts.NetflowQuery != nil {
 			api.Handle("/api/v1/netflow/summary", readOnly(func(w http.ResponseWriter, r *http.Request) {

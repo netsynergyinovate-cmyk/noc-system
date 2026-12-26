@@ -273,7 +273,11 @@ export function mapCentralData(
       snapToleranceM: 0,
       snappedAt: null,
       connectionStatus:
-        status === "terhubung" || status === "isolir" || status === "loss" || status === "lemah" || status === "offline"
+        status === "terhubung" ||
+        status === "isolir" ||
+        status === "loss" ||
+        status === "lemah" ||
+        status === "offline"
           ? status
           : toCustomer
             ? "unknown"
@@ -316,7 +320,11 @@ type MapParts = {
 const toConnection = (
   status: MapCustomer["status"] | undefined,
 ): CableSegment["connectionStatus"] =>
-  status === "terhubung" || status === "isolir" || status === "loss" || status === "lemah" || status === "offline"
+  status === "terhubung" ||
+  status === "isolir" ||
+  status === "loss" ||
+  status === "lemah" ||
+  status === "offline"
     ? status
     : "unknown";
 

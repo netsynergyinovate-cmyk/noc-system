@@ -35,7 +35,11 @@ function readLiveData(): uPlot.AlignedData {
 
 // Jam 24 format Indonesia (uPlot bawaannya AM/PM Inggris).
 const fmt = (options: Intl.DateTimeFormatOptions) =>
-  new Intl.DateTimeFormat("id-ID", { hour12: false, timeZone: "Asia/Jakarta", ...options });
+  new Intl.DateTimeFormat("id-ID", {
+    hour12: false,
+    timeZone: "Asia/Jakarta",
+    ...options,
+  });
 const secondsFormat = fmt({
   hour: "2-digit",
   minute: "2-digit",
@@ -730,7 +734,11 @@ export function TrafficChart({
     <div
       role="img"
       aria-label={`Grafik traffic unduh dan unggah, ${label ?? getRange(rangeId).label} terakhir`}
-      className={compact ? "relative min-h-[124px] w-full flex-1 sm:min-h-[140px]" : "relative min-h-64 w-full flex-1"}
+      className={
+        compact
+          ? "relative min-h-[124px] w-full flex-1 sm:min-h-[140px]"
+          : "relative min-h-64 w-full flex-1"
+      }
     >
       <div ref={containerRef} className="traffic-chart absolute inset-0" />
     </div>

@@ -82,7 +82,6 @@ export const VLAN_RANGE_SPECS: Record<
   "7d": { seconds: 7 * 24 * 3600, stepSeconds: 1800 },
 };
 
-
 // Cache pembacaan byte sebelumnya per VLAN untuk menghitung delta bandwidth secara presisi
 const vlanPrevCache = new Map<string, VlanPrevReading>();
 
@@ -486,7 +485,12 @@ export async function getVlanPonTraffic(
       });
     } else {
       const lastPoint = liveHistory[liveHistory.length - 1];
-      if (dlMbps !== null && ulMbps !== null && lastPoint && nowSec > lastPoint.timestamp) {
+      if (
+        dlMbps !== null &&
+        ulMbps !== null &&
+        lastPoint &&
+        nowSec > lastPoint.timestamp
+      ) {
         liveHistory.push({
           timestamp: nowSec,
           timeLabel: formatTimeLabel(nowSec, "live"),

@@ -103,17 +103,17 @@ type dbPart struct {
 type Service struct {
 	opts Options
 
-	pubMu    sync.Mutex // satu penyusun+penyiar sekali jalan: telemetri lama tidak menimpa yang baru
-	mu       sync.Mutex
-	vlans    map[string][]collector.VlanRate // routerID -> VLAN PON terakhir
-	vlanHist map[string][]wire.VlanSample    // routerID\x00nama -> titik terakhir (VlanHistoryPoints)
-	db       dbPart
-	oltHost  map[string]string // nama OLT -> alamat, bahan target latensi
-	vlanWrote map[string]int64 // nama VLAN -> epoch tulis sampel terakhir
+	pubMu        sync.Mutex // satu penyusun+penyiar sekali jalan: telemetri lama tidak menimpa yang baru
+	mu           sync.Mutex
+	vlans        map[string][]collector.VlanRate // routerID -> VLAN PON terakhir
+	vlanHist     map[string][]wire.VlanSample    // routerID\x00nama -> titik terakhir (VlanHistoryPoints)
+	db           dbPart
+	oltHost      map[string]string  // nama OLT -> alamat, bahan target latensi
+	vlanWrote    map[string]int64   // nama VLAN -> epoch tulis sampel terakhir
 	extraLatency []wire.LatencyItem // ONU agregat + WA Gateway heartbeat
-	latency  wire.Latency
-	latest   wire.Telemetry
-	last     []byte // JSON yang terakhir dipublikasikan
+	latency      wire.Latency
+	latest       wire.Telemetry
+	last         []byte // JSON yang terakhir dipublikasikan
 }
 
 // New membuat Service. Panggil Run agar data mulai dibaca.
@@ -171,8 +171,8 @@ func (s *Service) SetDB(db Querier) { s.opts.DB = db }
 // berubah. Dipanggil poller tiap detik; cocok sebagai PollerOptions.OnVlans.
 func (s *Service) SetVlans(routerID string, rates []collector.VlanRate) {
 	type sample struct {
-		name string
-		at   time.Time
+		name     string
+		at       time.Time
 		down, up float64
 	}
 	var samples []sample

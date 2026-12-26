@@ -51,9 +51,9 @@ type vlanItem struct {
 	avgUl     *float64
 	// rateReason: alasan laju null (kosong bila laju nyata ada).
 	rateReason string
-	rxTotal   float64
-	txTotal   float64
-	series    []vlanPoint
+	rxTotal    float64
+	txTotal    float64
+	series     []vlanPoint
 }
 
 type vlanTraffic struct {

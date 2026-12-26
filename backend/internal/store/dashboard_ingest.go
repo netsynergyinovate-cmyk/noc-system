@@ -14,34 +14,34 @@ import (
 // Tabel dibuat IF NOT EXISTS (pola scanner/netflow existing).
 
 type TelegramPanel struct {
-	TerkirimHariIni       *int     `json:"terkirimHariIni"`
-	Antre                 *int     `json:"antre"`
-	GagalHariIni          *int     `json:"gagalHariIni"`
-	AlertTerkirimHariIni  *int     `json:"alertTerkirimHariIni"`
-	PaymentTertahan       *int     `json:"paymentTertahan"`
-	OperatorMenerima      *int     `json:"operatorMenerima"`
-	SudahDibacaHariIni    *int     `json:"sudahDibacaHariIni"`
-	AlertTerakhirAt       *int64   `json:"alertTerakhirAt"`
-	RataKirimDetik        *float64 `json:"rataKirimDetik"`
-	Terhubung             bool     `json:"terhubung"`
-	SumberTerakhirAt      *int64   `json:"sumberTerakhirAt"`
+	TerkirimHariIni      *int     `json:"terkirimHariIni"`
+	Antre                *int     `json:"antre"`
+	GagalHariIni         *int     `json:"gagalHariIni"`
+	AlertTerkirimHariIni *int     `json:"alertTerkirimHariIni"`
+	PaymentTertahan      *int     `json:"paymentTertahan"`
+	OperatorMenerima     *int     `json:"operatorMenerima"`
+	SudahDibacaHariIni   *int     `json:"sudahDibacaHariIni"`
+	AlertTerakhirAt      *int64   `json:"alertTerakhirAt"`
+	RataKirimDetik       *float64 `json:"rataKirimDetik"`
+	Terhubung            bool     `json:"terhubung"`
+	SumberTerakhirAt     *int64   `json:"sumberTerakhirAt"`
 }
 
 type IngestEvent struct {
-	Kind       string     `json:"kind"` // operator_command|telegram|wa_read|heartbeat
-	ID         string     `json:"id"`
-	Source     string     `json:"source"`
-	OperatorID string     `json:"operatorId"`
-	Command    string     `json:"command"`
-	TelegramKind string   `json:"telegramKind"` // alert|payment|info
-	Status     string     `json:"status"`
-	PhoneHash  string     `json:"phoneHash"`
-	RttMs      *int       `json:"rttMs"`
-	At         *time.Time `json:"at"`
-	AnsweredAt *time.Time `json:"answeredAt"`
-	SentAt     *time.Time `json:"sentAt"`
-	ReadAt     *time.Time `json:"readAt"`
-	DurationMs *int       `json:"durationMs"`
+	Kind         string     `json:"kind"` // operator_command|telegram|wa_read|heartbeat
+	ID           string     `json:"id"`
+	Source       string     `json:"source"`
+	OperatorID   string     `json:"operatorId"`
+	Command      string     `json:"command"`
+	TelegramKind string     `json:"telegramKind"` // alert|payment|info
+	Status       string     `json:"status"`
+	PhoneHash    string     `json:"phoneHash"`
+	RttMs        *int       `json:"rttMs"`
+	At           *time.Time `json:"at"`
+	AnsweredAt   *time.Time `json:"answeredAt"`
+	SentAt       *time.Time `json:"sentAt"`
+	ReadAt       *time.Time `json:"readAt"`
+	DurationMs   *int       `json:"durationMs"`
 }
 
 var ingestDDL = []string{

@@ -31,16 +31,16 @@ type PanelBucket struct {
 }
 
 type BotPelangganPanel struct {
-	MasukHariIni        int           `json:"masukHariIni"`
-	DibalasHariIni      int           `json:"dibalasHariIni"`
-	DibalasAdminHariIni int           `json:"dibalasAdminHariIni"`
-	MenungguBalasan     int           `json:"menungguBalasan"`
-	ChatAktif15Menit    int           `json:"chatAktif15Menit"`
-	RataResponsDetik    *float64      `json:"rataResponsDetik"`
-	BalasanTerakhirAt   *int64        `json:"balasanTerakhirAt"`
+	MasukHariIni        int      `json:"masukHariIni"`
+	DibalasHariIni      int      `json:"dibalasHariIni"`
+	DibalasAdminHariIni int      `json:"dibalasAdminHariIni"`
+	MenungguBalasan     int      `json:"menungguBalasan"`
+	ChatAktif15Menit    int      `json:"chatAktif15Menit"`
+	RataResponsDetik    *float64 `json:"rataResponsDetik"`
+	BalasanTerakhirAt   *int64   `json:"balasanTerakhirAt"`
 	// GangguanHariIni: alert jaringan hari ini (tabel alerts nyata).
-	GangguanHariIni     *int          `json:"gangguanHariIni"`
-	Buckets24Jam        []PanelBucket `json:"buckets24Jam"`
+	GangguanHariIni *int          `json:"gangguanHariIni"`
+	Buckets24Jam    []PanelBucket `json:"buckets24Jam"`
 	// Buckets24Menit: 24 bucket 1 menit terakhir dari bot_sessions yang
 	// sama, untuk Grafik Chat per Menit (sama demo, bukan wave palsu).
 	Buckets24Menit []PanelBucket `json:"buckets24Menit"`
@@ -49,17 +49,17 @@ type BotPelangganPanel struct {
 type BotOperatorPanel struct {
 	// Perintah masuk/dijawab: sumbernya Hermes/gateway di VPS, belum
 	// terhubung ke backend ORI ini. Null = tampil —, bukan nol.
-	PerintahMasukHariIni   *int          `json:"perintahMasukHariIni"`
-	SudahDijawabHariIni    *int          `json:"sudahDijawabHariIni"`
-	RataResponsDetik       *float64      `json:"rataResponsDetik"`
-	AlertDiteruskanHariIni int           `json:"alertDiteruskanHariIni"`
-	AlertGagalHariIni      int           `json:"alertGagalHariIni"`
-	AlertAntre             int           `json:"alertAntre"`
-	OperatorAktif          int           `json:"operatorAktif"`
-	AlertTerakhirAt        *int64        `json:"alertTerakhirAt"`
+	PerintahMasukHariIni   *int     `json:"perintahMasukHariIni"`
+	SudahDijawabHariIni    *int     `json:"sudahDijawabHariIni"`
+	RataResponsDetik       *float64 `json:"rataResponsDetik"`
+	AlertDiteruskanHariIni int      `json:"alertDiteruskanHariIni"`
+	AlertGagalHariIni      int      `json:"alertGagalHariIni"`
+	AlertAntre             int      `json:"alertAntre"`
+	OperatorAktif          int      `json:"operatorAktif"`
+	AlertTerakhirAt        *int64   `json:"alertTerakhirAt"`
 	// SumberTerhubung: log perintah Hermes/gateway sudah masuk ingest.
-	SumberTerhubung        bool          `json:"sumberTerhubung"`
-	Buckets12Jam           []PanelBucket `json:"buckets12Jam"`
+	SumberTerhubung bool          `json:"sumberTerhubung"`
+	Buckets12Jam    []PanelBucket `json:"buckets12Jam"`
 }
 
 type WhatsappPanel struct {
@@ -75,10 +75,10 @@ type WhatsappPanel struct {
 	RataKirimDetik            *float64 `json:"rataKirimDetik"`
 	// DibacaHariIni dari wa_read_receipts (ingest gateway); null =
 	// belum ada sumber baca, tampil — bukan 0.
-	DibacaHariIni             *int     `json:"dibacaHariIni"`
-	GatewayTerhubung          bool     `json:"gatewayTerhubung"`
-	GatewayTerakhirAt         *int64   `json:"gatewayTerakhirAt"`
-	GatewayRttMs              *int     `json:"gatewayRttMs"`
+	DibacaHariIni     *int   `json:"dibacaHariIni"`
+	GatewayTerhubung  bool   `json:"gatewayTerhubung"`
+	GatewayTerakhirAt *int64 `json:"gatewayTerakhirAt"`
+	GatewayRttMs      *int   `json:"gatewayRttMs"`
 }
 
 type AktivitasTerbaru struct {
@@ -107,7 +107,7 @@ type DashboardPanelsData struct {
 	Whatsapp     WhatsappPanel     `json:"whatsapp"`
 	Aktivitas    AktivitasPanel    `json:"aktivitas"`
 	// Telegram null sampai log Telegram operator pertama masuk ingest.
-	Telegram     *TelegramPanel    `json:"telegram"`
+	Telegram *TelegramPanel `json:"telegram"`
 	// SectionErrors: bagian yang gagal dibaca (panel lain tetap
 	// dikirim); frontend menampilkan — + alasan per bagian.
 	SectionErrors map[string]string `json:"sectionErrors,omitempty"`

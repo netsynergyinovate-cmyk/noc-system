@@ -4,7 +4,8 @@ export interface MapCustomer {
   customerNumber: string;
   address: string;
   region: string;
-  status: "terhubung" | "isolir" | "loss" | "lemah" | "offline" | "unknown" | null;
+  status:
+    "terhubung" | "isolir" | "loss" | "lemah" | "offline" | "unknown" | null;
   billingStatus: "lunas" | "menunggak" | "isolir" | "aktif" | "unknown" | null;
   latitude: number | null;
   longitude: number | null;
@@ -209,7 +210,8 @@ export interface CableSegment {
   snapProvider: string;
   snapToleranceM: number;
   snappedAt: string | null;
-  connectionStatus?: "terhubung" | "isolir" | "loss" | "lemah" | "offline" | "unknown" | null;
+  connectionStatus?:
+    "terhubung" | "isolir" | "loss" | "lemah" | "offline" | "unknown" | null;
   samples?: CableSegmentSample[];
 }
 

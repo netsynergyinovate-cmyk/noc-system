@@ -61,9 +61,7 @@ export function buildLiveVlanSummary(
     const dl = series.map((p) => p.downloadMbps);
     const ul = series.map((p) => p.uploadMbps);
     const avg = (values: number[]) =>
-      values.length
-        ? values.reduce((a, b) => a + b, 0) / values.length
-        : null;
+      values.length ? values.reduce((a, b) => a + b, 0) / values.length : null;
     // Laju null dari backend = belum terhitung: tampil — + alasan,
     // bukan 0,0 (27 Des 2026). Titik lama di buffer tidak dipakai
     // sebagai angka sekarang bila sampel terbaru null/basi.

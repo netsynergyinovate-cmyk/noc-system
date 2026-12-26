@@ -110,8 +110,7 @@ export function VlanPonTrafficBoard({
           apply(useDashboardStore.getState().telemetry);
         })
         .catch(() => {
-          if (!cancelled && !seeded)
-            retryTimer = setTimeout(seed, 10_000);
+          if (!cancelled && !seeded) retryTimer = setTimeout(seed, 10_000);
         });
     };
     seed();
@@ -129,16 +128,22 @@ export function VlanPonTrafficBoard({
   useEffect(() => {
     let cancelled = false;
     const load = () => {
-      fetch("/api/traffic/vlans?range=live", { signal: AbortSignal.timeout(8000) })
+      fetch("/api/traffic/vlans?range=live", {
+        signal: AbortSignal.timeout(8000),
+      })
         .then((res) => (res.ok ? res.json() : null))
         .then((body: { ok?: boolean; data?: VlanPonTrafficSummary } | null) => {
-          if (!cancelled && body?.ok && body.data?.items?.length) setFallback(body.data);
+          if (!cancelled && body?.ok && body.data?.items?.length)
+            setFallback(body.data);
         })
         .catch(() => {});
     };
     load();
     const timer = setInterval(load, 5000);
-    return () => { cancelled = true; clearInterval(timer); };
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
   }, []);
 
   useEffect(() => {
@@ -176,7 +181,9 @@ export function VlanPonTrafficBoard({
           : live?.items?.length
             ? live
             : fallback
-      : archive?.range === range ? archive.data : null;
+      : archive?.range === range
+        ? archive.data
+        : null;
   const loading = data === null;
   const handleRangeChange = (newRange: TrafficRangeId) => setRange(newRange);
 
@@ -274,9 +281,13 @@ export function VlanPonTrafficBoard({
               aria-label={`Memuat trafik PON${i + 1}`}
             >
               <div className="mb-2 flex items-center justify-between">
-                <span className="font-mono text-xs font-bold text-foreground">PON{i + 1}</span>
+                <span className="font-mono text-xs font-bold text-foreground">
+                  PON{i + 1}
+                </span>
               </div>
-              <p className="mb-2 text-[11px] text-muted-foreground">Memuat data trafik PON{i + 1}…</p>
+              <p className="mb-2 text-[11px] text-muted-foreground">
+                Memuat data trafik PON{i + 1}…
+              </p>
               <div className="h-4 bg-muted rounded w-1/3 mb-2 animate-pulse" />
               <div className="h-12 bg-muted rounded w-full mb-2" />
               <div className="h-28 bg-muted rounded w-full" />
@@ -378,9 +389,7 @@ function VlanPonCard({
       {/* ANGKA KECEPATAN: SINKRON DENGAN STATSGRID & TRAFFICCHART (--chart-1: SKY BLUE, --chart-2: ORANGE) */}
       <div className="grid grid-cols-2 gap-1 mb-1">
         {/* Download */}
-        <div
-          className="rounded p-1 border bg-muted/40 border-border"
-        >
+        <div className="rounded p-1 border bg-muted/40 border-border">
           <div className="flex items-center justify-between text-[9px]">
             <span className="flex items-center gap-1.5 text-muted-foreground font-medium">
               <span
@@ -409,22 +418,24 @@ function VlanPonCard({
             <span>
               Puncak:{" "}
               <strong className="text-foreground/90 font-mono">
-                {item.peakDownloadMbps !== null ? item.peakDownloadMbps.toFixed(1).replace(".", ",") : "—"}
+                {item.peakDownloadMbps !== null
+                  ? item.peakDownloadMbps.toFixed(1).replace(".", ",")
+                  : "—"}
               </strong>
             </span>
             <span>
               Rata:{" "}
               <strong className="text-muted-foreground font-mono">
-                {item.avgDownloadMbps !== null ? item.avgDownloadMbps.toFixed(1).replace(".", ",") : "—"}
+                {item.avgDownloadMbps !== null
+                  ? item.avgDownloadMbps.toFixed(1).replace(".", ",")
+                  : "—"}
               </strong>
             </span>
           </div>
         </div>
 
         {/* Upload */}
-        <div
-          className="rounded p-1 border bg-muted/40 border-border"
-        >
+        <div className="rounded p-1 border bg-muted/40 border-border">
           <div className="flex items-center justify-between text-[9px]">
             <span className="flex items-center gap-1.5 text-muted-foreground font-medium">
               <span
@@ -453,13 +464,17 @@ function VlanPonCard({
             <span>
               Puncak:{" "}
               <strong className="text-foreground/90 font-mono">
-                {item.peakUploadMbps !== null ? item.peakUploadMbps.toFixed(1).replace(".", ",") : "—"}
+                {item.peakUploadMbps !== null
+                  ? item.peakUploadMbps.toFixed(1).replace(".", ",")
+                  : "—"}
               </strong>
             </span>
             <span>
               Rata:{" "}
               <strong className="text-muted-foreground font-mono">
-                {item.avgUploadMbps !== null ? item.avgUploadMbps.toFixed(1).replace(".", ",") : "—"}
+                {item.avgUploadMbps !== null
+                  ? item.avgUploadMbps.toFixed(1).replace(".", ",")
+                  : "—"}
               </strong>
             </span>
           </div>
@@ -650,7 +665,10 @@ function VlanRichChart({ series }: VlanRichChartProps) {
       ctx.restore();
 
       // Titik penanda hover: lingkaran warna garis + ring putih, terlihat jelas.
-      for (const [y, color] of [[hDlY, "#10b981"], [hUlY, "#fb923c"]] as const) {
+      for (const [y, color] of [
+        [hDlY, "#10b981"],
+        [hUlY, "#fb923c"],
+      ] as const) {
         ctx.beginPath();
         ctx.arc(hX, y, 4.5, 0, Math.PI * 2);
         ctx.fillStyle = color;

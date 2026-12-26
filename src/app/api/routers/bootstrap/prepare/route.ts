@@ -7,6 +7,7 @@ import {
   outboundSourceIp,
   publicIp,
 } from "@/services/outbound-source-ip";
+import { goFlag, proxyGo } from "@/lib/go-proxy";
 
 export const runtime = "nodejs";
 
@@ -17,8 +18,13 @@ const bodySchema = z.object({
 
 // Tanpa nilai bawaan: port API diuji satu per satu (TCP), dan alamat server hanya kandidat sisi server.
 // Alamat yang dilihat router (NAT/PPPoE) bisa berbeda; itu baru terverifikasi setelah login berhasil.
-export const POST = (request: Request) =>
-  withApiPermission(request, { router: ["manage"] }, async () => {
+export const POST = (request: Request) => {
+  // Batch 21: flag menyala = Go Jalur A; gagal = 502
+  // eksplisit tanpa fallback legacy.
+  if (goFlag("router-bootstrap")) {
+    return proxyGo(request, "router-bootstrap", "/api/routers/bootstrap/prepare");
+  }
+  return withApiPermission(request, { router: ["manage"] }, async () => {
     const parsed = bodySchema.safeParse(await readJson(request));
     if (!parsed.success)
       throw new ApiError(422, "VALIDATION_ERROR", "Check the supplied fields.");
@@ -62,3 +68,4 @@ export const POST = (request: Request) =>
       },
     });
   });
+};

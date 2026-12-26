@@ -9,6 +9,9 @@ export const botInboundSchema = z
     text: z.string().max(4000),
     name: z.string().max(100).optional(),
     fromOwner: z.boolean().optional(),
+    // Batch 27: id pesan gateway opsional aditif (dedupe berflag GO_BOT_DEDUPE;
+    // flag mati = diterima lalu diabaikan, perilaku lama persis).
+    messageId: z.string().min(1).max(255).optional(),
   })
   .strict();
 

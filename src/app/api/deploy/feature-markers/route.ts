@@ -1,3 +1,4 @@
+import { goFlag, proxyGo } from "@/lib/go-proxy";
 import { NextRequest, NextResponse } from "next/server";
 import { withApiPermission } from "@/lib/api";
 import {
@@ -22,7 +23,11 @@ const CORS_HEADERS = {
     "Content-Type, Authorization, x-monitor-token",
 };
 
-export async function OPTIONS() {
+export async function OPTIONS(request: Request) {
+  // Batch 36: sisipan proxy per-method sebelum guard legacy;
+  // flag mati = legacy utuh, mutasi Batch 37 tidak ikut.
+  if (goFlag("deploy-monitor"))
+    return proxyGo(request, "deploy-monitor", "/api/deploy/feature-markers");
   return new NextResponse(null, { status: 204, headers: CORS_HEADERS });
 }
 
@@ -36,6 +41,10 @@ function verifyMonitorToken(request: NextRequest): boolean {
 }
 
 export async function GET(request: NextRequest) {
+  // Batch 36: sisipan proxy per-method sebelum guard legacy;
+  // flag mati = legacy utuh, mutasi Batch 37 tidak ikut.
+  if (goFlag("deploy-monitor"))
+    return proxyGo(request, "deploy-monitor", "/api/deploy/feature-markers", { forwardMonitorToken: true });
   // 1. Dukungan akses via Token Monitor (untuk remote proxy)
   if (verifyMonitorToken(request)) {
     const url = new URL(request.url);
@@ -128,6 +137,10 @@ export async function GET(request: NextRequest) {
 }
 
 export async function PATCH(request: NextRequest) {
+  // Batch 37: sisipan proxy per-method sebelum guard legacy;
+  // flag mati = legacy utuh, method lain tidak ikut.
+  if (goFlag("deploy-markers-write"))
+    return proxyGo(request, "deploy-markers-write", "/api/deploy/feature-markers", { forwardMonitorToken: true });
   // Mendukung akses via Monitor Token
   if (verifyMonitorToken(request)) {
     const { searchParams } = new URL(request.url);
@@ -204,6 +217,10 @@ export async function PATCH(request: NextRequest) {
 }
 
 export async function DELETE(request: NextRequest) {
+  // Batch 37: sisipan proxy per-method sebelum guard legacy;
+  // flag mati = legacy utuh, method lain tidak ikut.
+  if (goFlag("deploy-markers-write"))
+    return proxyGo(request, "deploy-markers-write", "/api/deploy/feature-markers", { forwardMonitorToken: true });
   if (verifyMonitorToken(request)) {
     const { searchParams } = new URL(request.url);
     const id = searchParams.get("id");

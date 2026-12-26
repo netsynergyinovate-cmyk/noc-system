@@ -58,9 +58,17 @@ export async function register() {
     }
 
     try {
-      const { startRunsnetSync } =
-        await import("@/services/runsnet-billing.service");
-      startRunsnetSync();
+      // Batch 25: flag runsnet-sync nyala = manual sync
+      // pindah Go; scheduler Next berhenti agar tidak
+      // dobel login akun bersama/tulis tabel sama.
+      // Sync terjadwal pengganti keputusan sebelum flag
+      // (Q3); rollback flag mati + restart app
+      // menghidupkan scheduler ini lagi.
+      if (process.env.GO_BILLING_RUNSNET_SYNC !== "1") {
+        const { startRunsnetSync } =
+          await import("@/services/runsnet-billing.service");
+        startRunsnetSync();
+      }
     } catch (err) {
       console.error("Gagal memulai sinkron RunsNet terjadwal:", err);
     }

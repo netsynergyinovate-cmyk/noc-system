@@ -1,3 +1,4 @@
+import { goFlag, proxyGo } from "@/lib/go-proxy";
 import { withApiPermission } from "@/lib/api";
 import {
   evaluateDeployAccess,
@@ -12,6 +13,10 @@ import {
 export const runtime = "nodejs";
 
 export async function GET(request: Request) {
+  // Batch 36: sisipan proxy per-method sebelum guard legacy;
+  // flag mati = legacy utuh, mutasi Batch 37 tidak ikut.
+  if (goFlag("deploy-read-manage"))
+    return proxyGo(request, "deploy-read-manage", "/api/deploy/history", { forwardDeployHost: true });
   const guard = evaluateDeployAccess(request);
   const denied = deployGuardResponse(guard);
   if (denied) return denied;
@@ -52,6 +57,10 @@ export async function GET(request: Request) {
   });
 }
 export async function POST(request: Request) {
+  // Batch 37: sisipan proxy per-method sebelum guard legacy;
+  // flag mati = legacy utuh, method lain tidak ikut.
+  if (goFlag("deploy-history-write"))
+    return proxyGo(request, "deploy-history-write", "/api/deploy/history", { forwardDeployHost: true });
   const guard = evaluateDeployAccess(request);
   const denied = deployGuardResponse(guard);
   if (denied) return denied;

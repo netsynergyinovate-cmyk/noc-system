@@ -2,6 +2,7 @@ import { withApiSession } from "@/lib/api";
 import { env } from "@/lib/env";
 import { issueRealtimeTicket } from "@/lib/realtime-ticket";
 import { mockBillingSync } from "@/lib/dashboard/billing";
+import { goFlag, proxyGo } from "@/lib/go-proxy";
 
 export const runtime = "nodejs";
 
@@ -23,6 +24,8 @@ function intParam(
 // Live: diteruskan ke Go /api/v1/billing/history; selain itu (demo/simulator,
 // backend mati, atau galat) jatuh ke riwayat tiruan dari mockBillingSync.
 export function GET(request: Request) {
+  if (goFlag("billing-read"))
+    return proxyGo(request, "billing-read", "/api/billing/history");
   return withApiSession(request, async (session) => {
     const params = new URL(request.url).searchParams;
     const limit = intParam(params.get("limit"), 24, 1, 100);

@@ -1,3 +1,4 @@
+import { goFlag, proxyGo } from "@/lib/go-proxy";
 import { NextRequest, NextResponse } from "next/server";
 import fs from "node:fs";
 import os from "node:os";
@@ -16,7 +17,11 @@ const CORS_HEADERS = {
     "Content-Type, Authorization, x-monitor-token",
 };
 
-export async function OPTIONS() {
+export async function OPTIONS(request: Request) {
+  // Batch 36: sisipan proxy per-method sebelum guard legacy;
+  // flag mati = legacy utuh, mutasi Batch 37 tidak ikut.
+  if (goFlag("deploy-monitor"))
+    return proxyGo(request, "deploy-monitor", "/api/deploy/server-status");
   return new NextResponse(null, { status: 204, headers: CORS_HEADERS });
 }
 
@@ -29,6 +34,10 @@ function getSafeExecAsync(cmd: string, timeout = 2000): Promise<string> {
 }
 
 export async function GET(request: NextRequest) {
+  // Batch 36: sisipan proxy per-method sebelum guard legacy;
+  // flag mati = legacy utuh, mutasi Batch 37 tidak ikut.
+  if (goFlag("deploy-monitor"))
+    return proxyGo(request, "deploy-monitor", "/api/deploy/server-status", { forwardMonitorToken: true });
   try {
     // 1. Autentikasi Token Monitor (Fail-Closed: Wajib ada MONITOR_TOKEN)
     const expectedToken = process.env.MONITOR_TOKEN;

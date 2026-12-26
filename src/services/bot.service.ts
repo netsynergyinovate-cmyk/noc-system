@@ -1,11 +1,12 @@
 import "server-only";
 import { paymentMethodsText } from "@/lib/bot/invoice";
 import { listPaymentMethods } from "./payment-methods.service";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { and, asc, count, eq, gt, ne, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
   auditLog,
+  botInboundDedupe,
   botPhones,
   botSessions,
   cpeTasks,
@@ -34,6 +35,7 @@ import { ontInfo } from "@/lib/bot/ont";
 import { enqueueDiagnosticTask, resolveDeviceId } from "./cpe.service";
 import { isolirSql } from "./customer-isolir";
 import { botBrand } from "./bot-admin.service";
+import { botFlagEnabled, botShadowTapTarget, dedupeHash, sendBotShadow } from "@/lib/bot-shadow";
 import { lastProofAny, proofByNameAny } from "./bot-payment.service";
 
 const REBOOT_GAP_MS = 5 * 60_000;
@@ -230,26 +232,181 @@ function deps(userId: string, paymentInfo: string, brand: string): BotDeps {
   };
 }
 
+// Batch 27: klaim dedupe klaim-dulu unik (ON CONFLICT) sebelum runBot.
+// Flag mati / tanpa messageId = nol cabang/query dedupe, perilaku lama persis.
+const DEDUPE_LEASE_MS = 15 * 60_000;
+const DEDUPE_RETENTION_MS = 30 * 24 * 60 * 60_000;
+
+// Fencing pemilik klaim (M1/P1-1): tiap klaim/rebut membawa token acak
+// owner_token; complete/release hanya berlaku untuk token pemiliknya, jadi
+// pemilik lama yang lease-nya direbut tidak bisa menandai/menghapus klaim
+// perebut. Token hanya hidup di memori proses + kolom tabel, tidak dilog.
+async function claimDedupe(hash: string, now: Date): Promise<string | null> {
+  const ownerToken = randomBytes(16).toString("hex");
+  // Cleanup retensi oportunistik terbatas (index claimed_at), best-effort:
+  // gagal cleanup tidak boleh menggagalkan pesan pelanggan.
+  await db
+    .execute(sql`delete from bot_inbound_dedupe where dedupe_hash in (select dedupe_hash from bot_inbound_dedupe where claimed_at < ${new Date(now.getTime() - DEDUPE_RETENTION_MS)} order by claimed_at limit 100)`)
+    .catch(() => undefined);
+  const inserted = await db
+    .insert(botInboundDedupe)
+    .values({ dedupeHash: hash, status: "processing", ownerToken, claimedAt: now })
+    .onConflictDoNothing()
+    .returning({ dedupeHash: botInboundDedupe.dedupeHash });
+  if (inserted.length) return ownerToken;
+  // Klaim processing yatim (crash) lewat lease boleh direbut tepat satu perebut.
+  const stolen = await db
+    .update(botInboundDedupe)
+    .set({ claimedAt: now, ownerToken, action: null, completedAt: null })
+    .where(
+      and(
+        eq(botInboundDedupe.dedupeHash, hash),
+        eq(botInboundDedupe.status, "processing"),
+        sql`${botInboundDedupe.claimedAt} < ${new Date(now.getTime() - DEDUPE_LEASE_MS)}`,
+      ),
+    )
+    .returning({ dedupeHash: botInboundDedupe.dedupeHash });
+  return stolen.length > 0 ? ownerToken : null;
+}
+
+const serializeSession27 = (s: BotSession) => ({
+  state: s.state,
+  data: s.data,
+  history: s.history ?? [],
+  pinFailed: s.pinFailed,
+  pinLockedUntil: s.pinLockedUntil?.toISOString() ?? null,
+  pausedUntil: s.pausedUntil?.toISOString() ?? null,
+  updatedAt: s.updatedAt.toISOString(),
+});
+
 export async function handleInbound(
-  input: { phone: string; text: string; name?: string; fromOwner?: boolean },
+  input: { phone: string; text: string; name?: string; fromOwner?: boolean; messageId?: string },
   userId: string,
+  opts?: { authorization?: string | null },
 ): Promise<Omit<BotResult, "session">> {
   const now = new Date();
-  const [bound] = await db
-    .select({ customerId: botPhones.customerId, role: botPhones.role })
-    .from(botPhones)
-    .where(eq(botPhones.phone, input.phone));
-  const sender: Sender = bound ? { kind: "customer", ...bound } : { kind: "guest" };
-  const [row] = await db.select().from(botSessions).where(eq(botSessions.phone, input.phone));
-  const session: BotSession = row ?? idleSession(now);
-
-  const { session: next, ...result } = await runBot({ ...input, sender, session, now }, deps(userId, paymentMethodsText(await listPaymentMethods()), await botBrand()));
-  const values = { ...next, phone: input.phone };
-  await db
-    .insert(botSessions)
-    .values(values)
-    .onConflictDoUpdate({ target: botSessions.phone, set: values });
-  return result;
+  // Dedupe hanya bila flag literal "1" DAN messageId terisi; selain itu
+  // messageId diterima validator lalu diabaikan penuh.
+  let claimHash: string | null = null;
+  let claimToken: string | null = null;
+  if (botFlagEnabled(process.env.GO_BOT_DEDUPE) && input.messageId) {
+    claimHash = dedupeHash(input.phone, input.messageId);
+    claimToken = await claimDedupe(claimHash, now);
+    if (!claimToken) return { action: "mute" };
+  }
+  try {
+    const [bound] = await db
+      .select({ customerId: botPhones.customerId, role: botPhones.role })
+      .from(botPhones)
+      .where(eq(botPhones.phone, input.phone));
+    const sender: Sender = bound ? { kind: "customer", ...bound } : { kind: "guest" };
+    const [row] = await db.select().from(botSessions).where(eq(botSessions.phone, input.phone));
+    const session: BotSession = row ?? idleSession(now);
+    const paymentInfo = paymentMethodsText(await listPaymentMethods());
+    const brand = await botBrand();
+    // Tap shadow hanya bila semua syarat fail-closed lulus (flag "1" +
+    // Authorization api-key gateway + BACKEND_INTERNAL_URL eksplisit dari
+    // process.env, kosong = tidak tap tanpa jatuh ke BACKEND_URL publik +
+    // bukan state rahasia sandi WiFi). Ditentukan sebelum runBot agar baca
+    // deps pra-keputusan bisa ditangkap; selain itu jalur legacy persis.
+    const shadowTarget = botShadowTapTarget({
+      flag: process.env.GO_BOT_SHADOW,
+      authorization: opts?.authorization,
+      internalUrl: process.env.BACKEND_INTERNAL_URL,
+      sessionState: session.state,
+    });
+    // Snapshot pra-keputusan untuk shadow (sesi sebelum runBot + now sama).
+    // messageId tidak ikut payload (tidak dibutuhkan keputusan shadow).
+    const shadowSnapshot = {
+      input: { phone: input.phone, text: input.text, name: input.name, fromOwner: input.fromOwner ?? false },
+      sender,
+      session: serializeSession27(session),
+      now: now.toISOString(),
+      config: { brand, paymentInfo, packageInfo: env("BOT_PACKAGE_INFO") },
+    };
+    // M2: hasil baca listPhones/pendingRequest legacy ditangkap apa adanya
+    // (pra-efek) dan diteruskan tap; shadow tidak membaca DB sesudah efek
+    // legacy (bind pertama/IZINKAN tidak lagi selisih sistematis).
+    const prePhones = new Map<string, { phone: string; role: string }[]>();
+    const prePending = new Map<string, string | null>();
+    const baseDeps = deps(userId, paymentInfo, brand);
+    const botDeps: BotDeps = shadowTarget
+      ? {
+          ...baseDeps,
+          async listPhones(customerId) {
+            const phones = await baseDeps.listPhones(customerId);
+            prePhones.set(customerId, phones.map((p) => ({ phone: p.phone, role: p.role })));
+            return phones;
+          },
+          async pendingRequest(phone) {
+            const pending = await baseDeps.pendingRequest(phone);
+            prePending.set(phone, pending);
+            return pending;
+          },
+        }
+      : baseDeps;
+    const { session: next, ...result } = await runBot({ ...input, sender, session, now }, botDeps);
+    const values = { ...next, phone: input.phone };
+    await db
+      .insert(botSessions)
+      .values(values)
+      .onConflictDoUpdate({ target: botSessions.phone, set: values });
+    if (claimHash && claimToken) {
+      // Tandai done hanya sebagai pemilik klaim (fencing owner_token +
+      // status processing): lease yang sudah direbut tidak ditandai.
+      // Gagal tandai tidak melepaskan klaim (efek sudah terjadi, lepas =
+      // duplikat terproses ulang) — klaim kedaluwarsa lease.
+      const done = await db
+        .update(botInboundDedupe)
+        .set({ status: "done", action: result.action, completedAt: new Date() })
+        .where(
+          and(
+            eq(botInboundDedupe.dedupeHash, claimHash),
+            eq(botInboundDedupe.ownerToken, claimToken),
+            eq(botInboundDedupe.status, "processing"),
+          ),
+        )
+        .returning({ dedupeHash: botInboundDedupe.dedupeHash })
+        .catch(() => null);
+      if (!done?.length) console.warn("[bot] tandai dedupe done gagal/direbut", claimHash.slice(0, 12));
+    }
+    // Tap shadow sesudah hasil legacy, fire-and-forget ke target yang
+    // sudah lulus syarat fail-closed di atas (api-key gateway diteruskan,
+    // guard cpe:manage sisi Go). preReads = baca deps pra-keputusan.
+    if (shadowTarget && opts?.authorization) {
+      void sendBotShadow({
+        baseUrl: shadowTarget,
+        authorization: opts.authorization,
+        payload: {
+          ...shadowSnapshot,
+          preReads: {
+            phones: [...prePhones].map(([customerId, phones]) => ({ customerId, phones })),
+            pending: [...prePending].map(([phone, customerId]) => ({ phone, customerId })),
+          },
+          legacy: { ...result, session: serializeSession27(next) },
+        },
+      }).then((ok) => {
+        if (!ok) console.warn("[bot] shadow tap gagal/dilewati", dedupeHash(input.phone, "").slice(0, 12));
+      });
+    }
+    return result;
+  } catch (e) {
+    // Error sesudah klaim: klaim dilepas hanya sebagai pemiliknya
+    // (fencing owner_token) agar retry gateway boleh memproses ulang;
+    // klaim yang sudah direbut perebut tidak ikut terhapus.
+    if (claimHash && claimToken)
+      await db
+        .delete(botInboundDedupe)
+        .where(
+          and(
+            eq(botInboundDedupe.dedupeHash, claimHash),
+            eq(botInboundDedupe.ownerToken, claimToken),
+            eq(botInboundDedupe.status, "processing"),
+          ),
+        )
+        .catch(() => undefined);
+    throw e;
+  }
 }
 
 // --- Admin (dipanggil dari route ber-izin cpe:manage) ---

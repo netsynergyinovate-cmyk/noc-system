@@ -326,6 +326,9 @@ func (s *OltActionsStore) ActorLabel(ctx context.Context, userID string) (string
 }
 
 type DeviceTestRecord struct {
+	// Type: device_type; kosong = "olt" (Batch 17), Batch 18
+	// mengisi "mikrotik".
+	Type           string
 	DeviceID       *string
 	Host           string
 	Port           int
@@ -360,14 +363,18 @@ func (s *OltActionsStore) SaveDeviceTest(ctx context.Context, r DeviceTestRecord
 	if r.TestedBy != "" {
 		testedBy = &r.TestedBy
 	}
+	typ := r.Type
+	if typ == "" {
+		typ = "olt"
+	}
 	_, err := s.pool.Exec(ctx, `
 		INSERT INTO device_test_results
 		  (device_type, device_id, host, port, username, endpoint_tested,
 		   mode, status, code, status_code, message, latency_ms, ok,
 		   details, tested_by, tested_at)
-		VALUES ('olt', $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11,
-		        $12, $13, $14, $15)`,
-		r.DeviceID, r.Host, r.Port, username, r.EndpointTested,
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12,
+		        $13, $14, $15, $16)`,
+		typ, r.DeviceID, r.Host, r.Port, username, r.EndpointTested,
 		r.Mode, r.Status, r.Code, r.StatusCode, r.Message,
 		r.LatencyMs, r.OK, details, testedBy, r.TestedAt)
 	return err

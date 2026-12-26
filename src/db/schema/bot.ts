@@ -64,3 +64,29 @@ export const botSessions = pgTable("bot_sessions", {
     .defaultNow()
     .notNull(),
 });
+
+// Batch 27 fondasi dedupe inbound: klaim unik per (phone, messageId) gateway,
+// disimpan HANYA sebagai hash sha256(phone + "\0" + messageId) — nol nomor/id
+// mentah/teks/nama/hasil balasan (PII minimal). status processing = klaim
+// sedang diproses (lease rebut 15 menit), done = selesai (action hanya
+// observabilitas). Retensi 30 hari cleanup oportunistik di jalur klaim.
+export const botInboundDedupe = pgTable(
+  "bot_inbound_dedupe",
+  {
+    dedupeHash: text("dedupe_hash").primaryKey(),
+    // Fencing pemilik klaim (M1): token acak 32 hex per klaim/rebut;
+    // complete/release hanya berlaku untuk pemilik token ini.
+    ownerToken: text("owner_token").notNull(),
+    status: text("status").$type<"processing" | "done">().notNull(),
+    action: text("action").$type<"reply" | "mute" | "llm">(),
+    claimedAt: timestamp("claimed_at", { withTimezone: true }).defaultNow().notNull(),
+    completedAt: timestamp("completed_at", { withTimezone: true }),
+  },
+  (table) => [
+    index("bot_inbound_dedupe_claimed_idx").on(table.claimedAt),
+    check("bot_inbound_dedupe_status_check", sql`${table.status} in ('processing', 'done')`),
+    check("bot_inbound_dedupe_action_check", sql`${table.action} is null or ${table.action} in ('reply', 'mute', 'llm')`),
+    check("bot_inbound_dedupe_hash_check", sql`${table.dedupeHash} ~ '^[a-f0-9]{64}$'`),
+    check("bot_inbound_dedupe_owner_check", sql`${table.ownerToken} ~ '^[a-f0-9]{32}$'`),
+  ],
+);

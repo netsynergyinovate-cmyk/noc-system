@@ -6,12 +6,25 @@ import {
 } from "@/services/anomalies.service";
 import { updateAnomalyStatusSchema } from "@/validators/anomalies";
 
+import { encodeGoPathSegment } from "@/lib/go-proxy-core";
+import { goFlag, proxyGo } from "@/lib/go-proxy";
+
 export const runtime = "nodejs";
 
-export function GET(
+export async function GET(
   request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
+  // Batch 22: GET read, PATCH/PUT write (PUT delegasi
+  // PATCH legacy; sisipan di PATCH menjangkau PUT).
+  if (goFlag("anomalies-read")) {
+    const { id } = await params;
+    return proxyGo(
+      request,
+      "anomalies-read",
+      `/api/anomalies/${encodeGoPathSegment(id)}`,
+    );
+  }
   return withApiSession(request, async () => {
     const { id } = await params;
     const data = await getAnomalyById(id);
@@ -19,10 +32,18 @@ export function GET(
   });
 }
 
-export function PATCH(
+export async function PATCH(
   request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
+  if (goFlag("anomalies-write")) {
+    const { id } = await params;
+    return proxyGo(
+      request,
+      "anomalies-write",
+      `/api/anomalies/${encodeGoPathSegment(id)}`,
+    );
+  }
   const audit = withAudit({
     action: "alert-handled",
     getTarget: () => "/api/anomalies",

@@ -97,12 +97,15 @@ export async function getFlowHistory(
 
 export async function getNetflowStatus(): Promise<NetflowStatus> {
   const nowMs = Date.now();
+  // count(*) tabel penuh 2,6 jt baris di HDD ORI >10 detik (status 500).
+  // Total estimasi pg_class, last dari index captured_at.
   const [row] = await db
     .select({
-      total: sql<number>`count(*)::int`,
-      last: sql<Date | null>`max(${netflowSamples.capturedAt})`,
+      total: sql<number>`(SELECT GREATEST(reltuples,0)::int FROM pg_class WHERE relname='netflow_samples')`,
+      last: sql<Date | null>`(SELECT captured_at FROM netflow_samples ORDER BY captured_at DESC LIMIT 1)`,
     })
-    .from(netflowSamples);
+    .from(netflowSamples)
+    .limit(1);
   const total = row?.total ?? 0;
   const last = row?.last ? new Date(row.last) : null;
   const [routersRow] = await db

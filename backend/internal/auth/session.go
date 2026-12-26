@@ -18,6 +18,10 @@ type Actor struct {
 	// Sengaja tidak di-coalesce: arti nil berbeda antara sesi dan api-key
 	// (lihat Can).
 	RawRole *string
+	// Subject klaim sub JWT sesi apa adanya (legacy
+	// getSession: nama = row.name || claims.sub ||
+	// "User"); kosong pada jalur api-key.
+	Subject any
 	// APIKeyID dan APIKeyAccess hanya terisi pada jalur api-key.
 	APIKeyID     string
 	APIKeyAccess string

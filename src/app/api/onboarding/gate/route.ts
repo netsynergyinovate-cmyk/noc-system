@@ -1,3 +1,4 @@
+import { goFlag, proxyGo } from "@/lib/go-proxy";
 import { withApiSession } from "@/lib/api";
 import {
   enforceOnboardingGate,
@@ -10,6 +11,8 @@ import { hasConnectedDevice } from "@/services/devices.service";
 export const runtime = "nodejs";
 
 export function GET(request: Request) {
+  if (goFlag("onboarding-read"))
+    return proxyGo(request, "onboarding-read", "/api/onboarding/gate");
   return withApiSession(request, async () => {
     const hasConnected = await hasConnectedDevice();
     const isLive =
@@ -35,6 +38,8 @@ export function GET(request: Request) {
 }
 
 export function POST(request: Request) {
+  if (goFlag("onboarding-write"))
+    return proxyGo(request, "onboarding-write", "/api/onboarding/gate");
   return withApiSession(request, async () => {
     let body: { path?: string; forceLocked?: boolean } = {};
     try {

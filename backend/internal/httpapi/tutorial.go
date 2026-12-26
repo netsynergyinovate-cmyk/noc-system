@@ -111,11 +111,35 @@ func (api *tutorialAPI) logDBError(err error) {
 	api.logger.Error("tutorial DB gagal (ditelan)", "errorClass", fmt.Sprintf("%T", err))
 }
 
+// objectPrototypeMembers: anggota fungsi Object.prototype
+// yang terlookup dari registry/inMemory legacy.
+var objectPrototypeMembers = map[string]bool{
+	"constructor": true, "__defineGetter__": true,
+	"__defineSetter__": true, "hasOwnProperty": true,
+	"__lookupGetter__": true, "__lookupSetter__": true,
+	"isPrototypeOf": true, "propertyIsEnumerable": true,
+	"toString": true, "valueOf": true, "toLocaleString": true,
+}
+
 func (api *tutorialAPI) get(w http.ResponseWriter, r *http.Request) {
 	page, _ := firstValue(parseRawQuery(r.URL.RawQuery), "page")
 	ctx, cancel := batch2Context(r)
 	defer cancel()
 	if page != "" {
+		// Lookup inMemory legacy mewarisi Object.prototype
+		// dan mendahului DB: "__proto__" = objek kosong,
+		// anggota fungsi lain terbuang JSON.stringify,
+		// baris DB se-nama tertutup (korpus Batch 32).
+		if page == "__proto__" {
+			writeFase1JSON(w, http.StatusOK, struct {
+				Data any `json:"data"`
+			}{store.NewObj()})
+			return
+		}
+		if objectPrototypeMembers[page] {
+			writeFase1JSON(w, http.StatusOK, store.NewObj())
+			return
+		}
 		tip, err := api.store.GetTip(ctx, page)
 		if err != nil {
 			api.logDBError(err)
@@ -149,6 +173,11 @@ func (api *tutorialAPI) get(w http.ResponseWriter, r *http.Request) {
 		values[tip.PagePath] = tip
 	}
 	for _, row := range rows {
+		// Baris "__proto__" legacy menempel sebagai
+		// prototipe objek hasil, bukan kunci terhitung.
+		if row.PagePath == "__proto__" {
+			continue
+		}
 		if _, seen := values[row.PagePath]; !seen {
 			keys = append(keys, row.PagePath)
 		}

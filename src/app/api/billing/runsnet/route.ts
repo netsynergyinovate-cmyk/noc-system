@@ -9,10 +9,23 @@ import {
   getRunsnetCustomerDetail,
   getRunsnetCustomerLive,
 } from "@/services/runsnet-billing.service";
+import { goFlag, proxyGo } from "@/lib/go-proxy";
 
 export const runtime = "nodejs";
 
 export function GET(request: Request) {
+  // Batch 24 pisah tab nilai-pertama persis
+  // searchParams.get legacy: customer-live hanya flag
+  // live (menang), tab DB hanya flag runsnet-read dan
+  // tidak menangkap customer-live.
+  const tabParam =
+    new URL(request.url).searchParams.get("tab") || "overview";
+  if (tabParam === "customer-live") {
+    if (goFlag("billing-runsnet-live"))
+      return proxyGo(request, "billing-runsnet-live", "/api/billing/runsnet");
+  } else if (goFlag("billing-runsnet-read")) {
+    return proxyGo(request, "billing-runsnet-read", "/api/billing/runsnet");
+  }
   return withApiSession(request, async () => {
     try {
       const url = new URL(request.url);

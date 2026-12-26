@@ -47,6 +47,10 @@ import (
 // di-QueryEscape utuh, bukan interpolasi mentah legacy yang
 // memotong nilai bersimbol dan membuka injeksi parameter query;
 // target alfanumerik normal identik, server menerima nilai utuh.
+// Deviasi aman Batch 25 (P2-3 Galang): redirect beda host
+// berbody/berkredensial tidak diikuti (legacy fetch mengikuti),
+// lihat pullHTTPClient; berlaku semua pemakai klien ini
+// (pullFresh Batch 7, live Batch 24, sync/test Batch 25).
 
 // RunsnetEnvConfig adalah cadangan env RUNSNET_* backend (diisi
 // main dari os.Getenv, whitelist compose kosong bawaan).
@@ -140,11 +144,41 @@ func validateRunsnetURL(raw string) error {
 	return nil
 }
 
+// pullHTTPClient: klien suntikan/default dikloning (jangan
+// ubah http.DefaultClient) dengan pagar redirect P2-3:
+// redirect beda host (host:port persis) tidak diikuti bila
+// permintaan awal membawa body (form login berisi password,
+// scrape) atau header Cookie/Authorization (sesi PHPSESSID)
+// — Go meneruskan body 307/308 + Cookie manual lintas host.
+// Redirect host sama + GET tanpa kredensial persis lama;
+// cap 10 redirect bawaan Go dipertahankan; CheckRedirect
+// suntikan tetap dihormati sesudah pagar ini.
 func (s *CustomersWriteStore) pullHTTPClient() *http.Client {
-	if s.pullClient != nil {
-		return s.pullClient
+	base := s.pullClient
+	if base == nil {
+		base = http.DefaultClient
 	}
-	return http.DefaultClient
+	client := *base
+	prev := base.CheckRedirect
+	client.CheckRedirect = func(req *http.Request,
+		via []*http.Request) error {
+		if len(via) >= 10 {
+			return errors.New("stopped after 10 redirects")
+		}
+		first := via[0]
+		if !strings.EqualFold(req.URL.Host, first.URL.Host) &&
+			((first.Body != nil && first.Body != http.NoBody) ||
+				first.Header.Get("Cookie") != "" ||
+				first.Header.Get("Authorization") != "") {
+			return errors.New(
+				"redirect RunsNet beda host ditolak")
+		}
+		if prev != nil {
+			return prev(req, via)
+		}
+		return nil
+	}
+	return &client
 }
 
 func (s *CustomersWriteStore) sleepPull(ctx context.Context, d time.Duration) error {

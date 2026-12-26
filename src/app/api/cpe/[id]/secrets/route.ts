@@ -3,13 +3,26 @@ import { withAudit } from "@/lib/audit-middleware";
 import { GenieAcsError } from "@/lib/genieacs/client";
 import { getCpeSecrets } from "@/services/cpe-detail.service";
 
+import { encodeGoTextPathSegment } from "@/lib/go-proxy-core";
+import { goFlag, proxyGo } from "@/lib/go-proxy";
+
 export const runtime = "nodejs";
 type Context = { params: Promise<{ id: string }> };
 
 // Sandi Wi-Fi dan admin web modem. Memuat rahasia ASLI, jadi: izin "cpe:manage"
 // (admin), tidak pernah di-cache, dan SETIAP pembukaan dicatat di audit_log
 // (siapa, modem mana; isi sandi tidak pernah ikut tercatat).
-export function GET(request: Request, context: Context) {
+export async function GET(request: Request, context: Context) {
+  // Batch 20: flag menyala = Go Jalur A; 502 tanpa
+  // fallback. Id teks bebas: encode segmen teks.
+  if (goFlag("cpe-secrets")) {
+    const { id } = await context.params;
+    return proxyGo(
+      request,
+      "cpe-secrets",
+      `/api/cpe/${encodeGoTextPathSegment(id)}/secrets`,
+    );
+  }
   let target = "";
   const audit = withAudit({
     action: "cpe-secret-viewed",

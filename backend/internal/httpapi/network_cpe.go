@@ -50,15 +50,21 @@ func sanitizeGenieURL(raw string) (string, error) {
 }
 
 func (api *networkReadAPI) genieConfig() (genieConfig, error) {
+	return genieConfigFromEnv(api.env)
+}
+
+// genieConfigFromEnv: getGenieacsConfig legacy, dipakai ulang
+// Batch 16 + Batch 18 (env dibaca per permintaan).
+func genieConfigFromEnv(env func(string) string) (genieConfig, error) {
 	timeoutMs := 5000
-	if raw := api.env("GENIEACS_TIMEOUT_MS"); strings.TrimSpace(raw) != "" {
+	if raw := env("GENIEACS_TIMEOUT_MS"); strings.TrimSpace(raw) != "" {
 		n := fase1.JSNumberString(raw)
 		if n == math.Trunc(n) && n >= 500 && n <= 60000 {
 			timeoutMs = int(n)
 		}
 	}
-	rawURL := strings.TrimSpace(api.env("GENIEACS_NBI_URL"))
-	if api.env("DASHBOARD_DATA") != "live" || rawURL == "" {
+	rawURL := strings.TrimSpace(env("GENIEACS_NBI_URL"))
+	if env("DASHBOARD_DATA") != "live" || rawURL == "" {
 		return genieConfig{
 			url:       "http://genieacs-simulator.local:7557",
 			timeoutMs: timeoutMs, mode: "simulator"}, nil
@@ -68,8 +74,8 @@ func (api *networkReadAPI) genieConfig() (genieConfig, error) {
 		return genieConfig{}, err
 	}
 	cfg := genieConfig{url: sanitized, timeoutMs: timeoutMs, mode: "real"}
-	username := strings.TrimSpace(api.env("GENIEACS_NBI_USER"))
-	password := api.env("GENIEACS_NBI_PASSWORD")
+	username := strings.TrimSpace(env("GENIEACS_NBI_USER"))
+	password := env("GENIEACS_NBI_PASSWORD")
 	if username != "" && password != "" {
 		cfg.username, cfg.password = username, password
 	}

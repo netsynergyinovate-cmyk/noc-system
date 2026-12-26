@@ -1,10 +1,12 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"sync"
 
 	"github.com/jackc/pgx/v5"
@@ -107,8 +109,8 @@ func scanTip(row pgx.Row) (*Tip, error) {
 		&metrics, &troubleshooting); err != nil {
 		return nil, err
 	}
-	tip.Metrics = json.RawMessage(metrics)
-	tip.Troubleshooting = json.RawMessage(troubleshooting)
+	tip.Metrics = normalizeTipJSON(metrics)
+	tip.Troubleshooting = normalizeTipJSON(troubleshooting)
 	return &tip, nil
 }
 
@@ -172,4 +174,102 @@ func (s *TutorialStore) SaveTip(ctx context.Context, tip Tip) error {
 		return fmt.Errorf("upsert tutorial_content: %w", err)
 	}
 	return nil
+}
+
+// normalizeTipJSON meniru driver pg legacy: jsonb
+// diparse jadi nilai JS lalu JSON.stringify, jadi angka
+// ternormalisasi float64 (1.50 -> 1.5, di luar float64
+// -> null) bukan teks jsonb mentah, urutan kunci jsonb
+// dipertahankan (korpus gerbang Batch 32).
+func normalizeTipJSON(raw []byte) json.RawMessage {
+	if len(raw) == 0 {
+		return json.RawMessage(raw)
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var buf bytes.Buffer
+	if err := writeTipJSONValue(dec, &buf); err != nil {
+		return json.RawMessage(raw)
+	}
+	return json.RawMessage(buf.Bytes())
+}
+
+func writeTipJSONValue(dec *json.Decoder, buf *bytes.Buffer) error {
+	tok, err := dec.Token()
+	if err != nil {
+		return err
+	}
+	switch t := tok.(type) {
+	case json.Delim:
+		switch t {
+		case '{':
+			buf.WriteByte('{')
+			first := true
+			for dec.More() {
+				keyTok, err := dec.Token()
+				if err != nil {
+					return err
+				}
+				if !first {
+					buf.WriteByte(',')
+				}
+				first = false
+				key, _ := keyTok.(string)
+				writeTipJSONString(buf, key)
+				buf.WriteByte(':')
+				if err := writeTipJSONValue(dec, buf); err != nil {
+					return err
+				}
+			}
+			if _, err := dec.Token(); err != nil {
+				return err
+			}
+			buf.WriteByte('}')
+		case '[':
+			buf.WriteByte('[')
+			first := true
+			for dec.More() {
+				if !first {
+					buf.WriteByte(',')
+				}
+				first = false
+				if err := writeTipJSONValue(dec, buf); err != nil {
+					return err
+				}
+			}
+			if _, err := dec.Token(); err != nil {
+				return err
+			}
+			buf.WriteByte(']')
+		default:
+			return fmt.Errorf("delim jsonb tak terduga %q", t)
+		}
+	case json.Number:
+		f, ferr := t.Float64()
+		if ferr != nil || math.IsInf(f, 0) || math.IsNaN(f) {
+			buf.WriteString("null")
+		} else {
+			buf.WriteString(JSNumberToString(f))
+		}
+	case string:
+		writeTipJSONString(buf, t)
+	case bool:
+		if t {
+			buf.WriteString("true")
+		} else {
+			buf.WriteString("false")
+		}
+	case nil:
+		buf.WriteString("null")
+	default:
+		return fmt.Errorf("token jsonb tak terduga %T", tok)
+	}
+	return nil
+}
+
+func writeTipJSONString(buf *bytes.Buffer, s string) {
+	enc := json.NewEncoder(buf)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(s)
+	buf.Truncate(buf.Len() - 1)
 }

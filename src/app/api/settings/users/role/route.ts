@@ -1,3 +1,4 @@
+import { goFlag, proxyGo } from "@/lib/go-proxy";
 import { getRawPool } from "@/db";
 import { ApiError, readJson, withApiSession } from "@/lib/api";
 import {
@@ -22,6 +23,8 @@ interface SetRoleBody {
  * Khusus akun Super Admin.
  */
 export function POST(request: Request) {
+  if (goFlag("settings-write"))
+    return proxyGo(request, "settings-write", "/api/settings/users/role");
   return withApiSession(request, async (session) => {
     const pool = getRawPool();
 

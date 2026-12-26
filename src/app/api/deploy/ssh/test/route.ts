@@ -1,3 +1,4 @@
+import { goFlag, proxyGo } from "@/lib/go-proxy";
 import { withApiPermission } from "@/lib/api";
 import {
   evaluateDeployAccess,
@@ -25,6 +26,10 @@ const testSchema = z.object({
 });
 
 export async function POST(request: Request) {
+  // Batch 37: sisipan proxy per-method sebelum guard legacy;
+  // flag mati = legacy utuh, method lain tidak ikut.
+  if (goFlag("deploy-ssh-probe"))
+    return proxyGo(request, "deploy-ssh-probe", "/api/deploy/ssh/test", { forwardDeployHost: true });
   const guard = evaluateDeployAccess(request);
   const denied = deployGuardResponse(guard);
   if (denied) return denied;

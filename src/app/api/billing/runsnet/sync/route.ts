@@ -1,12 +1,22 @@
 import { withApiSession } from "@/lib/api";
 import type { RunsnetSyncStreamLine } from "@/lib/dashboard/runsnet-sync-steps";
 import { runRunsnetSync } from "@/services/runsnet-billing.service";
+import { goFlag, proxyGoStream } from "@/lib/go-proxy";
 
 export const runtime = "nodejs";
 
 // Sinkron manual. Jawaban berupa stream NDJSON: satu baris per tahap nyata (mulai/selesai/gagal), lalu satu baris
 // "done" atau "error". Stream juga menjaga koneksi tetap hidup selama sinkron panjang.
 export function POST(request: Request) {
+  // Batch 25: stream NDJSON diteruskan tanpa buffering;
+  // flag nyala juga menghentikan scheduler Next
+  // (instrumentation) agar tidak dobel login/sync.
+  if (goFlag("billing-runsnet-sync"))
+    return proxyGoStream(
+      request,
+      "billing-runsnet-sync",
+      "/api/billing/runsnet/sync",
+    );
   return withApiSession(request, async () => {
     const enc = new TextEncoder();
     const stream = new ReadableStream<Uint8Array>({

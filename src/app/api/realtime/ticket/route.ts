@@ -1,3 +1,4 @@
+import { goFlag, proxyGo } from "@/lib/go-proxy";
 import { ApiError, withApiSession } from "@/lib/api";
 import { hasPermission } from "@/lib/session";
 import { env } from "@/lib/env";
@@ -16,6 +17,8 @@ export const runtime = "nodejs";
 // detik, jadi bila peran dicabut, izin di tiket yang sudah terbit masih
 // berlaku paling lama 60 detik lagi.
 export function POST(request: Request) {
+  if (goFlag("realtime-ticket"))
+    return proxyGo(request, "realtime-ticket", "/api/realtime/ticket");
   return withApiSession(request, async (session) => {
     if (!env.REALTIME_TOKEN_SECRET)
       throw new ApiError(

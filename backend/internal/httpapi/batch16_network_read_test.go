@@ -423,11 +423,11 @@ func TestBatch16Stub405LiteralWildcard(t *testing.T) {
 		{"POST", "/api/olts/critical-optics", "GET, HEAD"},
 		{"POST", "/api/onus/stale", "GET, HEAD"},
 		{"POST", "/api/cpe/config", "GET, HEAD"},
-		{"PATCH", "/api/cpe/tasks", "GET, HEAD, POST"},
+		{"PATCH", "/api/cpe/tasks", "GET, HEAD"}, // Batch20 kosong: Allow tanpa method tulis (Dewi minor 6)
 		{"PATCH", "/api/routers/" + b16RouterID + "/pppoe", "GET, HEAD"},
 		{"PATCH", "/api/olts/" + b16OltID + "/pon/1", "GET, HEAD"},
-		{"PATCH", "/api/onus/" + b16OnuID + "/map", "GET, HEAD, POST, PUT, DELETE"},
-		{"PATCH", "/api/ont-web/settings", "GET, HEAD, PUT"},
+		{"PATCH", "/api/onus/" + b16OnuID + "/map", "GET, HEAD"},
+		{"PATCH", "/api/ont-web/settings", "GET, HEAD"},
 	}
 	for _, s := range stubs {
 		rec := b16Do(fx.handler, s.method, s.path, admin, "")

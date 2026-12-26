@@ -1,3 +1,4 @@
+import { goFlag, proxyGo } from "@/lib/go-proxy";
 import { ApiError, readJson, withApiPermission } from "@/lib/api";
 import { withAudit } from "@/lib/audit-middleware";
 import { createApiKey, listApiKeysAny } from "@/services/api-keys.service";
@@ -16,6 +17,8 @@ function requireCookieSession(session: { apiKeyId?: string }) {
 }
 
 export function GET(request: Request) {
+  if (goFlag("api-keys-read"))
+    return proxyGo(request, "api-keys-read", "/api/api-keys");
   return withApiPermission(request, { apiKey: ["manage"] }, async (session) => {
     requireCookieSession(session);
     return Response.json({ data: await listApiKeysAny() });
@@ -23,6 +26,8 @@ export function GET(request: Request) {
 }
 
 export function POST(request: Request) {
+  if (goFlag("api-keys-write"))
+    return proxyGo(request, "api-keys-write", "/api/api-keys");
   const audit = withAudit({
     action: "api-key-created",
     getTarget: () => "/api/api-keys",

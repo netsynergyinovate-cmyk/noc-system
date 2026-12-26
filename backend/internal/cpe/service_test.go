@@ -148,3 +148,53 @@ func TestService_SanitizeSecrets(t *testing.T) {
 		t.Fatalf("safe data missing: %s", str)
 	}
 }
+
+// Batch 18 S1 (Galang): decode balasan NBI dibatasi 16 MiB
+// pola collector. Server pembanjir (host pemanggil cpe/test)
+// berhenti di cap; balasan tepat cap tetap lolos, PostTask
+// pembanjir tidak mengubah pemetaan status.
+func TestClient_ResponseCap16MiB(t *testing.T) {
+	mode := "exact"
+	mux := http.NewServeMux()
+	mux.HandleFunc("/devices", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch mode {
+		case "exact", "over":
+			// [{"_id":"<padding>"}] tepat cap / cap+1 byte.
+			n := maxResponseBytes - len(`[{"_id":""}]`)
+			if mode == "over" {
+				n++
+			}
+			_, _ = w.Write([]byte(`[{"_id":"` + strings.Repeat("a", n) + `"}]`))
+		default: // flood: JSON sah jauh di atas cap
+			_, _ = w.Write([]byte(`[{"_id":"` + strings.Repeat("a", 4*maxResponseBytes) + `"}]`))
+		}
+	})
+	mux.HandleFunc("/devices/DEV-01/tasks", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusAccepted)
+		_, _ = w.Write([]byte(`{"_id":"task-1","pad":"` + strings.Repeat("a", 2*maxResponseBytes) + `"}`))
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	client := NewClient(Config{BaseURL: srv.URL, Timeout: 10 * time.Second})
+	ctx := context.Background()
+
+	devices, err := client.ListDevices(ctx, "")
+	if err != nil || len(devices) != 1 {
+		t.Fatalf("tepat cap harus lolos: devices=%d err=%v", len(devices), err)
+	}
+	for _, m := range []string{"over", "flood"} {
+		mode = m
+		devices, err = client.ListDevices(ctx, "")
+		if err == nil || devices != nil ||
+			!strings.Contains(err.Error(), "decode devices: balasan GenieACS lebih dari 16 MB") {
+			t.Fatalf("%s: devices=%v err=%v, want galat cap decode", m, devices, err)
+		}
+	}
+	status, taskID, err := client.PostTask(ctx, "DEV-01",
+		map[string]any{"name": "reboot"}, true, 5000)
+	if err != nil || status != http.StatusAccepted || taskID != "" {
+		t.Fatalf("PostTask pembanjir = %d %q %v, want 202 taskId kosong nil", status, taskID, err)
+	}
+}

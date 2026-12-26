@@ -62,7 +62,13 @@ test("endpoint /api/health merespons JSON status ok", async () => {
   assert.match(src, /status:\s*"ok"/);
   assert.match(src, /timestamp/);
   const { default: ts } = await import("typescript");
-  const js = ts.transpileModule(src, {
+  // Batch 38: route kini ber-sisipan proxy; stub flag mati
+  // agar jalur legacy yang diuji di sini tetap persis.
+  const legacySrc = src.replace(
+    /import \{ goFlag, proxyGo \} from "@\/lib\/go-proxy";/,
+    "const goFlag = () => false; const proxyGo = () => { throw new Error('flag mati'); };",
+  );
+  const js = ts.transpileModule(legacySrc, {
     compilerOptions: {
       module: ts.ModuleKind.ESNext,
       target: ts.ScriptTarget.ES2022,

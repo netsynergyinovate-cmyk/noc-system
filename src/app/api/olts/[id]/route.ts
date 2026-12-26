@@ -44,6 +44,14 @@ export async function GET(request: Request, context: Context) {
 // `?skipTest=1` melewati tes login (setup offline).
 export async function PUT(request: Request, context: Context) {
   const { id: rawId } = await context.params;
+  // Batch 20 sisipan method saja; GET tetap Batch 16.
+  if (goFlag("olt-crud")) {
+    return proxyGo(
+      request,
+      "olt-crud",
+      `/api/olts/${encodeGoPathSegment(rawId)}`,
+    );
+  }
   const audit = withAudit({
     action: "olt-updated",
     getTarget: () => target(rawId),
@@ -75,6 +83,13 @@ export async function PUT(request: Request, context: Context) {
 
 export async function DELETE(request: Request, context: Context) {
   const { id: rawId } = await context.params;
+  if (goFlag("olt-crud")) {
+    return proxyGo(
+      request,
+      "olt-crud",
+      `/api/olts/${encodeGoPathSegment(rawId)}`,
+    );
+  }
   const audit = withAudit({
     action: "olt-deleted",
     getTarget: () => target(rawId),

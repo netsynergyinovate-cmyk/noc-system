@@ -331,16 +331,31 @@ func simData(typ string) OrderedMap {
 	}
 }
 
-// resolveOnce: satu resolusi, tolak blocklist isBlockedIP, kembalikan
-// IP yang akan di-dial (anti rebinding). LAN/private/loopback boleh.
-func (p *Prober) resolveOnce(ctx context.Context, host string) (net.IP, error) {
+// ErrBlockedIP: literal/hasil resolusi masuk blocklist
+// metadata/link-local/unspecified/multicast (S1 Batch 20).
+var ErrBlockedIP = errBlockedIP
+
+// IsBlockedIP ekspor isBlockedIP untuk pemanggil di luar
+// paket (uji OLT HTTP/telnet Batch 20): daftar blokir satu
+// sumber, jangan salin.
+func IsBlockedIP(ip net.IP) bool { return isBlockedIP(ip) }
+
+// ResolveOnce: satu resolusi, tolak blocklist isBlockedIP,
+// kembalikan IP yang akan di-dial (anti rebinding: dial IP
+// ini, jangan resolve ulang). LAN/private/loopback/CGNAT
+// boleh. lookup nil = resolver bawaan; tes menyuntik fake.
+func ResolveOnce(ctx context.Context, host string,
+	lookup func(ctx context.Context, host string) ([]net.IP, error)) (net.IP, error) {
+	if strings.EqualFold(strings.TrimSuffix(host, "."),
+		"metadata.google.internal") {
+		return nil, errBlockedIP
+	}
 	if ip := net.ParseIP(host); ip != nil {
 		if isBlockedIP(ip) {
 			return nil, errBlockedIP
 		}
 		return ip, nil
 	}
-	lookup := p.Lookup
 	if lookup == nil {
 		lookup = func(ctx context.Context, host string) ([]net.IP, error) {
 			addrs, err := net.DefaultResolver.LookupIPAddr(ctx, host)
@@ -361,11 +376,27 @@ func (p *Prober) resolveOnce(ctx context.Context, host string) (net.IP, error) {
 	if len(ips) == 0 {
 		return nil, &net.DNSError{Err: "no such host", Name: host, IsNotFound: true}
 	}
-	ip := ips[0]
-	if isBlockedIP(ip) {
-		return nil, errBlockedIP
+	// Hostname bisa resolve IPv6+IPv4 (mis. localhost
+	// ::1 lalu 127.0.0.1); legacy fetch mencoba keduanya.
+	// Dial satu IP hasil resolusi ini saja (anti-rebinding):
+	// tolak bila ada hasil terblokir, utamakan IPv4 pertama.
+	var first net.IP
+	for _, ip := range ips {
+		if isBlockedIP(ip) {
+			return nil, errBlockedIP
+		}
+		if first == nil {
+			first = ip
+		}
+		if ip.To4() != nil {
+			return ip, nil
+		}
 	}
-	return ip, nil
+	return first, nil
+}
+
+func (p *Prober) resolveOnce(ctx context.Context, host string) (net.IP, error) {
+	return ResolveOnce(ctx, host, p.Lookup)
 }
 
 var errBlockedIP = errors.New("alamat link-local/metadata/unspecified/multicast ditolak")

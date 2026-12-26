@@ -52,6 +52,11 @@ client_secret_*.json
 # Dump kode, artefak AI, backup, tangkapan layar, dan dokumen non-repo
 repomix-output.xml
 backups/
+# Pengecualian sempit Batch 36: route deploy backups
+# adalah kode sumber, bukan dump; hanya file ini.
+!src/app/api/deploy/backups/
+src/app/api/deploy/backups/*
+!src/app/api/deploy/backups/route.ts
 screenshots/
 .omc/
 

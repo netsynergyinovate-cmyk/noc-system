@@ -4,10 +4,13 @@ import {
   updateMismatchResolution,
 } from "@/services/billing.service";
 import { updateMismatchSchema } from "@/validators/billing";
+import { goFlag, proxyGo } from "@/lib/go-proxy";
 
 export const runtime = "nodejs";
 
 export async function GET(request: Request) {
+  if (goFlag("billing-mismatch-read"))
+    return proxyGo(request, "billing-mismatch-read", "/api/billing/mismatches");
   return withApiSession(request, async () => {
     const data = await getMismatchResolutions();
     return Response.json({ ok: true, data });
@@ -15,6 +18,9 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
+  // Batch 25 mutasi: flag mati = legacy utuh di bawah.
+  if (goFlag("billing-mismatch-write"))
+    return proxyGo(request, "billing-mismatch-write", "/api/billing/mismatches");
   return withApiSession(request, async (session) => {
     let body: unknown;
     try {
@@ -52,9 +58,13 @@ export async function POST(request: Request) {
 }
 
 export async function PATCH(request: Request) {
+  if (goFlag("billing-mismatch-write"))
+    return proxyGo(request, "billing-mismatch-write", "/api/billing/mismatches");
   return POST(request);
 }
 
 export async function PUT(request: Request) {
+  if (goFlag("billing-mismatch-write"))
+    return proxyGo(request, "billing-mismatch-write", "/api/billing/mismatches");
   return POST(request);
 }

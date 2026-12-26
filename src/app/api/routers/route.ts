@@ -23,6 +23,11 @@ export async function GET(request: Request) {
 // router:manage. Izin diperiksa sebelum isi permintaan dibaca: akun hanya-lihat
 // mendapat 403 bahkan untuk body yang rusak.
 export function POST(request: Request) {
+  // Batch 21: flag menyala = Go Jalur A; gagal = 502
+  // eksplisit tanpa fallback legacy.
+  if (goFlag("routers-crud")) {
+    return proxyGo(request, "routers-crud", "/api/routers");
+  }
   const audit = withAudit({
     action: "router-added",
     getTarget: (_req, res) => res.headers.get("Location") ?? "/api/routers",

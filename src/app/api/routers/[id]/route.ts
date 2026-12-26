@@ -43,6 +43,16 @@ export async function PATCH(
   request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
+  // Batch 21: flag menyala = Go Jalur A; gagal = 502
+  // eksplisit tanpa fallback legacy.
+  if (goFlag("routers-crud")) {
+    const { id } = await params;
+    return proxyGo(
+      request,
+      "routers-crud",
+      `/api/routers/${encodeGoPathSegment(id)}`,
+    );
+  }
   const audit = withAudit({
     action: "router-updated",
     getTarget: () => request.url,
@@ -68,6 +78,16 @@ export async function DELETE(
   request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
+  // Batch 21: flag menyala = Go Jalur A; gagal = 502
+  // eksplisit tanpa fallback legacy.
+  if (goFlag("routers-crud")) {
+    const { id } = await params;
+    return proxyGo(
+      request,
+      "routers-crud",
+      `/api/routers/${encodeGoPathSegment(id)}`,
+    );
+  }
   const audit = withAudit({
     action: "router-deleted",
     getTarget: () => request.url,

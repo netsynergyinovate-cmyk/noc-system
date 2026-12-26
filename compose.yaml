@@ -40,6 +40,8 @@ services:
       # JWT sesi: sama dengan backend (guard mutasi Go). Kosong = tidak diisi.
       JWT_SECRET: ${JWT_SECRET:-}
       DEVICE_SECRET: ${DEVICE_SECRET:-noc-device-secret-key-32chars-ok}
+      # Batch 20 Q1/Q2: fallback kunci jalur B ONT, sama app+backend, kosong bawaan.
+      ROUTER_SECRET_KEY: ${ROUTER_SECRET_KEY:-}
       DASHBOARD_DATA: ${DASHBOARD_DATA:-live}
       DATA_MODE: ${DATA_MODE:-nyata}
       ALLOW_EMPTY_DEVICES: "true"
@@ -54,6 +56,11 @@ services:
       # ikat TR-069, dll): nama layanan Compose, BUKAN localhost (app dan
       # backend adalah kontainer berbeda; localhost di dalam app = app sendiri).
       BACKEND_INTERNAL_URL: ${BACKEND_INTERNAL_URL:-http://backend:8080}
+      # Batch 36: token monitor + kunci master SSH
+      # whitelist kosong app+backend, nilai tidak
+      # disalin, kosong = absen persis legacy (Q5).
+      MONITOR_TOKEN: ${MONITOR_TOKEN:-}
+      SSH_KEY_SECRET: ${SSH_KEY_SECRET:-}
       # Batch 2 pilot Go notes/tutorial: hanya "1" menyalakan proxy ke Go;
       # kosong/lain = legacy Next (bawaan mati, rollback = kosongkan + restart app).
       GO_NOTES: ${GO_NOTES:-}
@@ -111,6 +118,229 @@ services:
       GO_OLT_SYNC_NAMES_WRITE: ${GO_OLT_SYNC_NAMES_WRITE:-}
       GO_ONU_REBOOT: ${GO_ONU_REBOOT:-}
       GO_ONU_UNBIND: ${GO_ONU_UNBIND:-}
+      GO_CPE_TEST: ${GO_CPE_TEST:-}
+      GO_ROUTER_DISCOVER: ${GO_ROUTER_DISCOVER:-}
+      GO_ROUTER_TEST: ${GO_ROUTER_TEST:-}
+      GO_ROUTER_PING: ${GO_ROUTER_PING:-}
+      GO_CPE_WIFI: ${GO_CPE_WIFI:-}
+      GO_CPE_REBOOT: ${GO_CPE_REBOOT:-}
+      # Batch 20 CRUD OLT/ONU/CPE/ONT + secrets 6 flag
+      # app-saja kosong bawaan (backend tidak menerima
+      # flag; urutan nyala onu-map, olt-match-changes,
+      # cpe-tasks, olt-crud, ont-web-settings,
+      # cpe-secrets terakhir).
+      GO_ONU_MAP: ${GO_ONU_MAP:-}
+      GO_OLT_MATCH_CHANGES: ${GO_OLT_MATCH_CHANGES:-}
+      GO_CPE_TASKS: ${GO_CPE_TASKS:-}
+      GO_OLT_CRUD: ${GO_OLT_CRUD:-}
+      GO_ONT_WEB_SETTINGS: ${GO_ONT_WEB_SETTINGS:-}
+      GO_CPE_SECRETS: ${GO_CPE_SECRETS:-}
+      # Batch 21 CRUD routers + source-ip + bootstrap 3
+      # flag app-saja kosong bawaan (backend tidak menerima
+      # flag; urutan nyala router-source-ip, routers-crud,
+      # router-bootstrap terakhir).
+      GO_ROUTER_SOURCE_IP: ${GO_ROUTER_SOURCE_IP:-}
+      GO_ROUTERS_CRUD: ${GO_ROUTERS_CRUD:-}
+      GO_ROUTER_BOOTSTRAP: ${GO_ROUTER_BOOTSTRAP:-}
+      # Batch 22 anomalies inti 5 flag app-saja kosong
+      # bawaan (backend tidak menerima flag; urutan nyala
+      # anomalies-read, diagnostics-compare, anomalies-
+      # detect, customer-incidents, anomalies-write
+      # terakhir).
+      GO_ANOMALIES_READ: ${GO_ANOMALIES_READ:-}
+      GO_DIAGNOSTICS_COMPARE: ${GO_DIAGNOSTICS_COMPARE:-}
+      GO_ANOMALIES_DETECT: ${GO_ANOMALIES_DETECT:-}
+      GO_CUSTOMER_INCIDENTS: ${GO_CUSTOMER_INCIDENTS:-}
+      GO_ANOMALIES_WRITE: ${GO_ANOMALIES_WRITE:-}
+      # Batch 23 alerts + tickets 4 flag app-saja kosong
+      # bawaan (backend tidak menerima flag; urutan nyala
+      # alerts-read, alerts-ticket, alerts-handle,
+      # alerts-notify WA terakhir).
+      GO_ALERTS_READ: ${GO_ALERTS_READ:-}
+      GO_ALERTS_TICKET: ${GO_ALERTS_TICKET:-}
+      GO_ALERTS_HANDLE: ${GO_ALERTS_HANDLE:-}
+      GO_ALERTS_NOTIFY: ${GO_ALERTS_NOTIFY:-}
+      # Batch 24 billing baca 9 GET 6 flag app-saja kosong
+      # bawaan (backend tidak menerima flag; urutan nyala
+      # billing-read, billing-runsnet-read tab DB,
+      # billing-invoice-wa, billing-runsnet-settings,
+      # billing-mismatch-read Q2 ditahan,
+      # billing-runsnet-live terakhir).
+      GO_BILLING_READ: ${GO_BILLING_READ:-}
+      GO_BILLING_RUNSNET_READ: ${GO_BILLING_RUNSNET_READ:-}
+      GO_BILLING_INVOICE_WA: ${GO_BILLING_INVOICE_WA:-}
+      GO_BILLING_RUNSNET_SETTINGS: ${GO_BILLING_RUNSNET_SETTINGS:-}
+      GO_BILLING_MISMATCH_READ: ${GO_BILLING_MISMATCH_READ:-}
+      GO_BILLING_RUNSNET_LIVE: ${GO_BILLING_RUNSNET_LIVE:-}
+      # Batch 25 billing mutasi 11 endpoint 6 flag
+      # app-saja kosong bawaan (backend tidak menerima
+      # flag; urutan nyala billing-mismatch-write
+      # berpasangan mismatch-read, billing-sync,
+      # billing-runsnet-settings-write, billing-test,
+      # billing-runsnet-settings-test,
+      # billing-runsnet-sync terakhir + scheduler Next
+      # berhenti saat flag itu nyala).
+      GO_BILLING_MISMATCH_WRITE: ${GO_BILLING_MISMATCH_WRITE:-}
+      GO_BILLING_SYNC: ${GO_BILLING_SYNC:-}
+      GO_BILLING_RUNSNET_SETTINGS_WRITE: ${GO_BILLING_RUNSNET_SETTINGS_WRITE:-}
+      GO_BILLING_TEST: ${GO_BILLING_TEST:-}
+      GO_BILLING_RUNSNET_SETTINGS_TEST: ${GO_BILLING_RUNSNET_SETTINGS_TEST:-}
+      GO_BILLING_RUNSNET_SYNC: ${GO_BILLING_RUNSNET_SYNC:-}
+      # Batch 26 payment 6 endpoint 5 flag app-saja
+      # kosong bawaan (backend tidak menerima flag;
+      # urutan nyala payment-methods-read,
+      # payment-methods-write, kasir-customers-put,
+      # kasir-sync, bot-payment-proof terakhir).
+      GO_PAYMENT_METHODS_READ: ${GO_PAYMENT_METHODS_READ:-}
+      GO_PAYMENT_METHODS_WRITE: ${GO_PAYMENT_METHODS_WRITE:-}
+      GO_KASIR_CUSTOMERS_PUT: ${GO_KASIR_CUSTOMERS_PUT:-}
+      GO_KASIR_SYNC: ${GO_KASIR_SYNC:-}
+      GO_BOT_PAYMENT_PROOF: ${GO_BOT_PAYMENT_PROOF:-}
+      # Batch 27 fondasi dedupe+shadow bot 0 endpoint:
+      # GO_BOT_DEDUPE app-saja, GO_BOT_SHADOW app+backend,
+      # kosong bawaan literal "1" (urutan nyala: deploy
+      # penerima flag mati, shadow backend lalu app,
+      # dedupe terakhir sesudah gateway messageId terbukti).
+      GO_BOT_DEDUPE: ${GO_BOT_DEDUPE:-}
+      GO_BOT_SHADOW: ${GO_BOT_SHADOW:-}
+      # Batch 28 bot baca/admin 14 GET 6 flag app-saja
+      # kosong bawaan literal "1" (backend tidak menerima
+      # flag; urutan nyala billing, admin, queue,
+      # reminder, settings, invoice-image terakhir).
+      GO_BOT_READ_BILLING: ${GO_BOT_READ_BILLING:-}
+      GO_BOT_READ_ADMIN: ${GO_BOT_READ_ADMIN:-}
+      GO_BOT_READ_QUEUE: ${GO_BOT_READ_QUEUE:-}
+      GO_BOT_READ_REMINDER: ${GO_BOT_READ_REMINDER:-}
+      GO_BOT_READ_SETTINGS: ${GO_BOT_READ_SETTINGS:-}
+      GO_BOT_INVOICE_IMAGE: ${GO_BOT_INVOICE_IMAGE:-}
+      # Batch 29 bot mutasi non-inbound 11 endpoint:
+      # 6 flag app-saja bawaan kosong (literal "1"
+      # menyalakan), urutan sessions->phones->
+      # settings->query->notices->outbox terakhir.
+      GO_BOT_WRITE_SESSIONS: ${GO_BOT_WRITE_SESSIONS:-}
+      GO_BOT_WRITE_PHONES: ${GO_BOT_WRITE_PHONES:-}
+      GO_BOT_WRITE_SETTINGS: ${GO_BOT_WRITE_SETTINGS:-}
+      GO_BOT_WRITE_QUERY: ${GO_BOT_WRITE_QUERY:-}
+      GO_BOT_WRITE_NOTICES: ${GO_BOT_WRITE_NOTICES:-}
+      GO_BOT_WRITE_OUTBOX: ${GO_BOT_WRITE_OUTBOX:-}
+      # Batch 30 WhatsApp + v1/wa 12 endpoint: 6 flag
+      # app-saja bawaan kosong (literal "1"
+      # menyalakan), urutan read->recipients->v1-read
+      # ->v1-send->send (send+logs POST satu grup)
+      # ->retry terakhir. Backend tidak menerima flag;
+      # WHATSAPP_API_KEY/BETTER_AUTH_SECRET/URL/
+      # INVOICE_PUBLIC_URL/BOT_BRAND/RUNSNET_* backend
+      # whitelist kosong sudah ada, nilai app tidak
+      # disalin (nilai efektif wajib sama, Q5/Q6).
+      GO_WHATSAPP_READ: ${GO_WHATSAPP_READ:-}
+      GO_WHATSAPP_RECIPIENTS: ${GO_WHATSAPP_RECIPIENTS:-}
+      GO_V1_WA_READ: ${GO_V1_WA_READ:-}
+      GO_V1_WA_SEND: ${GO_V1_WA_SEND:-}
+      GO_WHATSAPP_SEND: ${GO_WHATSAPP_SEND:-}
+      GO_WHATSAPP_RETRY: ${GO_WHATSAPP_RETRY:-}
+      # Batch 31 bot inbound cutover: 1 flag app-saja
+      # bawaan kosong (literal "1" menyalakan), paling
+      # akhir sesudah shadow selisih-nol + dedupe
+      # legacy terbukti. Backend tidak menerima flag;
+      # Info paket whitelist kosong dua sisi di
+      # bawah, nilai tidak disalin (Q9).
+      GO_BOT_INBOUND: ${GO_BOT_INBOUND:-}
+      # Batch 32 onboarding 10 endpoint: 3 flag app-saja
+      # bawaan kosong (literal "1" menyalakan), urutan
+      # read->write->mikrotik probe terakhir. Backend
+      # tidak menerima flag. Env integrasi yang absen
+      # di compose TIDAK ditambah sisi app/backend
+      # (M1: WHATSAPP_API_KEY app mengubah kirim/retry
+      # WA legacy flag-mati; nama absen lain mengubah
+      # status/mode overview legacy) — paritas overview
+      # dijaga sisi Go dengan menganggapnya absen.
+      GO_ONBOARDING_READ: ${GO_ONBOARDING_READ:-}
+      GO_ONBOARDING_WRITE: ${GO_ONBOARDING_WRITE:-}
+      GO_ONBOARDING_MIKROTIK: ${GO_ONBOARDING_MIKROTIK:-}
+      # Batch 33 settings/api-keys/ticket 9 endpoint:
+      # 5 flag app-saja bawaan kosong (literal "1"
+      # menyalakan), urutan settings-read -> tiket ->
+      # api-keys-read -> settings-write -> api-keys-
+      # write terakhir. Backend tidak menerima flag;
+      # REALTIME_TOKEN_SECRET/BACKEND_URL/BETTER_AUTH_
+      # URL backend whitelist sudah ada, nilai efektif
+      # wajib sama app sebelum flag (Q6), secret tidak
+      # disalin.
+      GO_SETTINGS_READ: ${GO_SETTINGS_READ:-}
+      GO_REALTIME_TICKET: ${GO_REALTIME_TICKET:-}
+      GO_API_KEYS_READ: ${GO_API_KEYS_READ:-}
+      GO_SETTINGS_WRITE: ${GO_SETTINGS_WRITE:-}
+      GO_API_KEYS_WRITE: ${GO_API_KEYS_WRITE:-}
+      # Batch 34 migrations 7 endpoint: 6 flag app-saja
+      # bawaan kosong (literal "1" menyalakan), urutan
+      # status -> read -> version-read -> verify ->
+      # version-apply -> run terakhir sesudah keputusan
+      # K kepemilikan migrasi + backup terbukti.
+      # Backend tidak menerima flag.
+      GO_MIGRATIONS_STATUS: ${GO_MIGRATIONS_STATUS:-}
+      GO_MIGRATIONS_READ: ${GO_MIGRATIONS_READ:-}
+      GO_MIGRATIONS_VERSION_READ: ${GO_MIGRATIONS_VERSION_READ:-}
+      GO_MIGRATIONS_VERIFY: ${GO_MIGRATIONS_VERIFY:-}
+      GO_MIGRATIONS_VERSION_APPLY: ${GO_MIGRATIONS_VERSION_APPLY:-}
+      GO_MIGRATIONS_RUN: ${GO_MIGRATIONS_RUN:-}
+      # Batch 35 transfer + sheets-agent 5 endpoint:
+      # 3 flag app-saja bawaan kosong (literal "1"
+      # menyalakan), urutan transfer-read -> transfer-
+      # run (simulasi kosong Q1) -> sheets-agent
+      # tanpa auth terakhir (Q2 blocker). Backend
+      # tidak menerima flag.
+      GO_TRANSFER_READ: ${GO_TRANSFER_READ:-}
+      GO_TRANSFER_RUN: ${GO_TRANSFER_RUN:-}
+      GO_SHEETS_AGENT: ${GO_SHEETS_AGENT:-}
+      # Batch 36 deploy baca + OPTIONS 18 endpoint:
+      # 5 flag app-saja bawaan kosong (literal "1"
+      # menyalakan), urutan public -> session ->
+      # manage -> monitor -> access-info terakhir
+      # (SSH + token plaintext Q4 blocker). Backend
+      # tidak menerima flag.
+      GO_DEPLOY_READ_PUBLIC: ${GO_DEPLOY_READ_PUBLIC:-}
+      GO_DEPLOY_READ_SESSION: ${GO_DEPLOY_READ_SESSION:-}
+      GO_DEPLOY_READ_MANAGE: ${GO_DEPLOY_READ_MANAGE:-}
+      GO_DEPLOY_MONITOR: ${GO_DEPLOY_MONITOR:-}
+      GO_DEPLOY_ACCESS_INFO: ${GO_DEPLOY_ACCESS_INFO:-}
+      # Batch 37 deploy mutasi/SSH/execute/rollback
+      # 15 endpoint: 9 flag app-saja bawaan kosong
+      # (literal "1" menyalakan), urutan write-
+      # session -> markers-write -> config-write ->
+      # history-write -> ssh-credentials-write ->
+      # ssh-probe -> ssh-exec -> rollback -> execute
+      # terakhir. Backend tidak menerima flag.
+      GO_DEPLOY_WRITE_SESSION: ${GO_DEPLOY_WRITE_SESSION:-}
+      GO_DEPLOY_MARKERS_WRITE: ${GO_DEPLOY_MARKERS_WRITE:-}
+      GO_DEPLOY_CONFIG_WRITE: ${GO_DEPLOY_CONFIG_WRITE:-}
+      GO_DEPLOY_HISTORY_WRITE: ${GO_DEPLOY_HISTORY_WRITE:-}
+      GO_DEPLOY_SSH_CREDENTIALS_WRITE: ${GO_DEPLOY_SSH_CREDENTIALS_WRITE:-}
+      GO_DEPLOY_SSH_PROBE: ${GO_DEPLOY_SSH_PROBE:-}
+      GO_DEPLOY_SSH_EXEC: ${GO_DEPLOY_SSH_EXEC:-}
+      GO_DEPLOY_ROLLBACK: ${GO_DEPLOY_ROLLBACK:-}
+      GO_DEPLOY_EXECUTE: ${GO_DEPLOY_EXECUTE:-}
+      # Batch 38 health endpoint terakhir, nyala
+      # paling akhir; app-saja, backend tidak terima.
+      GO_HEALTH: ${GO_HEALTH:-}
+      # Batch 34: env versi/folder migrasi yang sama
+      # app+backend agar currentVersion/plan Go identik
+      # legacy; whitelist kosong, nilai app tidak
+      # disalin, nilai efektif wajib sama sebelum flag
+      # (Q8), ori beda backup.
+      APP_VERSION: ${APP_VERSION:-}
+      NEXT_PUBLIC_APP_VERSION: ${NEXT_PUBLIC_APP_VERSION:-}
+      DRIZZLE_MIGRATIONS_DIR: ${DRIZZLE_MIGRATIONS_DIR:-}
+      # Batch 26: env Kasir/brand/verify yang sama
+      # app+backend agar trigger/struk Go identik legacy
+      # (Q6: nilai efektif wajib sama, secret ori beda
+      # backup, kosong = verified tanpa trigger persis
+      # legacy; nilai tidak dicatat log).
+      KASIR_API_URL: ${KASIR_API_URL:-}
+      KASIR_WEBHOOK_SECRET: ${KASIR_WEBHOOK_SECRET:-}
+      NOC_PAYMENT_SECRET: ${NOC_PAYMENT_SECRET:-}
+      BOT_BRAND: ${BOT_BRAND:-}
+      BOT_PACKAGE_INFO: ${BOT_PACKAGE_INFO:-}
+      INVOICE_PUBLIC_URL: ${INVOICE_PUBLIC_URL:-}
       GO_MAP_READ: ${GO_MAP_READ:-}
       GO_PETA_READ: ${GO_PETA_READ:-}
       GO_BILLING_WA: ${GO_BILLING_WA:-}
@@ -215,9 +445,34 @@ services:
       JWT_SECRET: ${JWT_SECRET:-}
       # Kunci yang sama dengan aplikasi: membuka kata sandi router terenkripsi di database.
       DEVICE_SECRET: ${DEVICE_SECRET:-noc-device-secret-key-32chars-ok}
+      # Batch 20 Q1/Q2: fallback kunci jalur B ONT, sama app+backend, kosong bawaan.
+      ROUTER_SECRET_KEY: ${ROUTER_SECRET_KEY:-}
       DASHBOARD_DATA: ${DASHBOARD_DATA:-live}
+      # Batch 23: kunci gateway WA yang sama legacy app
+      # (fonnte); kosong = kirim disimulasikan persis
+      # legacy. Bukan flag; nilai tidak dicatat log.
+      WHATSAPP_API_KEY: ${WHATSAPP_API_KEY:-}
       # Batch 14: sama dengan app (pemilik collector Go).
       GO_TRAFFIC_VLANS: ${GO_TRAFFIC_VLANS:-}
+      # Batch 27: shadow bot Go, rute internal hanya
+      # terdaftar bila literal "1" saat startup backend.
+      GO_BOT_SHADOW: ${GO_BOT_SHADOW:-}
+      # Batch 26: env Kasir/brand/verify yang sama
+      # app+backend agar trigger/struk Go identik legacy
+      # (Q6: nilai efektif wajib sama, secret ori beda
+      # backup, kosong = verified tanpa trigger persis
+      # legacy; nilai tidak dicatat log).
+      KASIR_API_URL: ${KASIR_API_URL:-}
+      KASIR_WEBHOOK_SECRET: ${KASIR_WEBHOOK_SECRET:-}
+      NOC_PAYMENT_SECRET: ${NOC_PAYMENT_SECRET:-}
+      BOT_BRAND: ${BOT_BRAND:-}
+      BOT_PACKAGE_INFO: ${BOT_PACKAGE_INFO:-}
+      INVOICE_PUBLIC_URL: ${INVOICE_PUBLIC_URL:-}
+      # Batch 28: BETTER_AUTH_SECRET backend whitelist
+      # kosong (nilai app tidak disalin); token QR/
+      # verifyUrl Go cocok hanya bila nilai efektif
+      # app=backend sama, ori beda backup (Q2).
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:-}
       # Alias demo/live yang sama dengan app (resolusi env.ts).
       DATA_MODE: ${DATA_MODE:-nyata}
       # Batch 7 pullFresh RunsNet backend Go: config DB billing_credentials
@@ -293,7 +548,51 @@ services:
       BILLING_PASSWORD: ${BILLING_PASSWORD:-}
       BILLING_MODE: ${BILLING_MODE:-}
       BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:-noc-system-secure-auth-secret-32-chars}
-      BACKEND_URL: ${BACKEND_URL:-}
+      # Batch 33: bawaan sama efektif app di file ini
+      # agar wsUrl/apiUrl tiket Go identik legacy;
+      # nilai .env menang dua sisi (Q6).
+      BACKEND_URL: ${BACKEND_URL:-http://localhost:8080}
+      # Batch 34: env versi/folder migrasi backend
+      # whitelist kosong (nilai app tidak disalin);
+      # kosong = versi bawaan 1.0.0.0 + katalog embed
+      # byte-identik drizzle/, nilai efektif wajib
+      # sama app sebelum flag (Q8).
+      APP_VERSION: ${APP_VERSION:-}
+      NEXT_PUBLIC_APP_VERSION: ${NEXT_PUBLIC_APP_VERSION:-}
+      DRIZZLE_MIGRATIONS_DIR: ${DRIZZLE_MIGRATIONS_DIR:-}
+      # Batch 35: env transfer/sheets backend saja
+      # whitelist kosong, nilai tidak disalin, nilai
+      # efektif wajib sama app sebelum flag (Q6),
+      # ori beda backup. Sengaja tidak ditambah sisi
+      # app: kosong eksplisit TRANSFER_BATCH_SIZE/
+      # TIMEOUT/STRATEGY menggagalkan zod legacy
+      # flag-mati (koersi "" -> 0); app legacy tetap
+      # membaca env di luar compose seperti hari ini.
+      SOURCE_DATABASE_URL: ${SOURCE_DATABASE_URL:-}
+      TARGET_DATABASE_URL: ${TARGET_DATABASE_URL:-}
+      TRANSFER_BATCH_SIZE: ${TRANSFER_BATCH_SIZE:-}
+      TRANSFER_CONFLICT_STRATEGY: ${TRANSFER_CONFLICT_STRATEGY:-}
+      TRANSFER_DRY_RUN: ${TRANSFER_DRY_RUN:-}
+      TRANSFER_TIMEOUT_MS: ${TRANSFER_TIMEOUT_MS:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GOOGLE_CLIENT_EMAIL: ${GOOGLE_CLIENT_EMAIL:-}
+      GOOGLE_PRIVATE_KEY: ${GOOGLE_PRIVATE_KEY:-}
+      NOC_SPREADSHEET_ID: ${NOC_SPREADSHEET_ID:-}
+      # Batch 36: env deploy/monitor/SSH backend
+      # whitelist kosong, nilai tidak disalin, nilai
+      # efektif wajib sama app sebelum flag (Q3/Q5/
+      # Q7), ori beda backup. DEPLOY_PAGE_ROLE
+      # cermin bawaan app file ini; NODE_ENV cermin
+      # app production (targetEnvironment + mode
+      # env-validation Go identik legacy).
+      DEPLOY_PAGE_ROLE: ${DEPLOY_PAGE_ROLE:-local}
+      MONITOR_TOKEN: ${MONITOR_TOKEN:-}
+      SSH_KEY_SECRET: ${SSH_KEY_SECRET:-}
+      # Batch 37: NOC_PREBUILT_RELEASE backend
+      # whitelist kosong, nilai efektif sama app
+      # sebelum flag execute (Q1/Q12), tidak disalin.
+      NOC_PREBUILT_RELEASE: ${NOC_PREBUILT_RELEASE:-}
+      NODE_ENV: production
     extra_hosts:
       - "host.docker.internal:host-gateway"
     healthcheck:

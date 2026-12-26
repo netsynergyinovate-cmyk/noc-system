@@ -1,3 +1,4 @@
+import { goFlag, proxyGo } from "@/lib/go-proxy";
 import { getRawPool } from "@/db";
 import { withApiSession } from "@/lib/api";
 import { roleNames } from "@/lib/roles";
@@ -11,6 +12,8 @@ export const runtime = "nodejs";
  * akun biasa tidak bisa mempromosikan dirinya sendiri.
  */
 export function GET(request: Request) {
+  if (goFlag("settings-read"))
+    return proxyGo(request, "settings-read", "/api/settings/role");
   return withApiSession(request, async (session) => {
     const pool = getRawPool();
     const res = await pool.query(

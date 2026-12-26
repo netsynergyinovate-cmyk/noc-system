@@ -52,6 +52,14 @@ export async function GET(request: Request, context: Context) {
 // Konfirmasi satu dugaan; bukti dihitung ulang di server, audit `onu-change-applied`.
 export async function POST(request: Request, context: Context) {
   const { id: rawId } = await context.params;
+  // Batch 20 sisipan POST saja; GET tetap Batch 16.
+  if (goFlag("olt-match-changes")) {
+    return proxyGo(
+      request,
+      "olt-match-changes",
+      `/api/olts/${encodeGoPathSegment(rawId)}/onu-changes`,
+    );
+  }
   return withApiPermission(request, { cpe: ["manage"] }, async (session) => {
     const id = await requireOlt(rawId);
     const { onuId } = applySchema.parse(await readJson(request));

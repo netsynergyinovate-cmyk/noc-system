@@ -7,6 +7,7 @@ import {
   previewProvision,
 } from "@/services/router-provision.service";
 import { connectionSchema, failure, toConn } from "../_shared";
+import { goFlag, proxyGo } from "@/lib/go-proxy";
 
 export const runtime = "nodejs";
 
@@ -35,6 +36,11 @@ const PLAN_ERRORS =
 
 // Body (berisi kata sandi) tidak pernah ikut audit: target hanya URL.
 export const POST = (request: Request) => {
+  // Batch 21: flag menyala = Go Jalur A; gagal = 502
+  // eksplisit tanpa fallback legacy.
+  if (goFlag("router-bootstrap")) {
+    return proxyGo(request, "router-bootstrap", "/api/routers/bootstrap/apply");
+  }
   const audit = withAudit({
     action: "router-provisioned",
     getTarget: () => request.url,

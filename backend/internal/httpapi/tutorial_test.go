@@ -77,16 +77,22 @@ func TestTutorialGetSingle(t *testing.T) {
 		t.Errorf("DB mati fallback: %d", rec.Code)
 	}
 	f.tutorial.getErr = nil
-	// Tidak ditemukan + prototype: 404 datar persis.
-	for _, page := range []string{"/tidak-ada", "constructor", "toString", "__proto__"} {
+	// Tidak ditemukan: 404 datar persis.
+	rec = f.do("GET", "/api/tutorial/content?page=/tidak-ada", "", batch2SessionHeaders("user-1"))
+	if rec.Code != 404 ||
+		rec.Body.String() != `{"error":"Tips untuk halaman \"/tidak-ada\" tidak ditemukan"}` {
+		t.Errorf("tidak-ada: %d %s", rec.Code, rec.Body.String())
+	}
+	// Prototype registry legacy (korpus gerbang Batch 32):
+	// __proto__ data kosong, anggota fungsi {} kosong.
+	rec = f.do("GET", "/api/tutorial/content?page=__proto__", "", batch2SessionHeaders("user-1"))
+	if rec.Code != 200 || rec.Body.String() != `{"data":{}}` {
+		t.Errorf("__proto__: %d %s", rec.Code, rec.Body.String())
+	}
+	for _, page := range []string{"constructor", "toString", "hasOwnProperty"} {
 		rec = f.do("GET", "/api/tutorial/content?page="+page, "", batch2SessionHeaders("user-1"))
-		if rec.Code != 404 {
+		if rec.Code != 200 || rec.Body.String() != `{}` {
 			t.Errorf("page=%s: %d %s", page, rec.Code, rec.Body.String())
-			continue
-		}
-		want := `{"error":"Tips untuk halaman \"` + page + `\" tidak ditemukan"}`
-		if rec.Body.String() != want {
-			t.Errorf("page=%s body %s want %s", page, rec.Body.String(), want)
 		}
 	}
 	// Duplikat page pertama menang; parameter asing diabaikan.

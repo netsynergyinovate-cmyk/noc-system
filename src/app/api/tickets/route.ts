@@ -1,10 +1,14 @@
 import { NextResponse } from "next/server";
 import { readJson, withApiSession } from "@/lib/api";
 import { updateAlertTicket, getAlertTicket } from "@/services/alerts.service";
+import { goFlag, proxyGo } from "@/lib/go-proxy";
 
 export const runtime = "nodejs";
 
 export function GET(request: Request) {
+  // Batch 23: permukaan kedua ticket, flag sama.
+  if (goFlag("alerts-ticket"))
+    return proxyGo(request, "alerts-ticket", "/api/tickets");
   return withApiSession(request, async () => {
     const url = new URL(request.url);
     const alertId = url.searchParams.get("alertId");
@@ -26,6 +30,8 @@ export function GET(request: Request) {
 }
 
 export function POST(request: Request) {
+  if (goFlag("alerts-ticket"))
+    return proxyGo(request, "alerts-ticket", "/api/tickets");
   return withApiSession(request, async (session) => {
     const raw = await readJson(request);
     const body =

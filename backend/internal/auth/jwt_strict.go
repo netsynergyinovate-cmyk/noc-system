@@ -31,54 +31,68 @@ var ErrInvalidSessionJWT = errors.New("token sesi tidak valid")
 // ParseJWT lama tidak diubah dan tetap dipakai jalur existing; fungsi ini
 // khusus fondasi mutasi.
 func VerifySessionJWT(token string, secret []byte, now time.Time) (string, error) {
+	userID, _, err := VerifySessionJWTWithSubject(token, secret, now)
+	return userID, err
+}
+
+// VerifySessionJWTWithSubject sama persis, ditambah
+// klaim sub apa adanya (legacy getSession memakai
+// claims.sub sebagai fallback nama; sub bukan
+// fallback user_id dan tipenya tidak divalidasi).
+func VerifySessionJWTWithSubject(token string, secret []byte, now time.Time) (string, any, error) {
 	if len(secret) == 0 {
-		return "", ErrInvalidSessionJWT
+		return "", nil, ErrInvalidSessionJWT
 	}
 	parts := strings.Split(token, ".")
 	if len(parts) != 3 || parts[0] == "" || parts[1] == "" || parts[2] == "" {
-		return "", ErrInvalidSessionJWT
+		return "", nil, ErrInvalidSessionJWT
 	}
 
 	headerBytes, err := base64.RawURLEncoding.DecodeString(parts[0])
 	if err != nil {
-		return "", ErrInvalidSessionJWT
+		return "", nil, ErrInvalidSessionJWT
 	}
 	var header struct {
 		Alg string `json:"alg"`
 	}
 	if err := json.Unmarshal(headerBytes, &header); err != nil || header.Alg != "HS256" {
-		return "", ErrInvalidSessionJWT
+		return "", nil, ErrInvalidSessionJWT
 	}
 
 	sig, err := base64.RawURLEncoding.DecodeString(parts[2])
 	if err != nil {
-		return "", ErrInvalidSessionJWT
+		return "", nil, ErrInvalidSessionJWT
 	}
 	mac := hmac.New(sha256.New, secret)
 	mac.Write([]byte(parts[0] + "." + parts[1]))
 	if subtle.ConstantTimeCompare(sig, mac.Sum(nil)) != 1 {
-		return "", ErrInvalidSessionJWT
+		return "", nil, ErrInvalidSessionJWT
 	}
 
 	claimsBytes, err := base64.RawURLEncoding.DecodeString(parts[1])
 	if err != nil {
-		return "", ErrInvalidSessionJWT
+		return "", nil, ErrInvalidSessionJWT
 	}
 	// Exp sebagai *float64: hilang -> nil, string/bool -> error unmarshal,
 	// keduanya ditolak. UserID bertipe string: angka/objek -> error.
 	var claims struct {
-		UserID string   `json:"user_id"`
-		Exp    *float64 `json:"exp"`
+		UserID  string          `json:"user_id"`
+		Subject json.RawMessage `json:"sub"`
+		Exp     *float64        `json:"exp"`
 	}
 	if err := json.Unmarshal(claimsBytes, &claims); err != nil {
-		return "", ErrInvalidSessionJWT
+		return "", nil, ErrInvalidSessionJWT
 	}
 	nowFractional := float64(now.Unix()) + float64(now.Nanosecond())/1e9
 	if claims.Exp == nil || nowFractional > *claims.Exp {
-		return "", ErrInvalidSessionJWT
+		return "", nil, ErrInvalidSessionJWT
 	}
 	if claims.UserID == "" {
-		return "", ErrInvalidSessionJWT
+		return "", nil, ErrInvalidSessionJWT
 	}
-	return claims.UserID, nil
+	var subject any
+	if len(claims.Subject) > 0 {
+		_ = json.Unmarshal(claims.Subject, &subject)
+	}
+	return claims.UserID, subject, nil
 }

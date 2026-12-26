@@ -7,6 +7,7 @@ import {
   testDeviceConnection,
 } from "@/services/device-connection-tester";
 import { testBillingConnectionSchema } from "@/validators/devices";
+import { goFlag, proxyGo } from "@/lib/go-proxy";
 
 export const runtime = "nodejs";
 
@@ -14,7 +15,9 @@ export const runtime = "nodejs";
 // sebelum body dibaca dan sebelum ada koneksi keluar. Body boleh kosong:
 // field yang tidak diisi jatuh ke BILLING_URL/USERNAME/PASSWORD di env.
 export const POST = (request: Request) =>
-  withApiPermission(request, { billing: ["manage"] }, async () => {
+  goFlag("billing-test")
+    ? proxyGo(request, "billing-test", "/api/billing/test")
+    : withApiPermission(request, { billing: ["manage"] }, async () => {
     const empty = (await request.clone().text()).trim() === "";
     const parsed = testBillingConnectionSchema.safeParse(
       empty ? {} : await readJson(request),

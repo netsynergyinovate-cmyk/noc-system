@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { goFlag, proxyGo } from "@/lib/go-proxy";
 import { readJson, withApiPermission } from "@/lib/api";
 import { runAutomaticSchemaMigrationsWithRetry } from "@/services/schema-migration-runner.service";
 
@@ -12,6 +13,8 @@ const runMigrationSchema = z
   .strict();
 
 export function POST(request: Request) {
+  if (goFlag("migrations-run"))
+    return proxyGo(request, "migrations-run", "/api/migrations/run");
   return withApiPermission(request, { router: ["manage"] }, async () => {
     const raw = await readJson(request).catch(() => ({}));
     const body = runMigrationSchema.parse(raw);

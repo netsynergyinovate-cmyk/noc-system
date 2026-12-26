@@ -2,10 +2,12 @@ package fase1
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"noc-isp/backend/internal/archive"
@@ -214,8 +216,15 @@ func (s *PGStore) NetflowStatus(ctx context.Context, freshSince time.Time) (int,
 	}
 	var total int
 	var last *time.Time
+	// count(*) tabel penuh (2,6 jt baris/48 jam) di HDD ORI >10 detik ->
+	// status 500 timeout. Total cukup estimasi pg_class (akurat untuk
+	// indikator demo/aktif), last dari index captured_at.
 	if err := s.pool.QueryRow(ctx,
-		`SELECT count(*)::int, max(captured_at) FROM netflow_samples`).Scan(&total, &last); err != nil {
+		`SELECT GREATEST(reltuples,0)::int FROM pg_class WHERE relname='netflow_samples'`).Scan(&total); err != nil {
+		return 0, nil, 0, err
+	}
+	if err := s.pool.QueryRow(ctx,
+		`SELECT captured_at FROM netflow_samples ORDER BY captured_at DESC LIMIT 1`).Scan(&last); err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return 0, nil, 0, err
 	}
 	var activeRouters int

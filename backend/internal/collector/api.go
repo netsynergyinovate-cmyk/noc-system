@@ -49,6 +49,27 @@ type apiConn struct {
 
 // dialAPI menghubungi router dan login. host tanpa port; port 8728 atau 8729.
 func dialAPI(ctx context.Context, host string, port int, useTLS bool, username, password string) (*apiConn, error) {
+	return dialAPIWith(ctx, host, port, useTLS, username, password, nil)
+}
+
+// dialAPIClient: pinned (preflight) dial PinnedIP persis
+// tanpa resolusi ulang/proxy, TLS ServerName hostname;
+// selain itu dial hostname persis perilaku poller lama.
+func (c *Client) dialAPIClient(ctx context.Context) (*apiConn, error) {
+	if c.pinnedIP == nil {
+		return dialAPI(ctx, c.apiHost, c.apiPort, c.apiTLS, c.username, c.password)
+	}
+	return dialAPIWith(ctx, c.apiHost, c.apiPort, c.apiTLS, c.username, c.password,
+		func(ctx context.Context, port int) (net.Conn, error) {
+			return c.dialPinned(ctx, port)
+		})
+}
+
+// dialAPIWith: open nil = dial hostname; open terisi =
+// dial TCP mentah ke IP pinned (TLS dibungkus di sini
+// dengan ServerName hostname).
+func dialAPIWith(ctx context.Context, host string, port int, useTLS bool, username, password string,
+	open func(ctx context.Context, port int) (net.Conn, error)) (*apiConn, error) {
 	if host == "" {
 		return nil, errors.New("alamat router kosong")
 	}
@@ -59,20 +80,38 @@ func dialAPI(ctx context.Context, host string, port int, useTLS bool, username, 
 			port = 8728
 		}
 	}
-	addr := net.JoinHostPort(host, strconv.Itoa(port))
-	dialer := &net.Dialer{Timeout: apiConnectTimeout, KeepAlive: 30 * time.Second}
 	var conn net.Conn
 	var err error
-	if useTLS {
-		// Sertifikat API RouterOS hampir selalu self-signed dan tidak dipakai
-		// untuk identitas pengguna (kredensial tetap dikirim di dalam terowongan).
-		td := &tls.Dialer{
-			NetDialer: dialer,
-			Config:    &tls.Config{InsecureSkipVerify: true, MinVersion: tls.VersionTLS12},
+	if open != nil {
+		conn, err = open(ctx, port)
+		if err == nil && useTLS {
+			// Sertifikat API RouterOS hampir selalu self-signed
+			// (persis lama); ServerName tetap hostname walau
+			// TCP ke IP pinned.
+			tconn := tls.Client(conn, &tls.Config{
+				InsecureSkipVerify: true, MinVersion: tls.VersionTLS12,
+				ServerName: host,
+			})
+			if herr := tconn.HandshakeContext(ctx); herr != nil {
+				conn.Close()
+				err = herr
+			} else {
+				conn = tconn
+			}
 		}
-		conn, err = td.DialContext(ctx, "tcp", addr)
 	} else {
-		conn, err = dialer.DialContext(ctx, "tcp", addr)
+		addr := net.JoinHostPort(host, strconv.Itoa(port))
+		dialer := &net.Dialer{Timeout: apiConnectTimeout, KeepAlive: 30 * time.Second}
+		if useTLS {
+			td := &tls.Dialer{
+				NetDialer: dialer,
+				Config: &tls.Config{InsecureSkipVerify: true,
+					MinVersion: tls.VersionTLS12, ServerName: host},
+			}
+			conn, err = td.DialContext(ctx, "tcp", addr)
+		} else {
+			conn, err = dialer.DialContext(ctx, "tcp", addr)
+		}
 	}
 	if err != nil {
 		return nil, mapAPIDialError(err)
@@ -351,7 +390,7 @@ func (c *Client) ensureAPI(ctx context.Context) (*apiConn, error) {
 	if c.api != nil {
 		c.api.close()
 	}
-	conn, err := dialAPI(ctx, c.apiHost, c.apiPort, c.apiTLS, c.username, c.password)
+	conn, err := c.dialAPIClient(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -403,7 +442,7 @@ func (c *Client) MonitorTraffic(ctx context.Context, iface string, onSample func
 	if c.apiHost == "" {
 		return errors.New("monitor-traffic hanya tersedia lewat API biner")
 	}
-	conn, err := dialAPI(ctx, c.apiHost, c.apiPort, c.apiTLS, c.username, c.password)
+	conn, err := c.dialAPIClient(ctx)
 	if err != nil {
 		return err
 	}
@@ -429,7 +468,7 @@ func (c *Client) MonitorTraffic(ctx context.Context, iface string, onSample func
 // streaming: dikumpulkan sampai durasi habis, lalu koneksi khusus ditutup yang
 // sekaligus menghentikan torch di router.
 func (c *Client) apiTorch(ctx context.Context, iface string, duration time.Duration) ([]TorchEntry, error) {
-	conn, err := dialAPI(ctx, c.apiHost, c.apiPort, c.apiTLS, c.username, c.password)
+	conn, err := c.dialAPIClient(ctx)
 	if err != nil {
 		return nil, err
 	}

@@ -94,6 +94,9 @@ func run() error {
 	publishEvents := func([]wire.Event) {}
 	// publishTelemetry mengirim resource router, OLT, latensi, optik, dan alert ke dashboard.
 	publishTelemetry := func(wire.Telemetry) {}
+	// realtimeTokens dipakai hub/verifier + penerbit tiket
+	// Batch 33 yang sama; nil = secret absen (tiket 503).
+	var realtimeTokens *auth.Tokens
 	if cfg.RealtimeSecret == "" {
 		logger.Warn("WebSocket dan REST /api/v1 dimatikan: isi REALTIME_TOKEN_SECRET untuk mengaktifkannya")
 	} else {
@@ -101,6 +104,7 @@ func run() error {
 		if err != nil {
 			return fmt.Errorf("siapkan tiket login: %w", err)
 		}
+		realtimeTokens = tokens
 		dashboardHub := hub.New(manager, hub.Options{
 			Verifier:       tokens,
 			Logger:         logger,
@@ -308,6 +312,187 @@ func run() error {
 		// OltBind/OntWeb existing dipakai in-process.
 		apiOptions.OltActions = store.NewOltActionsStore(pool,
 			cfg.DeviceSecret)
+		// Batch 18 aksi/probe routers + CPE 7 endpoint POST:
+		// 6 flag Next GO_CPE_TEST/GO_ROUTER_DISCOVER/
+		// GO_ROUTER_TEST/GO_ROUTER_PING/GO_CPE_WIFI/
+		// GO_CPE_REBOOT bawaan mati yang menentukan; backend
+		// tidak membaca flag. Mesin routerproxy + cpe.Client
+		// existing dipakai in-process.
+		apiOptions.RouterCpeActions = store.NewRouterCpeActionsStore(pool,
+			cfg.DeviceSecret)
+		// Batch 20 CRUD OLT/ONU/CPE/ONT + secrets 11 endpoint:
+		// 6 flag Next GO_ONU_MAP/GO_OLT_MATCH_CHANGES/
+		// GO_CPE_TASKS/GO_OLT_CRUD/GO_ONT_WEB_SETTINGS/
+		// GO_CPE_SECRETS bawaan mati yang menentukan; backend
+		// tidak membaca flag. Kunci enkripsi dibaca handler
+		// per jalur dari env proses (DEVICE_SECRET jalur A,
+		// fallback ROUTER_SECRET_KEY mentah jalur B).
+		apiOptions.Batch20 = store.NewBatch20Store(pool,
+			cfg.DeviceSecret)
+		// Batch 21 CRUD routers + source-ip + bootstrap 7
+		// endpoint: 3 flag Next GO_ROUTER_SOURCE_IP/
+		// GO_ROUTERS_CRUD/GO_ROUTER_BOOTSTRAP bawaan mati
+		// yang menentukan; backend tidak membaca flag.
+		// Kunci jalur A DEVICE_SECRET dibaca handler dari
+		// env proses; preflight in-process.
+		apiOptions.Batch21 = store.NewBatch21Store(pool,
+			cfg.DeviceSecret)
+		// Batch 22 anomalies inti 9 endpoint: 5 flag Next
+		// GO_ANOMALIES_READ/GO_DIAGNOSTICS_COMPARE/
+		// GO_ANOMALIES_DETECT/GO_CUSTOMER_INCIDENTS/
+		// GO_ANOMALIES_WRITE bawaan mati yang menentukan;
+		// backend tidak membaca flag. Compare memakai
+		// Diagnostics existing di bawah.
+		apiOptions.Batch22 = store.NewBatch22Store(pool)
+		// Batch 23 alerts + tickets 9 endpoint: 4 flag Next
+		// GO_ALERTS_READ/GO_ALERTS_TICKET/GO_ALERTS_HANDLE/
+		// GO_ALERTS_NOTIFY bawaan mati yang menentukan;
+		// backend tidak membaca flag. WHATSAPP_API_KEY env
+		// proses sama legacy app (kosong = simulasi kirim).
+		apiOptions.Batch23 = store.NewBatch23Store(pool)
+		// Batch 24 billing baca 9 GET: 6 flag Next
+		// GO_BILLING_READ/GO_BILLING_RUNSNET_READ/
+		// GO_BILLING_INVOICE_WA/GO_BILLING_RUNSNET_SETTINGS/
+		// GO_BILLING_MISMATCH_READ/GO_BILLING_RUNSNET_LIVE
+		// bawaan mati yang menentukan; backend tidak membaca
+		// flag. Config RunsNet DB/env sama Batch 7 tanpa
+		// fallback tertanam; overview/history memakai
+		// Reader+scheduler existing via attachBillingAPI.
+		batch24Store := store.NewBatch24Store(pool,
+			cfg.DeviceSecret, store.RunsnetEnvConfig{
+				URL:      os.Getenv("RUNSNET_URL"),
+				Username: os.Getenv("RUNSNET_USERNAME"),
+				Password: os.Getenv("RUNSNET_PASSWORD"),
+				Target:   os.Getenv("RUNSNET_TARGET"),
+			})
+		apiOptions.Batch24 = batch24Store
+		// Batch 25 billing mutasi 11 endpoint: 6 flag Next
+		// GO_BILLING_MISMATCH_WRITE/GO_BILLING_SYNC/
+		// GO_BILLING_RUNSNET_SETTINGS_WRITE/GO_BILLING_TEST/
+		// GO_BILLING_RUNSNET_SETTINGS_TEST/
+		// GO_BILLING_RUNSNET_SYNC bawaan mati yang
+		// menentukan; backend tidak membaca flag. Store
+		// membungkus Batch24Store yang SAMA (Map mismatch
+		// bersama Q2); billing/sync memakai scheduler
+		// existing via attachBillingAPI, billing/test
+		// deviceprobe existing.
+		batch25Store := store.NewBatch25Store(batch24Store)
+		apiOptions.Batch25 = batch25Store
+		// Batch 26 payment 6 endpoint: 5 flag Next
+		// GO_PAYMENT_METHODS_READ/GO_PAYMENT_METHODS_WRITE/
+		// GO_KASIR_CUSTOMERS_PUT/GO_KASIR_SYNC/
+		// GO_BOT_PAYMENT_PROOF bawaan mati yang menentukan;
+		// backend tidak membaca flag. Store membungkus
+		// Batch25Store yang SAMA (pool/config/sesi RunsNet
+		// identik); env Kasir/brand/verify proses backend
+		// wajib sama app sebelum flag (Q6/Q7).
+		apiOptions.Batch26 = store.NewBatch26Store(batch25Store)
+		// Batch 27 shadow bot: store read-only+mock selalu
+		// dibangun, rute internal hanya terdaftar bila
+		// GO_BOT_SHADOW backend literal "1" (app flag sama
+		// menyalakan tap Next; GO_BOT_DEDUPE app-saja).
+		batch26Store := apiOptions.Batch26.(*store.Batch26Store)
+		apiOptions.Batch27 = store.NewBatch27ShadowStore(batch26Store)
+		apiOptions.Batch27ShadowEnabled = os.Getenv("GO_BOT_SHADOW") == "1"
+		// Batch 28 bot baca/admin 14 GET: 6 flag Next
+		// GO_BOT_READ_BILLING/ADMIN/QUEUE/REMINDER/
+		// SETTINGS + GO_BOT_INVOICE_IMAGE bawaan mati
+		// app-saja yang menentukan; backend tidak
+		// membaca flag. Store membungkus Batch26Store
+		// yang SAMA; BETTER_AUTH_SECRET/BOT_BRAND/
+		// INVOICE_PUBLIC_URL backend wajib sama app
+		// sebelum flag image/billing (Q2/Q7).
+		apiOptions.Batch28 = store.NewBatch28Store(batch26Store)
+		// Batch 29 bot mutasi non-inbound 11 endpoint:
+		// 6 flag Next GO_BOT_WRITE_SESSIONS/PHONES/
+		// SETTINGS/QUERY/NOTICES/OUTBOX bawaan mati
+		// app-saja yang menentukan; backend tidak
+		// membaca flag. Store membungkus Batch28Store
+		// yang SAMA; BETTER_AUTH_SECRET/BOT_BRAND/
+		// INVOICE_PUBLIC_URL backend wajib sama app
+		// sebelum flag notices/receipts (Q8).
+		apiOptions.Batch29 = store.NewBatch29Store(
+			apiOptions.Batch28.(*store.Batch28Store))
+		// Batch 30 WhatsApp + v1/wa 12 endpoint: 6 flag
+		// Next GO_WHATSAPP_READ/RECIPIENTS, GO_V1_WA_
+		// READ/SEND, GO_WHATSAPP_SEND/RETRY bawaan mati
+		// app-saja yang menentukan; backend tidak
+		// membaca flag. Store membungkus Batch29Store
+		// yang SAMA; WHATSAPP_API_KEY/BETTER_AUTH_
+		// SECRET/URL/INVOICE_PUBLIC_URL/BOT_BRAND/
+		// RUNSNET_* backend wajib sama app sebelum
+		// flag kirim/v1 (Q5/Q6, kosong = simulasi).
+		apiOptions.Batch30 = store.NewBatch30Store(
+			apiOptions.Batch29.(*store.Batch29Store))
+		// Batch 31 bot inbound cutover 1 endpoint:
+		// flag Next GO_BOT_INBOUND bawaan mati app-saja
+		// yang menentukan, backend tidak membaca flag.
+		// Store membungkus Batch30Store yang SAMA; env
+		// GenieACS/Kasir/BOT_BRAND/BOT_PACKAGE_INFO/
+		// BETTER_AUTH_SECRET/RUNSNET_* backend wajib
+		// sama app sebelum flag (Q9).
+		apiOptions.Batch31 = store.NewBatch31Store(
+			apiOptions.Batch30.(*store.Batch30Store))
+		// Batch 32 onboarding 10 endpoint: 3 flag Next
+		// GO_ONBOARDING_READ/WRITE/MIKROTIK bawaan mati
+		// app-saja yang menentukan, backend tidak
+		// membaca flag. Tips memakai registry tutorial
+		// Batch 2 yang sama; env mode-live/integrasi/
+		// mikrotik backend wajib sama efektif app
+		// sebelum flag (Q9), secret tidak disalin.
+		apiOptions.Batch32 = store.NewBatch32Store(pool,
+			httpapi.TutorialRegistry())
+		// Batch 33 settings/api-keys/realtime-ticket 9
+		// endpoint: 5 flag Next GO_SETTINGS_READ/
+		// GO_REALTIME_TICKET/GO_API_KEYS_READ/
+		// GO_SETTINGS_WRITE/GO_API_KEYS_WRITE bawaan
+		// mati app-saja yang menentukan (api-keys write
+		// terakhir), backend tidak membaca flag. Tiket
+		// memakai Tokens yang sama dengan hub/verifier
+		// (nil = 503 persis legacy); BACKEND_URL/
+		// BETTER_AUTH_URL backend wajib sama efektif
+		// app sebelum flag (Q6), secret tidak disalin.
+		apiOptions.Batch33 = store.NewBatch33Store(pool)
+		apiOptions.Batch33Tokens = realtimeTokens
+		// Batch 34 migrations 7 endpoint: 6 flag Next
+		// GO_MIGRATIONS_STATUS/READ/VERSION_READ/
+		// VERIFY/VERSION_APPLY/RUN bawaan mati app-saja
+		// yang menentukan (run terakhir), backend tidak
+		// membaca flag. Katalog SQL embed salinan
+		// byte-identik drizzle/ (image backend tanpa
+		// folder drizzle); DRIZZLE_MIGRATIONS_DIR
+		// non-kosong menimpa dengan folder disk persis
+		// legacy. APP_VERSION/NEXT_PUBLIC_APP_VERSION/
+		// DRIZZLE_MIGRATIONS_DIR backend whitelist
+		// kosong, nilai efektif wajib sama app sebelum
+		// flag (Q8), secret tidak disalin. Kepemilikan
+		// migrasi + backup sebelum run pertama lewat Go
+		// = keputusan K/Q blocker flag RUN.
+		apiOptions.Batch34 = store.NewBatch34Store(pool,
+			os.Getenv("DRIZZLE_MIGRATIONS_DIR"))
+		// Batch 35 transfer + sheets-agent 5
+		// endpoint: 3 flag Next GO_TRANSFER_READ/
+		// GO_TRANSFER_RUN/GO_SHEETS_AGENT bawaan
+		// mati app-saja yang menentukan (sheets
+		// tanpa auth terakhir), backend tidak
+		// membaca flag. Env transfer/sheets
+		// backend whitelist kosong, nilai efektif
+		// wajib sama app sebelum flag (Q6),
+		// secret tidak disalin/log.
+		apiOptions.Batch35 = store.NewBatch35Store(pool, nil)
+		// Batch 36 deploy baca + OPTIONS 18 endpoint:
+		// 5 flag GO_DEPLOY_* app-saja (access-info
+		// terakhir Q4), backend tidak membaca flag;
+		// env deploy/monitor/SSH whitelist kosong,
+		// nilai efektif sama app sebelum flag.
+		batch36Store := store.NewBatch36Store(pool, nil)
+		apiOptions.Batch36 = batch36Store
+		// Batch 37 deploy mutasi/SSH/execute/rollback
+		// 15 endpoint: 9 flag GO_DEPLOY_* app-saja
+		// (execute terakhir), backend tidak membaca
+		// flag; store sama Batch36, env deploy/SSH
+		// whitelist kosong nilai efektif sama app.
+		apiOptions.Batch37 = batch36Store
 		if store.StartTrafficVlansCollector(ctx, petaReadStore,
 			os.Getenv("GO_TRAFFIC_VLANS"), logger) {
 			logger.Info("collector traffic-vlans Go aktif (GO_TRAFFIC_VLANS=1); collector Next harus mati")
@@ -323,7 +508,7 @@ func run() error {
 				"errorClass", fmt.Sprintf("%T", err))
 		} else {
 			apiOptions.Guard = guard
-			logger.Info("guard mutasi Go siap; rute Batch 2 notes/tutorial + Batch 3 thresholds/feature-markers + Batch 4 devices/alignment + Batch 5 infrastructure + Batch 6 customers-read + Batch 7 customers-write + Batch 8 map-read/peta-read + billing-wa + Batch 9 map-drawing-write/peta-layers-write + Batch 10 map-location-write/peta-location-write + Batch 11 map-infrastructure-write/peta-devices-write + Batch 12 map-cables-routes-write/peta-routes-write + Batch 13 export-reports/v1-audit/v1-data/config-status + Batch 14 traffic-vlans + Batch 15 diagnostics + Batch 16 network-read + Batch 17 olt-actions terdaftar, flag Next GO_NOTES/GO_TUTORIAL/GO_THRESHOLDS/GO_FEATURE_MARKERS/GO_DEVICES/GO_ALIGNMENT/GO_INFRASTRUCTURE/GO_CUSTOMERS_READ/GO_CUSTOMERS_WRITE/GO_MAP_READ/GO_PETA_READ/GO_BILLING_WA/GO_MAP_DRAWING_WRITE/GO_PETA_LAYERS_WRITE/GO_MAP_LOCATION_WRITE/GO_PETA_LOCATION_WRITE/GO_MAP_INFRASTRUCTURE_WRITE/GO_PETA_DEVICES_WRITE/GO_MAP_CABLES_ROUTES_WRITE/GO_PETA_ROUTES_WRITE/GO_EXPORT_REPORTS/GO_V1_AUDIT/GO_V1_DATA/GO_CONFIG_STATUS/GO_TRAFFIC_VLANS/GO_DIAGNOSTICS_READ/GO_DIAGNOSTICS_RUN/GO_DIAGNOSTICS_ATTACH/GO_DIAGNOSTICS_POLICY/GO_ONUS_READ/GO_OLTS_DB_READ/GO_ROUTERS_READ/GO_ONT_WEB_SETTINGS_READ/GO_CPE_READ/GO_ROUTERS_LIVE_READ/GO_OLTS_LIVE_READ/GO_CPE_DETAIL_READ/GO_OLT_SYNC_NAMES_READ/GO_OLT_PROBE/GO_OLT_PROBE_ADHOC/GO_ONU_DESCRIPTION/GO_TR069_PROVISION/GO_OLT_SYNC_NAMES_WRITE/GO_ONU_REBOOT/GO_ONU_UNBIND yang menentukan")
+			logger.Info("guard mutasi Go siap; rute Batch 2 notes/tutorial + Batch 3 thresholds/feature-markers + Batch 4 devices/alignment + Batch 5 infrastructure + Batch 6 customers-read + Batch 7 customers-write + Batch 8 map-read/peta-read + billing-wa + Batch 9 map-drawing-write/peta-layers-write + Batch 10 map-location-write/peta-location-write + Batch 11 map-infrastructure-write/peta-devices-write + Batch 12 map-cables-routes-write/peta-routes-write + Batch 13 export-reports/v1-audit/v1-data/config-status + Batch 14 traffic-vlans + Batch 15 diagnostics + Batch 16 network-read + Batch 17 olt-actions + Batch 18 router-cpe-actions + Batch 20 crud-olt-onu-cpe-ont-secrets + Batch 21 crud-routers-source-ip-bootstrap + Batch 22 anomalies-inti + Batch 23 alerts-tickets + Batch 24 billing-baca + Batch 25 billing-mutasi + Batch 26 payment terdaftar, flag Next GO_NOTES/GO_TUTORIAL/GO_THRESHOLDS/GO_FEATURE_MARKERS/GO_DEVICES/GO_ALIGNMENT/GO_INFRASTRUCTURE/GO_CUSTOMERS_READ/GO_CUSTOMERS_WRITE/GO_MAP_READ/GO_PETA_READ/GO_BILLING_WA/GO_MAP_DRAWING_WRITE/GO_PETA_LAYERS_WRITE/GO_MAP_LOCATION_WRITE/GO_PETA_LOCATION_WRITE/GO_MAP_INFRASTRUCTURE_WRITE/GO_PETA_DEVICES_WRITE/GO_MAP_CABLES_ROUTES_WRITE/GO_PETA_ROUTES_WRITE/GO_EXPORT_REPORTS/GO_V1_AUDIT/GO_V1_DATA/GO_CONFIG_STATUS/GO_TRAFFIC_VLANS/GO_DIAGNOSTICS_READ/GO_DIAGNOSTICS_RUN/GO_DIAGNOSTICS_ATTACH/GO_DIAGNOSTICS_POLICY/GO_ONUS_READ/GO_OLTS_DB_READ/GO_ROUTERS_READ/GO_ONT_WEB_SETTINGS_READ/GO_CPE_READ/GO_ROUTERS_LIVE_READ/GO_OLTS_LIVE_READ/GO_CPE_DETAIL_READ/GO_OLT_SYNC_NAMES_READ/GO_OLT_PROBE/GO_OLT_PROBE_ADHOC/GO_ONU_DESCRIPTION/GO_TR069_PROVISION/GO_OLT_SYNC_NAMES_WRITE/GO_ONU_REBOOT/GO_ONU_UNBIND/GO_CPE_TEST/GO_ROUTER_DISCOVER/GO_ROUTER_TEST/GO_ROUTER_PING/GO_CPE_WIFI/GO_CPE_REBOOT/GO_ONU_MAP/GO_OLT_MATCH_CHANGES/GO_CPE_TASKS/GO_OLT_CRUD/GO_ONT_WEB_SETTINGS/GO_CPE_SECRETS/GO_ROUTER_SOURCE_IP/GO_ROUTERS_CRUD/GO_ROUTER_BOOTSTRAP/GO_ANOMALIES_READ/GO_DIAGNOSTICS_COMPARE/GO_ANOMALIES_DETECT/GO_CUSTOMER_INCIDENTS/GO_ANOMALIES_WRITE/GO_ALERTS_READ/GO_ALERTS_TICKET/GO_ALERTS_HANDLE/GO_ALERTS_NOTIFY/GO_BILLING_READ/GO_BILLING_RUNSNET_READ/GO_BILLING_INVOICE_WA/GO_BILLING_RUNSNET_SETTINGS/GO_BILLING_MISMATCH_READ/GO_BILLING_RUNSNET_LIVE/GO_BILLING_MISMATCH_WRITE/GO_BILLING_SYNC/GO_BILLING_RUNSNET_SETTINGS_WRITE/GO_BILLING_TEST/GO_BILLING_RUNSNET_SETTINGS_TEST/GO_BILLING_RUNSNET_SYNC/GO_PAYMENT_METHODS_READ/GO_PAYMENT_METHODS_WRITE/GO_KASIR_CUSTOMERS_PUT/GO_KASIR_SYNC/GO_BOT_PAYMENT_PROOF yang menentukan")
 		}
 		// Diagnosa pelanggan 100% Go: worker, trigger otomatis, dan API. Next.js
 		// hanya menampilkan hasil dari tabel diagnostic_runs/diagnostic_findings.

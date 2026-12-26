@@ -32,6 +32,10 @@ export async function GET(request: Request) {
 }
 
 export function POST(request: Request) {
+  // Batch 20 sisipan POST saja; GET tetap Batch 16.
+  if (goFlag("cpe-tasks")) {
+    return proxyGo(request, "cpe-tasks", "/api/cpe/tasks");
+  }
   const audit = withAudit({
     action: "cpe-changed",
     getTarget: () => "/api/cpe/tasks",

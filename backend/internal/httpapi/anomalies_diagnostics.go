@@ -56,8 +56,12 @@ func registerAnomaliesDiagnostics(mux *http.ServeMux, opts Options) {
 		guard.RequireSession()(http.HandlerFunc(api.list)))
 	mux.Handle("POST /api/anomalies/diagnostics",
 		guard.RequireSession()(http.HandlerFunc(api.start)))
-	mux.Handle("/api/anomalies/diagnostics",
-		methodNotAllowed("GET, HEAD, POST"))
+	// Stub method eksplisit (bukan methodless): methodless
+	// literal konflik GET /api/anomalies/{id} Batch 22.
+	for _, method := range []string{"PATCH", "PUT", "DELETE", "OPTIONS"} {
+		mux.Handle(method+" /api/anomalies/diagnostics",
+			methodNotAllowed("GET, HEAD, POST"))
+	}
 	mux.Handle("GET /api/anomalies/diagnostics/policy",
 		guard.RequireSession()(http.HandlerFunc(api.getPolicy)))
 	mux.Handle("PUT /api/anomalies/diagnostics/policy",

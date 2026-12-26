@@ -4,7 +4,6 @@ import { contextFor, signUp, type Cookies } from "./billing-ui";
 
 const customers = createMockCustomers();
 const targetCustomer = customers.find((c) => c.id === "customer-042")!;
-const fallbackCustomer = customers.find((c) => c.id === "customer-010")!;
 
 let cookies: Cookies;
 
@@ -16,7 +15,7 @@ test.beforeAll(async ({ browser }) => {
   await context.close();
 });
 
-test.describe("Upgrade CustomerMap: Satelit, GPS, ODP & Rute Kabel", () => {
+test.describe("Upgrade CustomerMap: Satelit, GPS, ODP, tanpa jalur fiber", () => {
   test("memuat peta dengan layer satelit Google Hybrid secara default beserta atribusinya", async ({
     browser,
   }) => {
@@ -146,169 +145,62 @@ test.describe("Upgrade CustomerMap: Satelit, GPS, ODP & Rute Kabel", () => {
     await expect(chpOdp).toBeVisible();
     await expect(chpOdp).toContainText("ODP-CHP-01");
 
-    // Memverifikasi pada layer Leaflet bahwa CircleMarker ODP (cyan #06b6d4) terpasang
-    const leafletOdpCount = await page.evaluate(() => {
-      const container = document.querySelector(
-        '[data-testid="customer-map"] .leaflet-container',
-      ) as HTMLElement & { _leaflet_map?: any };
-      const leafletMap = container?._leaflet_map;
-      if (!leafletMap) return 0;
-      let count = 0;
-      leafletMap.eachLayer((layer: any) => {
-        if (layer.options?.fillColor === "#06b6d4") {
-          count++;
-        }
-      });
-      return count;
+    // Ikon perangkat gaya halaman Peta Jaringan: ODP kotak magenta #c026d3,
+    // pelanggan ikon rumah. Koreksi pengguna 26 Des 2026: jalur fiber tidak
+    // ditampilkan, yang penting tempatnya (data-jalur-count = 0).
+    const iconCounts = await page.evaluate(() => {
+      const mapEl = document.querySelector('[data-testid="customer-map"]');
+      const deviceIcons = [
+        ...document.querySelectorAll(
+          '[data-testid="customer-map"] .custom-device-icon',
+        ),
+      ];
+      return {
+        odpIcons: deviceIcons.filter((el) =>
+          el.innerHTML.includes("#c026d3"),
+        ).length,
+        customerIcons: document.querySelectorAll(
+          '[data-testid="customer-map"] .custom-customer-icon',
+        ).length,
+        jalur: Number(mapEl?.getAttribute("data-jalur-count") ?? 0),
+      };
     });
-    expect(leafletOdpCount).toBe(Number(odpCountAttr));
+    expect(iconCounts.odpIcons).toBe(Number(odpCountAttr));
+    expect(iconCounts.customerIcons).toBeGreaterThan(0);
+    expect(iconCounts.jalur).toBe(0);
 
     expect(errors).toEqual([]);
     await context.close();
   });
 
-  test("menyorot pelanggan via URL (/app?focus=customer-042) menampilkan banner dengan panjang kabel dan menggambar polyline rute jalan", async ({
+  test("menyorot pelanggan via URL menampilkan banner nama+ODP tanpa jalur fiber", async ({
     browser,
   }) => {
     const { context, page, errors } = await contextFor(browser, cookies);
-
-    // Mock respons OSRM road routing API
-    await page.route("**/router.project-osrm.org/**", async (route) => {
-      await route.fulfill({
-        status: 200,
-        contentType: "application/json",
-        body: JSON.stringify({
-          code: "Ok",
-          routes: [
-            {
-              distance: 275.5,
-              geometry: {
-                coordinates: [
-                  [107.6043, -6.9291],
-                  [107.605, -6.928],
-                  [107.606, -6.927],
-                ],
-              },
-            },
-          ],
-        }),
-      });
-    });
-
     await page.goto(`/app?focus=${targetCustomer.id}`);
 
     const map = page.getByTestId("customer-map");
     const banner = page.getByTestId("map-focus-banner");
-
-    // Banner sorotan muncul dengan nama pelanggan
     await expect(banner).toBeVisible();
-    await expect(banner).toContainText(`Menyorot ${targetCustomer.name}`);
-
-    // Banner memuat informasi kabel dan ODP
-    await expect(banner).toContainText("Kabel: 276 m");
+    await expect(banner).toContainText(targetCustomer.name);
     await expect(banner).toContainText(targetCustomer.odpName);
-
-    // Map container memiliki atribut route aktif
-    await expect(map).toHaveAttribute("data-has-route", "true");
-    await expect(map).toHaveAttribute("data-cable-distance", "276");
-
-    // Leaflet layer memiliki Polyline rute jalan berwarna cyan (#22d3ee)
-    const hasRoadPolyline = await page.evaluate(() => {
+    // Tanpa jalur/rute: tidak ada polyline di peta dashboard.
+    await expect(map).toHaveAttribute("data-jalur-count", "0");
+    const polylineCount = await page.evaluate(() => {
       const container = document.querySelector(
         '[data-testid="customer-map"] .leaflet-container',
       ) as HTMLElement & { _leaflet_map?: any };
-      const leafletMap = container?._leaflet_map;
-      if (!leafletMap) return false;
-      let found = false;
-      leafletMap.eachLayer((layer: any) => {
-        if (
-          layer.options?.color === "#22d3ee" &&
-          Array.isArray(layer._latlngs) &&
-          layer._latlngs.length >= 2
-        ) {
-          found = true;
-        }
+      let count = 0;
+      container?._leaflet_map?.eachLayer((layer: any) => {
+        if (Array.isArray(layer._latlngs) && layer._latlngs.length >= 2) count++;
       });
-      return found;
+      return count;
     });
-    expect(hasRoadPolyline).toBe(true);
+    expect(polylineCount).toBe(0);
 
-    expect(errors).toEqual([]);
-    await context.close();
-  });
-
-  test("menutup sorotan pelanggan membersihkan rute kabel dari peta", async ({
-    browser,
-  }) => {
-    const { context, page, errors } = await contextFor(browser, cookies);
-
-    await page.route("**/router.project-osrm.org/**", async (route) => {
-      await route.fulfill({
-        status: 200,
-        contentType: "application/json",
-        body: JSON.stringify({
-          code: "Ok",
-          routes: [
-            {
-              distance: 150,
-              geometry: {
-                coordinates: [
-                  [107.6191, -6.9175],
-                  [107.6195, -6.918],
-                ],
-              },
-            },
-          ],
-        }),
-      });
-    });
-
-    await page.goto("/app?focus=customer-001");
-    const map = page.getByTestId("customer-map");
-    const banner = page.getByTestId("map-focus-banner");
-
-    await expect(banner).toBeVisible();
-    await expect(map).toHaveAttribute("data-has-route", "true");
-
-    // Klik tombol "Tampilkan semua" untuk menutup sorotan
     const showAllBtn = page.getByRole("button", { name: "Tampilkan semua" });
     await showAllBtn.click();
-
-    // Banner hilang dan atribut rute dibersihkan
     await expect(banner).toHaveCount(0);
-    await expect(map).not.toHaveAttribute("data-has-route", "true");
-
-    expect(errors).toEqual([]);
-    await context.close();
-  });
-
-  test("rute kabel tetap ditampilkan dengan fallback jarak lurus bila OSRM gagal", async ({
-    browser,
-  }) => {
-    const { context, page, errors } = await contextFor(browser, cookies);
-
-    // Simulasikan kegagalan kalkulasi rute OSRM (misal tidak ada jalan/NoRoute sehingga beralih ke fallback)
-    await page.route("**/router.project-osrm.org/**", async (route) => {
-      await route.fulfill({
-        status: 200,
-        contentType: "application/json",
-        body: JSON.stringify({ code: "NoRoute", routes: [] }),
-      });
-    });
-
-    await page.goto(`/app?focus=${fallbackCustomer.id}`);
-
-    const map = page.getByTestId("customer-map");
-    const banner = page.getByTestId("map-focus-banner");
-
-    // Banner tetap tampil dan memuat perkiraan kabel fallback
-    await expect(banner).toBeVisible();
-    await expect(banner).toContainText(`Menyorot ${fallbackCustomer.name}`);
-    await expect(banner).toContainText("Kabel:");
-    await expect(banner).toContainText(fallbackCustomer.odpName);
-
-    // Polyline fallback tetap digambar
-    await expect(map).toHaveAttribute("data-has-route", "true");
 
     expect(errors).toEqual([]);
     await context.close();

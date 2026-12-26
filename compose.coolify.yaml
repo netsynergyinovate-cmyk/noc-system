@@ -491,10 +491,11 @@ services:
       GENIEACS_NBI_URL: http://genieacs:7557
       # Latensi dashboard: target opsional (URL/host:port). Kosong =
       # tidak diukur, dashboard menampilkan — (bukan angka karangan).
-      DASHBOARD_LATENCY_SERVER_NOC: ${DASHBOARD_LATENCY_SERVER_NOC:-}
-      DASHBOARD_LATENCY_SERVER_BACKUP: ${DASHBOARD_LATENCY_SERVER_BACKUP:-}
+      DASHBOARD_LATENCY_SERVER_NOC: ${DASHBOARD_LATENCY_SERVER_NOC:-app:3000}
+      DASHBOARD_LATENCY_SERVER_BACKUP: ${DASHBOARD_LATENCY_SERVER_BACKUP:-172.31.250.1:22}
       DASHBOARD_LATENCY_WA_GATEWAY: ${DASHBOARD_LATENCY_WA_GATEWAY:-}
       DASHBOARD_LATENCY_UPSTREAM: ${DASHBOARD_LATENCY_UPSTREAM:-}
+      DASHBOARD_LATENCY_ONU: ${DASHBOARD_LATENCY_ONU:-}
       # Batch 8 map/peta: env yang sama ke app+backend agar
       # config/tile/GenieACS Go identik legacy; kosong = bawaan
       # legacy. URL tile dapat memuat kunci: jangan dicatat log.

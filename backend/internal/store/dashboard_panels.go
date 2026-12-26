@@ -38,6 +38,9 @@ type BotPelangganPanel struct {
 	RataResponsDetik    *float64      `json:"rataResponsDetik"`
 	BalasanTerakhirAt   *int64        `json:"balasanTerakhirAt"`
 	Buckets24Jam        []PanelBucket `json:"buckets24Jam"`
+	// Buckets24Menit: 24 bucket 1 menit terakhir dari bot_sessions yang
+	// sama, untuk Grafik Chat per Menit (sama demo, bukan wave palsu).
+	Buckets24Menit []PanelBucket `json:"buckets24Menit"`
 }
 
 type BotOperatorPanel struct {
@@ -188,7 +191,11 @@ func (s *DashboardPanelsStore) DashboardPanels(ctx context.Context, now time.Tim
 	out.Aktivitas.AntreSekarang = out.Whatsapp.OutboxAntre + out.Whatsapp.AlertOperatorAntre
 	out.Aktivitas.TerkirimHariIni = out.Whatsapp.OutboxTerkirimHariIni + out.Whatsapp.AlertOperatorHariIni
 
-	if out.BotPelanggan.Buckets24Jam, err = s.botBuckets(ctx, bucket24); err != nil {
+	if out.BotPelanggan.Buckets24Jam, err = s.botBuckets(ctx, bucket24, 24, "1 hour"); err != nil {
+		return out, err
+	}
+	minuteStart := now.Truncate(time.Minute).Add(-23 * time.Minute)
+	if out.BotPelanggan.Buckets24Menit, err = s.botBuckets(ctx, minuteStart, 24, "1 minute"); err != nil {
 		return out, err
 	}
 	if out.Aktivitas.Buckets12Jam, err = s.aktivitasBuckets(ctx, bucket12); err != nil {
@@ -210,15 +217,15 @@ func epochPtr(t *time.Time) *int64 {
 	return &v
 }
 
-func (s *DashboardPanelsStore) botBuckets(ctx context.Context, from time.Time) ([]PanelBucket, error) {
+func (s *DashboardPanelsStore) botBuckets(ctx context.Context, from time.Time, count int, step string) ([]PanelBucket, error) {
 	rows, err := s.pool.Query(ctx, `
 		WITH ev AS (`+historyEvents+`),
-		jam AS (SELECT generate_series($1::timestamptz, $1::timestamptz + interval '23 hours', interval '1 hour') AS at)
+		jam AS (SELECT generate_series($1::timestamptz, $1::timestamptz + ($2 - 1) * $3::interval, $3::interval) AS at)
 		SELECT jam.at,
 			count(ev.at) FILTER (WHERE ev.role = 'u'),
 			count(ev.at) FILTER (WHERE ev.role IN ('b','a'))
-		FROM jam LEFT JOIN ev ON ev.at >= jam.at AND ev.at < jam.at + interval '1 hour'
-		GROUP BY jam.at ORDER BY jam.at`, from)
+		FROM jam LEFT JOIN ev ON ev.at >= jam.at AND ev.at < jam.at + $3::interval
+		GROUP BY jam.at ORDER BY jam.at`, from, count, step)
 	if err != nil {
 		return nil, err
 	}

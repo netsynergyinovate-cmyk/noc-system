@@ -912,6 +912,7 @@ func latencyEnvTargets() []telemetry.Target {
 		{"Server Backup", "DASHBOARD_LATENCY_SERVER_BACKUP"},
 		{"WA Gateway", "DASHBOARD_LATENCY_WA_GATEWAY"},
 		{"Upstream", "DASHBOARD_LATENCY_UPSTREAM"},
+		{"Perangkat ONU", "DASHBOARD_LATENCY_ONU"},
 	} {
 		if addr, ok := latencyAddr(os.Getenv(e.env)); ok {
 			out = append(out, telemetry.Target{Name: e.name, Addr: addr})

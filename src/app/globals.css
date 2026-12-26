@@ -186,6 +186,13 @@
 .map-flow-off {
   stroke-dasharray: 3 7;
 }
+
+/* Ikon penanda peta (rumah pelanggan/perangkat): tanpa kotak putih bawaan Leaflet */
+.leaflet-div-icon.custom-customer-icon,
+.leaflet-div-icon.custom-device-icon {
+  background: transparent;
+  border: none;
+}
 @media (prefers-reduced-motion: reduce) {
   .map-flow {
     animation: none;
@@ -315,3 +322,127 @@
 .skeleton-glossy::after { content: ""; position: absolute; inset: 0; background: linear-gradient(100deg, transparent 20%, color-mix(in srgb, var(--foreground) 7%, transparent) 50%, transparent 80%); animation: skeleton-glossy-sweep 2.4s ease-in-out infinite; }
 @keyframes skeleton-glossy-sweep { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
 @media (prefers-reduced-motion: reduce) { .skeleton-glossy::after { animation: none; } }
+
+/* Dashboard real sama demo rev1325 (26 Des 2026): halaman dashboard bisa
+   scroll ke bawah sampai Aktivitas (hanya dashboard, halaman lain tetap
+   satu layar terkunci shell), anti-klip dev.css demo diporting ter-scope
+   .dashboard-scroll supaya tidak mengubah halaman lain. */
+.noc-shell:has(.dashboard-scroll) {
+  height: auto;
+  max-height: none;
+  min-height: 100dvh;
+  overflow: visible;
+}
+.noc-shell:has(.dashboard-scroll) > aside {
+  position: sticky;
+  top: 0;
+  height: 100dvh;
+}
+.noc-shell:has(.dashboard-scroll) main {
+  overflow: visible;
+}
+.noc-shell:has(.dashboard-scroll) .noc-main-scroll {
+  overflow: visible;
+  flex: none;
+}
+.dashboard-scroll {
+  height: auto !important;
+  min-height: 0;
+}
+.dashboard-dense {
+  flex: none !important;
+}
+.dashboard-dense .grid {
+  grid-template-rows: none !important;
+}
+.dashboard-dense > div.grid > section {
+  overflow: visible !important;
+  min-height: 0;
+}
+/* Latensi grid 2 kolom, nama+nilai satu baris nowrap */
+.dashboard-scroll [data-testid="latency-panel"] .grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  gap: 4px !important;
+}
+.dashboard-scroll [data-testid="latency-panel"] .grid > div {
+  padding: 2px 6px !important;
+  gap: 8px;
+}
+.dashboard-scroll [data-testid="latency-panel"] .grid > div span {
+  white-space: nowrap;
+}
+/* Redaman kritis satu pelanggan satu baris padat, daftar max-h 150px */
+.dashboard-scroll [data-testid="optics-panel"] .max-h-28 {
+  max-height: 150px !important;
+}
+.dashboard-scroll [data-testid="optics-panel"] .max-h-28 > div {
+  flex-direction: row !important;
+  align-items: center !important;
+  padding: 2px 6px !important;
+  gap: 6px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.dashboard-scroll [data-testid="optics-panel"] .max-h-28 > div > div:first-child {
+  display: flex !important;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+.dashboard-scroll [data-testid="optics-panel"] .max-h-28 > div > div:first-child > div:last-child {
+  margin-top: 0 !important;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dashboard-scroll [data-testid="optics-panel"] .max-h-28 > div > div:last-child {
+  display: flex !important;
+  align-items: center;
+  gap: 6px;
+  text-align: left !important;
+}
+/* Peta: tinggi persis wadah (tombol+atribusi tidak terklip), atribusi kecil nowrap */
+.dashboard-scroll [data-testid="customer-map"],
+.dashboard-scroll [data-testid="customer-map"] .leaflet-container {
+  height: 100% !important;
+}
+.dashboard-scroll .leaflet-control-attribution {
+  font-size: 9px;
+  white-space: nowrap;
+}
+/* Footer sidebar: tema+suara membungkus, tidak terpotong kanan */
+.noc-shell aside .mt-auto > div:first-child {
+  flex-wrap: wrap;
+}
+.noc-shell aside .mt-auto button {
+  max-width: 100%;
+}
+/* Label KPI PC utuh + judul BOT wrap di HP */
+.dashboard-scroll [data-testid="kpi-row"] > div span,
+.dashboard-scroll [data-testid="kpi-row"] > button span {
+  letter-spacing: 0 !important;
+}
+@media (min-width: 1280px) {
+  .dashboard-scroll [data-testid="kpi-row"] .uppercase {
+    font-size: 8.5px !important;
+  }
+  .dashboard-scroll [data-testid="kpi-row"] .font-mono {
+    font-size: 8.5px !important;
+  }
+}
+.dashboard-scroll [data-testid="bot-panel"] h3 {
+  white-space: normal;
+}
+.dashboard-scroll [data-testid="bot-panel"] h3 > span:first-of-type {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+}
+@media (max-width: 640px) {
+  .dashboard-scroll [data-testid="bot-panel"] h3 {
+    font-size: 9.5px !important;
+  }
+  .dashboard-scroll [data-testid="bot-panel"] > div:first-child > span {
+    font-size: 8px !important;
+  }
+}

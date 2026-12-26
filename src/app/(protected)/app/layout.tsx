@@ -55,7 +55,7 @@ export default async function DashboardLayout({
       {/* Sisa tinggi sesudah header+banner: halaman h-full/flex-1 mengisi
           persis area ini di semua zoom; halaman panjang (form) menggulir
           di dalam area ini, bukan menggeser body/sidebar. */}
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-clip overflow-y-auto">
+      <div className="noc-main-scroll flex min-h-0 min-w-0 flex-1 flex-col overflow-x-clip overflow-y-auto">
         {children}
       </div>
       {/* Sarana penandaan elemen & fungsi untuk telemetri pengembang */}

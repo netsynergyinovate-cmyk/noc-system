@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  Fragment,
   memo,
   useEffect,
   useMemo,
@@ -8,21 +9,35 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import type { LatLngBoundsExpression, Map as LeafletMap } from "leaflet";
+import {
+  divIcon,
+  type DivIcon,
+  type LatLngBoundsExpression,
+  type Map as LeafletMap,
+} from "leaflet";
 import {
   Circle,
   CircleMarker,
   MapContainer,
+  Marker,
   Polyline,
   TileLayer,
   Tooltip,
 } from "react-leaflet";
 import "leaflet/dist/leaflet.css";
-import { Layers, Navigation } from "lucide-react";
+import { Info, Layers, Navigation } from "lucide-react";
+import {
+  capacityStyle,
+  CONNECTION_STYLE,
+  DEVICE_TYPE_STYLE,
+  MARKER_ALERT,
+  markerIconHtml,
+} from "@/components/peta/map-style";
+import type { MapDevice } from "@/services/map/types";
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
 import { BillingStatusBadge } from "./billing-status-badge";
-import { getCustomerHealth, healthLabels } from "@/lib/dashboard/health";
+import { getCustomerHealth } from "@/lib/dashboard/health";
 import { getOdpList, type OdpPoint } from "@/lib/dashboard/odp";
 import { useSession } from "@/components/session-provider";
 import { selectPreviewEnabled } from "@/lib/session-store";
@@ -33,23 +48,93 @@ import {
   subscribeTheme,
   type ResolvedTheme,
 } from "@/lib/theme";
-import type { CustomerHealth, DashboardCustomer } from "@/lib/dashboard/types";
+import type { DashboardCustomer } from "@/lib/dashboard/types";
 
 // Zoom jalan kaki: cukup dekat untuk membedakan rumah, cukup jauh untuk melihat
 // sekitarnya.
 const FOCUS_ZOOM = 16;
 const FLY_SECONDS = 0.8;
 const FOCUS_RING_RADIUS = 16;
-const BOUNDS_PADDING: [number, number] = [24, 24];
+// Padding kecil: card dashboard pendek, padding besar menurunkan zoom awal
+// satu tingkat dan ikon pelanggan bertumpuk.
+const BOUNDS_PADDING: [number, number] = [10, 10];
 
-interface MarkerStyle {
-  radius: number;
-  pathOptions: { color: string; fillColor: string; fillOpacity: number };
+// Status layanan sama dengan halaman Peta Jaringan (CONNECTION_STYLE di
+// map-style.ts): hijau terhubung, kuning isolir, merah loss, abu offline.
+// Sinyal lemah tidak ada di Peta; di dashboard tetap dibedakan jingga agar
+// tidak tertukar kuning isolir.
+type PetaStatus = "terhubung" | "isolir" | "loss" | "offline" | "warning";
+
+const STATUS_STYLE: Record<
+  PetaStatus,
+  { color: string; label: string; flow: string }
+> = {
+  terhubung: { ...CONNECTION_STYLE.terhubung },
+  isolir: { ...CONNECTION_STYLE.isolir },
+  loss: { ...CONNECTION_STYLE.loss },
+  offline: {
+    color: CONNECTION_STYLE.unknown.color,
+    label: "Offline",
+    flow: CONNECTION_STYLE.unknown.flow,
+  },
+  warning: { color: "#f59e0b", label: "Sinyal lemah", flow: "map-flow map-flow-slow" },
+};
+
+const STATUS_ALERT: Partial<Record<PetaStatus, { text: string; color: string }>> = {
+  loss: MARKER_ALERT.loss,
+  isolir: MARKER_ALERT.isolir,
+  offline: MARKER_ALERT.offline,
+  warning: { text: "!", color: "#f59e0b" },
+};
+
+function customerStatus(customer: DashboardCustomer): PetaStatus {
+  if (customer.billingStatus === "isolir") return "isolir";
+  if (customer.isLos) return "loss";
+  if (!customer.isOnline) return "offline";
+  if (getCustomerHealth(customer) === "warning") return "warning";
+  return "terhubung";
+}
+
+// Ikon penanda sama persis halaman Peta (markerIconHtml): pelanggan rumah
+// bulat, perangkat kotak membulat. Ukuran diskalakan zoom karena card
+// dashboard kecil; zoom dekat mencapai ukuran Peta (pelanggan 24, ODP 28,
+// server/OLT 32). Lencana peringatan hanya zoom >= 14 agar tidak menutupi ikon.
+const iconCache = new Map<string, DivIcon>();
+function petaIcon(
+  kind: MapDevice["type"] | "customer",
+  color: string,
+  size: number,
+  alert?: { text: string; color: string },
+): DivIcon {
+  const key = `${kind}|${color}|${size}|${alert?.text ?? ""}`;
+  let icon = iconCache.get(key);
+  if (!icon) {
+    icon = divIcon({
+      className: kind === "customer" ? "custom-customer-icon" : "custom-device-icon",
+      html: markerIconHtml(kind, color, size, alert),
+      iconSize: [size, size],
+      iconAnchor: [size / 2, size / 2],
+    });
+    iconCache.set(key, icon);
+  }
+  return icon;
+}
+
+function customerIconSize(zoom: number | null): number {
+  if (zoom === null || zoom < 14) return 16;
+  if (zoom < 16) return 20;
+  return 24;
+}
+
+function deviceIconSize(type: MapDevice["type"], zoom: number | null): number {
+  const base = type === "server" ? 32 : 28;
+  if (zoom === null || zoom < 14) return base - 8;
+  if (zoom < 16) return base - 4;
+  return base;
 }
 
 interface MapStyles {
-  markers: Record<CustomerHealth, MarkerStyle>;
-  // Warna cincin sorotan: kontras dengan ketiga warna status.
+  // Warna cincin sorotan: kontras dengan warna status.
   focus: string;
 }
 
@@ -60,7 +145,7 @@ interface MapStyles {
 function CustomerLabel({ customer }: { customer: DashboardCustomer }) {
   return (
     <span className="block">
-      {customer.name} · {healthLabels[getCustomerHealth(customer)]}
+      {customer.name} · {STATUS_STYLE[customerStatus(customer)].label}
       {customer.odpName && (
         <span
           className="block text-xs text-neutral-600"
@@ -76,45 +161,60 @@ function CustomerLabel({ customer }: { customer: DashboardCustomer }) {
   );
 }
 
-// Marker ODP dengan warna cyan pembeda dan tooltip info pelanggan terhubung.
-const OdpMarker = memo(function OdpMarker({ odp }: { odp: OdpPoint }) {
-  const center = useMemo<[number, number]>(
-    () => [odp.latitude, odp.longitude],
-    [odp.latitude, odp.longitude],
+// Perangkat jaringan (server/OLT, ODC, ODP, tiang) berikon sama dengan
+// halaman Peta: warna + glyph per tipe dari DEVICE_TYPE_STYLE.
+export interface PetaDevicePoint extends OdpPoint {
+  type: MapDevice["type"];
+}
+
+const DeviceMarker = memo(function DeviceMarker({
+  device,
+  zoom,
+}: {
+  device: PetaDevicePoint;
+  zoom: number | null;
+}) {
+  const style = DEVICE_TYPE_STYLE[device.type];
+  const size = deviceIconSize(device.type, zoom);
+  const icon = petaIcon(device.type, style.color, size);
+  const position = useMemo<[number, number]>(
+    () => [device.latitude, device.longitude],
+    [device.latitude, device.longitude],
   );
   return (
-    <CircleMarker
-      center={center}
-      radius={8}
-      pathOptions={{
-        color: "#0891b2",
-        fillColor: "#06b6d4",
-        fillOpacity: 0.85,
-        weight: 2,
-      }}
+    <Marker
+      position={position}
+      icon={icon}
+      title={`${style.name}: ${device.name}`}
     >
       <Tooltip>
-        <span className="block font-medium" data-testid="odp-tooltip">
-          {odp.name} · {odp.customerCount} pelanggan
+        <span className="block font-medium" data-testid="device-tooltip">
+          {style.name}: {device.name}
+          {(device.type === "odp" || device.type === "odc") &&
+            ` · ${device.customerCount} pelanggan`}
         </span>
       </Tooltip>
-    </CircleMarker>
+    </Marker>
   );
 });
 
-// Titik digambar di satu canvas Leaflet (preferCanvas), bukan 100 elemen DOM.
-// Objek pelanggan hanya berganti saat statusnya berubah, jadi marker lain
-// tidak digambar ulang.
+// Pelanggan berikon rumah warna status, sama dengan halaman Peta.
 const CustomerMarker = memo(function CustomerMarker({
   customer,
-  styles,
+  zoom,
 }: {
   customer: DashboardCustomer;
-  styles: Record<CustomerHealth, MarkerStyle>;
+  zoom: number | null;
 }) {
-  const health = getCustomerHealth(customer);
-  const { radius, pathOptions } = styles[health];
-  const center = useMemo<[number, number]>(
+  const status = customerStatus(customer);
+  const size = customerIconSize(zoom);
+  const icon = petaIcon(
+    "customer",
+    STATUS_STYLE[status].color,
+    size,
+    zoom !== null && zoom >= 14 ? STATUS_ALERT[status] : undefined,
+  );
+  const position = useMemo<[number, number]>(
     () => [customer.latitude, customer.longitude],
     [customer.latitude, customer.longitude],
   );
@@ -127,16 +227,16 @@ const CustomerMarker = memo(function CustomerMarker({
     [customer.id],
   );
   return (
-    <CircleMarker
-      center={center}
-      radius={radius}
-      pathOptions={pathOptions}
+    <Marker
+      position={position}
+      icon={icon}
+      title={`${customer.name} · ${STATUS_STYLE[status].label}`}
       eventHandlers={eventHandlers}
     >
       <Tooltip>
         <CustomerLabel customer={customer} />
       </Tooltip>
-    </CircleMarker>
+    </Marker>
   );
 });
 
@@ -173,19 +273,7 @@ function FocusRing({
 
 function readStyles(): MapStyles {
   const style = getComputedStyle(document.documentElement);
-  const token = (name: string) => style.getPropertyValue(name).trim();
-  const make = (color: string, radius: number): MarkerStyle => ({
-    radius,
-    pathOptions: { color, fillColor: color, fillOpacity: 0.65 },
-  });
-  return {
-    markers: {
-      ok: make(token("--success"), 6),
-      warning: make(token("--warning"), 7),
-      critical: make(token("--destructive"), 8),
-    },
-    focus: token("--foreground"),
-  };
+  return { focus: style.getPropertyValue("--foreground").trim() };
 }
 
 // Pelanggan hasil impor dari router belum punya koordinat (backend mengirim
@@ -248,20 +336,41 @@ function useFlyToFocus(
   }, [map, seq, customer]);
 }
 
-// ODP yang sama dengan halaman Peta: perangkat tipe `odp` dan tautan pelanggan -> ODP dari
-// /api/peta/data, dibaca sekali (bukan polling). Pelanggan dan koordinatnya sudah sama
-// (satu tabel `customers`); odpName di tabel itu kosong, penautan ODP hanya ada di Peta.
-// Mode demo tetap memakai ODP contoh karena pelanggan contohnya juga tiruan.
-interface PetaOdps {
-  odps: (Omit<OdpPoint, "customerCount"> & { connected?: number })[];
-  odpOfCustomer: Map<string, string>;
+// Data sama dengan halaman Peta: perangkat (server/ODC/ODP/tiang), tautan
+// pelanggan -> ODP, jalur kabel (routes+segments) dari /api/peta/data, dibaca
+// sekali (bukan polling). Pelanggan dan koordinatnya sudah sama (satu tabel
+// `customers`); odpName di tabel itu kosong, penautan ODP hanya ada di Peta.
+// Mode demo tetap memakai ODP contoh karena pelanggan contohnya juga tiruan;
+// jalurnya garis ODP -> pelanggan seperti lapisan hierarchyLines di Peta.
+interface PetaSegment {
+  id: string;
+  routeId: string;
+  customerId: string | null;
+  geometry: [number, number][];
+  connectionStatus?: string | null;
 }
 
-function useOdpList(located: DashboardCustomer[]) {
+interface PetaRoute {
+  id: string;
+  name: string;
+  fiberCapacity: number;
+  color?: string | null;
+}
+
+interface PetaData {
+  devices: PetaDevicePoint[];
+  odpOfCustomer: Map<string, string>;
+  segments: PetaSegment[];
+  routes: Map<string, PetaRoute>;
+}
+
+function usePetaData(located: DashboardCustomer[]) {
   const isDemo = useSession(selectPreviewEnabled);
-  const [peta, setPeta] = useState<PetaOdps>({
-    odps: [],
+  const [peta, setPeta] = useState<PetaData>({
+    devices: [],
     odpOfCustomer: new Map(),
+    segments: [],
+    routes: new Map(),
   });
 
   useEffect(() => {
@@ -282,31 +391,43 @@ function useOdpList(located: DashboardCustomer[]) {
                 connectedCustomersCount?: number;
               }[];
               customers?: { id: string; odpId?: string | null }[];
+              segments?: PetaSegment[];
+              routes?: PetaRoute[];
             };
           } | null,
         ) => {
           const data = body?.data;
           if (cancelled || !data?.devices || !data.customers) return;
+          const counts = new Map<string, number>();
+          for (const c of data.customers) {
+            if (c.odpId) counts.set(c.odpId, (counts.get(c.odpId) ?? 0) + 1);
+          }
           setPeta({
-            odps: data.devices
+            devices: data.devices
               .filter(
                 (d) =>
-                  d.type === "odp" &&
+                  d.type in DEVICE_TYPE_STYLE &&
                   Number.isFinite(d.latitude) &&
                   Number.isFinite(d.longitude),
               )
               .map((d) => ({
                 id: d.id,
                 name: d.name,
+                type: d.type as MapDevice["type"],
                 latitude: d.latitude,
                 longitude: d.longitude,
-                connected: d.connectedCustomersCount,
+                customerCount:
+                  d.connectedCustomersCount ?? counts.get(d.id) ?? 0,
               })),
             odpOfCustomer: new Map(
               data.customers.flatMap((c) =>
                 c.odpId ? [[c.id, c.odpId] as const] : [],
               ),
             ),
+            segments: (data.segments ?? []).filter(
+              (seg) => seg.geometry && seg.geometry.length >= 2,
+            ),
+            routes: new Map((data.routes ?? []).map((r) => [r.id, r])),
           });
         },
       )
@@ -316,24 +437,23 @@ function useOdpList(located: DashboardCustomer[]) {
     };
   }, [isDemo]);
 
-  const odpList = useMemo(() => {
-    if (isDemo) return getOdpList(located);
-    const counts = new Map<string, number>();
-    for (const c of located) {
-      const odpId = peta.odpOfCustomer.get(c.id);
-      if (odpId) counts.set(odpId, (counts.get(odpId) ?? 0) + 1);
-    }
-    return peta.odps.map(({ connected, ...o }) => ({
-      ...o,
-      customerCount: connected ?? counts.get(o.id) ?? 0,
-    }));
-  }, [isDemo, peta, located]);
+  const devices = useMemo<PetaDevicePoint[]>(
+    () =>
+      isDemo
+        ? getOdpList(located).map((o) => ({ ...o, type: "odp" as const }))
+        : peta.devices,
+    [isDemo, located, peta.devices],
+  );
+  const odpList = useMemo(
+    () => devices.filter((d) => d.type === "odp"),
+    [devices],
+  );
 
   // ODP yang melayani satu pelanggan (untuk rute kabel); undefined bila belum tercatat.
   const odpOf = (customer: DashboardCustomer) =>
     isDemo
       ? odpList.find((o) => o.name === customer.odpName)
-      : odpList.find((o) => o.id === peta.odpOfCustomer.get(customer.id));
+      : devices.find((o) => o.id === peta.odpOfCustomer.get(customer.id));
 
   // Pelanggan dengan nama ODP dari Peta (odp_name di tabel pelanggan kosong), untuk label.
   const labeled = useMemo(
@@ -341,19 +461,26 @@ function useOdpList(located: DashboardCustomer[]) {
       isDemo
         ? located
         : located.map((c) => {
-            const name = odpList.find(
+            const name = devices.find(
               (o) => o.id === peta.odpOfCustomer.get(c.id),
             )?.name;
             return name ? { ...c, odpName: name } : c;
           }),
-    [isDemo, located, odpList, peta],
+    [isDemo, located, devices, peta],
   );
 
-  return { odpList, odpOf, labeled };
+  return {
+    devices,
+    odpList,
+    odpOf,
+    labeled,
+    segments: isDemo ? [] : peta.segments,
+    routes: peta.routes,
+  };
 }
 
 // Dimuat hanya di browser (dynamic ssr:false), karena Leaflet butuh `window`.
-export function CustomerMap() {
+export function CustomerMap({ fill = false }: { fill?: boolean } = {}) {
   const customers = useDashboardStore((state) => state.customers);
   const mapFocus = useDashboardStore((state) => state.mapFocus);
   const clearMapFocus = useDashboardStore((state) => state.clearMapFocus);
@@ -384,8 +511,37 @@ export function CustomerMap() {
   const [geoStatus, setGeoStatus] = useState<string | null>(null);
   const [isLocating, setIsLocating] = useState(false);
 
-  // Titik ODP (sama dengan halaman Peta)
-  const { odpList, odpOf, labeled } = useOdpList(located);
+  // Perangkat + jalur kabel (sama dengan halaman Peta)
+  const { devices, odpList, odpOf, labeled, segments, routes } =
+    usePetaData(located);
+  const [legendOpen, setLegendOpen] = useState(false);
+
+  // Jalur ODP -> pelanggan (lapisan hierarchyLines Peta): warna status +
+  // alir. Pelanggan yang sudah punya segmen kabel asli tidak digambar dobel.
+  const hierarchyLines = useMemo(() => {
+    const withSegment = new Set(
+      segments.flatMap((seg) => (seg.customerId ? [seg.customerId] : [])),
+    );
+    return labeled.flatMap((customer) => {
+      if (withSegment.has(customer.id)) return [];
+      const odp = odpOf(customer);
+      if (!odp) return [];
+      const status = customerStatus(customer);
+      return [
+        {
+          id: customer.id,
+          positions: [
+            [odp.latitude, odp.longitude],
+            [customer.latitude, customer.longitude],
+          ] as [number, number][],
+          color: STATUS_STYLE[status].color,
+          flow: STATUS_STYLE[status].flow,
+        },
+      ];
+    });
+    // odpOf membaca devices/peta terbaru; labeled+segments pemicunya.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [labeled, segments, devices]);
 
   const focused = useMemo(
     () =>
@@ -513,11 +669,14 @@ export function CustomerMap() {
 
   return (
     <div
-      className="relative"
+      className={fill ? "relative h-full" : "relative"}
       data-testid="customer-map"
       data-layer={layerMode}
       data-zoom={zoom ?? undefined}
       data-odp-count={odpList.length}
+      data-device-count={devices.length}
+      data-segment-count={segments.length}
+      data-jalur-count={segments.length + hierarchyLines.length}
       data-has-route={activeRoute ? "true" : undefined}
       data-cable-distance={activeRoute?.distanceMeters ?? undefined}
     >
@@ -525,11 +684,12 @@ export function CustomerMap() {
         ref={setMap}
         bounds={bounds}
         boundsOptions={{ padding: BOUNDS_PADDING }}
-        preferCanvas
+        // Tanpa preferCanvas: jalur kabel butuh renderer SVG agar animasi
+        // alir (className map-flow) jalan, sama seperti halaman Peta.
         maxZoom={20}
         scrollWheelZoom={false}
         className={cn(
-          "h-72 w-full rounded-lg",
+          fill ? "h-full w-full rounded-lg" : "h-72 w-full rounded-lg",
           layerMode === "satellite"
             ? "leaflet-layer-satellite"
             : "leaflet-layer-streets",
@@ -555,26 +715,93 @@ export function CustomerMap() {
           />
         )}
 
-        {/* Jalur kabel drop optic menyusuri jalan dari ODP ke pelanggan */}
-        {activeRoute && (
-          <Polyline
-            positions={activeRoute.coordinates}
-            pathOptions={{ color: "#22d3ee", weight: 4, opacity: 0.95 }}
-          />
-        )}
+        {/* Jalur kabel asli (segments Peta): warna kapasitas/status + alir */}
+        {segments.map((seg) => {
+          const route = routes.get(seg.routeId);
+          const tier = capacityStyle(route?.fiberCapacity || 24);
+          const conn = seg.customerId
+            ? STATUS_STYLE[
+                seg.connectionStatus === "terhubung" ||
+                seg.connectionStatus === "isolir" ||
+                seg.connectionStatus === "loss"
+                  ? seg.connectionStatus
+                  : "offline"
+              ]
+            : null;
+          return (
+            <Fragment key={seg.id}>
+              <Polyline
+                positions={seg.geometry}
+                pathOptions={{
+                  color: conn?.color ?? route?.color ?? tier.color,
+                  weight: tier.weight,
+                  opacity: 0.85,
+                }}
+              >
+                <Tooltip sticky>
+                  {route?.name ?? "Jalur kabel"} · {tier.label}
+                  {conn ? ` · ${conn.label}` : ""}
+                </Tooltip>
+              </Polyline>
+              {conn?.flow !== "map-flow-off" && (
+                <Polyline
+                  positions={seg.geometry}
+                  interactive={false}
+                  className={conn?.flow ?? "map-flow"}
+                  pathOptions={{
+                    color: route?.color === "#f8fafc" ? "#0f172a" : "#ffffff",
+                    weight: Math.max(1.5, tier.weight - 3),
+                    opacity: 0.8,
+                  }}
+                />
+              )}
+            </Fragment>
+          );
+        })}
 
-        {/* Titik persebaran ODP */}
-        {odpList.map((odp) => (
-          <OdpMarker key={odp.id} odp={odp} />
+        {/* Jalur ODP -> pelanggan warna status mengalir (hierarchyLines Peta) */}
+        {hierarchyLines.map((line) => (
+          <Polyline
+            key={`jalur-${line.id}`}
+            positions={line.positions}
+            interactive={false}
+            className={line.flow}
+            pathOptions={{
+              color: line.color,
+              weight: 2.5,
+              opacity: 0.9,
+            }}
+          />
         ))}
 
-        {/* Titik pelanggan */}
+        {/* Jalur kabel drop optic menyusuri jalan dari ODP ke pelanggan terfokus */}
+        {activeRoute && (
+          <>
+            <Polyline
+              positions={activeRoute.coordinates}
+              pathOptions={{ color: "#22d3ee", weight: 4, opacity: 0.95 }}
+            />
+            <Polyline
+              positions={activeRoute.coordinates}
+              interactive={false}
+              className="map-flow"
+              pathOptions={{
+                color: "#ffffff",
+                weight: 1.5,
+                opacity: 0.85,
+              }}
+            />
+          </>
+        )}
+
+        {/* Perangkat jaringan berikon (server/OLT, ODC, ODP, tiang) */}
+        {devices.map((device) => (
+          <DeviceMarker key={device.id} device={device} zoom={zoom} />
+        ))}
+
+        {/* Pelanggan berikon rumah warna status */}
         {labeled.map((customer) => (
-          <CustomerMarker
-            key={customer.id}
-            customer={customer}
-            styles={styles.markers}
-          />
+          <CustomerMarker key={customer.id} customer={customer} zoom={zoom} />
         ))}
 
         {/* Titik GPS Teknisi */}
@@ -639,12 +866,11 @@ export function CustomerMap() {
           >
             {focused ? (
               <>
-                Menyorot{" "}
                 <strong className="font-semibold">{focused.name}</strong>
                 {activeRoute && focused.odpName && (
                   <span className="text-muted-foreground">
                     {" "}
-                    · Kabel: {activeRoute.distanceMeters} m ({focused.odpName})
+                    · {activeRoute.distanceMeters} m ({focused.odpName})
                   </span>
                 )}
               </>
@@ -652,6 +878,15 @@ export function CustomerMap() {
               "Pelanggan tidak (atau belum) ada di peta"
             )}
           </span>
+          {focused && (
+            <a
+              href={`/app/peta?customer=${encodeURIComponent(focused.id)}`}
+              className="shrink-0 font-medium text-primary underline-offset-2 hover:underline"
+              data-testid="map-open-peta"
+            >
+              Detail Peta
+            </a>
+          )}
           <Button
             type="button"
             variant="outline"
@@ -706,6 +941,45 @@ export function CustomerMap() {
             {geoStatus}
           </span>
         )}
+      </div>
+
+      {/* Legenda ringkas: warna status + ikon perangkat (gaya Peta Jaringan) */}
+      {legendOpen && (
+          <div
+            className="absolute top-2 right-2 z-[1000] w-44 rounded-xl border border-border bg-card/95 p-2 text-[10px] text-card-foreground shadow-lg backdrop-blur-md"
+            data-testid="map-legend"
+          >
+            <p className="mb-1 font-semibold">Status Layanan Pelanggan</p>
+            <div className="grid grid-cols-2 gap-x-2">
+              {(Object.keys(STATUS_STYLE) as PetaStatus[]).map((key) => (
+                <div key={key} className="flex items-center gap-1.5 py-0.5">
+                  <span
+                    className="h-2.5 w-2.5 shrink-0 rounded-full shadow-sm"
+                    style={{ backgroundColor: STATUS_STYLE[key].color }}
+                  />
+                  <span className="truncate">{STATUS_STYLE[key].label}</span>
+                </div>
+              ))}
+            </div>
+            <p className="mt-1 border-t border-border pt-1 text-[9px] leading-snug text-muted-foreground">
+              Rumah = pelanggan, kotak magenta = ODP, garis warna status
+              bergerak = mengalir.
+            </p>
+        </div>
+      )}
+      <div className="absolute right-2 bottom-7 z-[1000]">
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="h-7 gap-1.5 bg-card/95 px-2.5 text-xs font-medium shadow-sm"
+          data-testid="map-legend-button"
+          aria-expanded={legendOpen}
+          onClick={() => setLegendOpen((open) => !open)}
+        >
+          <Info className="h-3.5 w-3.5" />
+          <span>Legenda</span>
+        </Button>
       </div>
 
       <p role="status" className="sr-only">

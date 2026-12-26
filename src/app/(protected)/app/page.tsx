@@ -19,7 +19,7 @@ export default async function DashboardPage({
   const focusId = readFocusId((await searchParams).focus);
 
   return (
-    <div className="flex h-full min-h-0 w-full min-w-0 flex-col gap-1.5">
+    <div className="dashboard-scroll flex w-full min-w-0 flex-col gap-1.5">
       {focusId && <MapFocusFromUrl customerId={focusId} />}
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1">
         <h1 className="sr-only">Dashboard NOC</h1>

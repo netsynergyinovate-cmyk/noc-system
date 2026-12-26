@@ -28,7 +28,7 @@ export function AppShell({
   children: React.ReactNode;
 }) {
   return (
-    <div className="flex h-dvh max-h-dvh w-full overflow-hidden">
+    <div className="noc-shell flex h-dvh max-h-dvh w-full overflow-hidden">
       {/* overflow-y-auto: di layar pendek (mis. 1366x768) isi sidebar lebih tinggi
           dari layar; tanpa itu tombol Keluar terpotong dan tak terjangkau. */}
       <aside className="hidden h-full min-h-0 w-52 shrink-0 flex-col gap-3 overflow-y-auto border-r bg-card px-2.5 py-3 lg:flex">

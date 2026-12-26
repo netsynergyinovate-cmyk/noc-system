@@ -97,20 +97,31 @@ export function VlanPonTrafficBoard({
     };
     let cancelled = false;
     let unsubscribe = () => {};
-    // Riwayat 5 menit dibaca sekali dari backend (grafik tidak mulai dari kosong saat
-    // halaman dimuat ulang); sesudahnya titik baru datang lewat telemetri, tanpa polling.
-    backendGet<VlanHistory[]>("/api/v1/dashboard/vlans/history")
-      .then((history) => seedVlanBuffer(buffer, history))
-      .catch(() => {})
-      .finally(() => {
-        if (cancelled) return;
-        apply(useDashboardStore.getState().telemetry);
-        unsubscribe = useDashboardStore.subscribe((state, previous) => {
-          if (state.telemetry !== previous.telemetry) apply(state.telemetry);
+    let seeded = false;
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    // Riwayat 5 menit dari backend; gagal sekali tidak boleh
+    // skeleton selamanya: coba lagi tiap 10 detik sampai masuk.
+    const seed = () => {
+      backendGet<VlanHistory[]>("/api/v1/dashboard/vlans/history")
+        .then((history) => {
+          if (cancelled) return;
+          seedVlanBuffer(buffer, history);
+          seeded = true;
+          apply(useDashboardStore.getState().telemetry);
+        })
+        .catch(() => {
+          if (!cancelled && !seeded)
+            retryTimer = setTimeout(seed, 10_000);
         });
-      });
+    };
+    seed();
+    apply(useDashboardStore.getState().telemetry);
+    unsubscribe = useDashboardStore.subscribe((state, previous) => {
+      if (state.telemetry !== previous.telemetry) apply(state.telemetry);
+    });
     return () => {
       cancelled = true;
+      if (retryTimer) clearTimeout(retryTimer);
       unsubscribe();
     };
   }, []);
@@ -118,7 +129,7 @@ export function VlanPonTrafficBoard({
   useEffect(() => {
     let cancelled = false;
     const load = () => {
-      fetch("/api/traffic/vlans?range=live")
+      fetch("/api/traffic/vlans?range=live", { signal: AbortSignal.timeout(8000) })
         .then((res) => (res.ok ? res.json() : null))
         .then((body: { ok?: boolean; data?: VlanPonTrafficSummary } | null) => {
           if (!cancelled && body?.ok && body.data?.items?.length) setFallback(body.data);
@@ -133,21 +144,38 @@ export function VlanPonTrafficBoard({
   useEffect(() => {
     if (range === "live") return;
     let cancelled = false;
-    fetch(`/api/traffic/vlans?range=${range}`)
-      .then((res) => (res.ok ? res.json() : null))
-      .then((body: { ok?: boolean; data?: VlanPonTrafficSummary } | null) => {
-        if (!cancelled && body?.ok && body.data)
-          setArchive({ range, data: body.data });
+    // Arsip dipoll berkala + timeout: gagal sekali tidak skeleton
+    // selamanya, titik baru collector ikut masuk.
+    const load = () => {
+      fetch(`/api/traffic/vlans?range=${range}`, {
+        signal: AbortSignal.timeout(8000),
       })
-      .catch(() => {});
+        .then((res) => (res.ok ? res.json() : null))
+        .then((body: { ok?: boolean; data?: VlanPonTrafficSummary } | null) => {
+          if (!cancelled && body?.ok && body.data)
+            setArchive({ range, data: body.data });
+        })
+        .catch(() => {});
+    };
+    load();
+    const timer = setInterval(load, 15_000);
     return () => {
       cancelled = true;
+      clearInterval(timer);
     };
   }, [range]);
 
+  const hasRate = (d: VlanPonTrafficSummary | null) =>
+    Boolean(d?.items?.some((i) => i.currentDownloadMbps !== null));
   const data =
     range === "live"
-      ? (live?.items?.length ? live : fallback)
+      ? hasRate(live)
+        ? live
+        : hasRate(fallback)
+          ? fallback
+          : live?.items?.length
+            ? live
+            : fallback
       : archive?.range === range ? archive.data : null;
   const loading = data === null;
   const handleRangeChange = (newRange: TrafficRangeId) => setRange(newRange);
@@ -198,29 +226,32 @@ export function VlanPonTrafficBoard({
             <span>
               Aktif:{" "}
               <strong className="text-foreground">
-                {data?.totalActivePon ?? 0}/{items.length} PON
+                {data ? `${data.totalActivePon}/${items.length}` : "—"} PON
               </strong>
             </span>
             <span className="text-zinc-700">•</span>
             <span>
               ONU:{" "}
               <strong className="text-foreground">
-                {data?.totalOnuOnline ?? 0}
+                {data?.totalOnuOnline ?? "—"}
               </strong>
             </span>
             <span className="text-zinc-700">•</span>
             <span>
               Total DL:{" "}
               <strong className="text-emerald-500 font-bold font-mono">
-                {(data?.totalDownloadMbps ?? 0).toFixed(1).replace(".", ",")}{" "}
-                Mbps
+                {data?.totalDownloadMbps != null
+                  ? `${data.totalDownloadMbps.toFixed(1).replace(".", ",")} Mbps`
+                  : "—"}
               </strong>
             </span>
             <span className="text-zinc-700">•</span>
             <span>
               UL:{" "}
               <strong className="text-orange-400 font-bold font-mono">
-                {(data?.totalUploadMbps ?? 0).toFixed(1).replace(".", ",")} Mbps
+                {data?.totalUploadMbps != null
+                  ? `${data.totalUploadMbps.toFixed(1).replace(".", ",")} Mbps`
+                  : "—"}
               </strong>
             </span>
           </div>
@@ -289,7 +320,7 @@ function VlanPonCard({
   downLabel = "RTO",
   onClick,
 }: VlanPonCardProps) {
-  const isOnline = !isTrafficDown && item.running && item.onuCount > 0;
+  const isOnline = !isTrafficDown && item.running;
   // Data hover tidak ditampilkan di card: angka selalu nilai sekarang,
   // tanda titik+garis hover hanya di grafik.
   const currentDl = item.currentDownloadMbps;
@@ -363,22 +394,28 @@ function VlanPonCard({
             </span>
           </div>
           <div className="mt-0.5 text-sm font-bold text-foreground font-mono tabular-nums leading-tight">
-            {currentDl.toFixed(1).replace(".", ",")}{" "}
-            <span className="text-[10px] text-muted-foreground font-normal">
-              Mbps
-            </span>
+            {currentDl !== null ? (
+              <>
+                {currentDl.toFixed(1).replace(".", ",")}{" "}
+                <span className="text-[10px] text-muted-foreground font-normal">
+                  Mbps
+                </span>
+              </>
+            ) : (
+              "—"
+            )}
           </div>
           <div className="flex items-center justify-between gap-1 whitespace-nowrap text-[8px] font-mono text-muted-foreground mt-1 pt-0.5 border-t border-border">
             <span>
               Puncak:{" "}
               <strong className="text-foreground/90 font-mono">
-                {item.peakDownloadMbps.toFixed(1).replace(".", ",")}
+                {item.peakDownloadMbps !== null ? item.peakDownloadMbps.toFixed(1).replace(".", ",") : "—"}
               </strong>
             </span>
             <span>
               Rata:{" "}
               <strong className="text-muted-foreground font-mono">
-                {item.avgDownloadMbps.toFixed(1).replace(".", ",")}
+                {item.avgDownloadMbps !== null ? item.avgDownloadMbps.toFixed(1).replace(".", ",") : "—"}
               </strong>
             </span>
           </div>
@@ -401,22 +438,28 @@ function VlanPonCard({
             </span>
           </div>
           <div className="mt-0.5 text-sm font-bold text-foreground font-mono tabular-nums leading-tight">
-            {currentUl.toFixed(1).replace(".", ",")}{" "}
-            <span className="text-[10px] text-muted-foreground font-normal">
-              Mbps
-            </span>
+            {currentUl !== null ? (
+              <>
+                {currentUl.toFixed(1).replace(".", ",")}{" "}
+                <span className="text-[10px] text-muted-foreground font-normal">
+                  Mbps
+                </span>
+              </>
+            ) : (
+              "—"
+            )}
           </div>
           <div className="flex items-center justify-between gap-1 whitespace-nowrap text-[8px] font-mono text-muted-foreground mt-1 pt-0.5 border-t border-border">
             <span>
               Puncak:{" "}
               <strong className="text-foreground/90 font-mono">
-                {item.peakUploadMbps.toFixed(1).replace(".", ",")}
+                {item.peakUploadMbps !== null ? item.peakUploadMbps.toFixed(1).replace(".", ",") : "—"}
               </strong>
             </span>
             <span>
               Rata:{" "}
               <strong className="text-muted-foreground font-mono">
-                {item.avgUploadMbps.toFixed(1).replace(".", ",")}
+                {item.avgUploadMbps !== null ? item.avgUploadMbps.toFixed(1).replace(".", ",") : "—"}
               </strong>
             </span>
           </div>
@@ -437,10 +480,12 @@ function VlanPonCard({
 
       {/* FOOTER BAR: KETERANGAN BYTE & STATUS AKTIF */}
       <div className="mt-1.5 pt-1 border-t border-border flex items-center justify-between text-[9px] font-mono text-muted-foreground">
-        <span className="truncate">
-          {item.txTotalBytes + item.rxTotalBytes > 0
-            ? `Total: DL ${formatBytes(item.txTotalBytes)} • UL ${formatBytes(item.rxTotalBytes)}`
-            : `${item.oltName || "OLT"}`}
+        <span className="truncate" title={item.rateReason || undefined}>
+          {item.currentDownloadMbps === null && item.rateReason
+            ? item.rateReason
+            : item.txTotalBytes + item.rxTotalBytes > 0
+              ? `Total: DL ${formatBytes(item.txTotalBytes)} • UL ${formatBytes(item.rxTotalBytes)}`
+              : `${item.oltName || "OLT"}`}
         </span>
         <span
           className={
@@ -464,6 +509,10 @@ function VlanRichChart({ series }: VlanRichChartProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const hoveredIdxRef = useRef<number | null>(null);
+  const [hovered, setHovered] = useState<{
+    idx: number;
+    x: number;
+  } | null>(null);
 
   // Gambar kanvas berfitur lengkap sama dengan grafik uPlot halaman utama
   const renderCanvas = useCallback(() => {
@@ -626,24 +675,54 @@ function VlanRichChart({ series }: VlanRichChartProps) {
     const ratio = Math.max(0, Math.min(1, x / plotW));
     const idx = Math.round(ratio * (series.length - 1));
     hoveredIdxRef.current = idx;
+    setHovered({ idx, x: e.clientX - rect.left });
     renderCanvas();
   };
 
-  const handleMouseLeave = () => {
+  const handleMouseLeave = (e: React.PointerEvent<HTMLDivElement>) => {
+    // Sentuh-tahan (HP): tooltip tetap sesudah jari diangkat sampai
+    // titik lain dipilih; mouse keluar = hilang.
+    if (e.pointerType !== "mouse") return;
     hoveredIdxRef.current = null;
+    setHovered(null);
     renderCanvas();
   };
+  const hoverPoint = hovered ? series[hovered.idx] : undefined;
 
   return (
     <div
       ref={containerRef}
-      onMouseMove={handleMouseMove}
-      onMouseLeave={handleMouseLeave}
       onPointerDown={handleMouseMove}
       onPointerMove={handleMouseMove}
-      className="relative w-full h-full cursor-crosshair"
+      onPointerLeave={handleMouseLeave}
+      className="relative w-full h-full cursor-crosshair touch-pan-y select-none"
+      data-testid="pon-chart"
     >
       <canvas ref={canvasRef} className="w-full h-full block" />
+      {hoverPoint && hovered && (
+        <div
+          data-testid="pon-tooltip"
+          className="pointer-events-none absolute top-0 z-10 rounded border border-border bg-popover px-1.5 py-1 font-mono text-[9px] leading-tight text-popover-foreground shadow"
+          style={{
+            left:
+              hovered.x > (containerRef.current?.clientWidth ?? 0) / 2
+                ? undefined
+                : hovered.x + 10,
+            right:
+              hovered.x > (containerRef.current?.clientWidth ?? 0) / 2
+                ? (containerRef.current?.clientWidth ?? 0) - hovered.x + 10
+                : undefined,
+          }}
+        >
+          <div>{hoverPoint.timeLabel} WIB</div>
+          <div className="text-emerald-400">
+            Download {hoverPoint.downloadMbps.toFixed(1).replace(".", ",")} Mbps
+          </div>
+          <div className="text-orange-400">
+            Upload {hoverPoint.uploadMbps.toFixed(1).replace(".", ",")} Mbps
+          </div>
+        </div>
+      )}
     </div>
   );
 }

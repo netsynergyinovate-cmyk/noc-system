@@ -19,6 +19,7 @@ import {
   CircleMarker,
   MapContainer,
   Marker,
+  Popup,
   TileLayer,
   Tooltip,
 } from "react-leaflet";
@@ -186,6 +187,22 @@ const DeviceMarker = memo(function DeviceMarker({
             ` · ${device.customerCount} pelanggan`}
         </span>
       </Tooltip>
+      <Popup>
+        <span className="block" data-testid="device-popup">
+          <b>
+            {style.name}: {device.name}
+          </b>
+          <span className="block text-xs">
+            Koordinat {device.latitude.toFixed(6)},{" "}
+            {device.longitude.toFixed(6)}
+          </span>
+          {(device.type === "odp" || device.type === "odc") && (
+            <span className="block text-xs">
+              {device.customerCount} pelanggan terhubung
+            </span>
+          )}
+        </span>
+      </Popup>
     </Marker>
   );
 });
@@ -228,6 +245,24 @@ const CustomerMarker = memo(function CustomerMarker({
       <Tooltip>
         <CustomerLabel customer={customer} />
       </Tooltip>
+      <Popup>
+        <span className="block" data-testid="customer-popup">
+          <CustomerLabel customer={customer} />
+          <span className="block text-xs">
+            Redaman{" "}
+            {customer.opticalPowerDbm !== null
+              ? `${customer.opticalPowerDbm.toFixed(1).replace(".", ",")} dBm`
+              : "—"}
+            {" · "}
+            {customer.isOnline ? "Online" : "Offline"}
+            {customer.isLos ? " · LOS" : ""}
+          </span>
+          <span className="block text-xs">
+            Koordinat {customer.latitude.toFixed(6)},{" "}
+            {customer.longitude.toFixed(6)}
+          </span>
+        </span>
+      </Popup>
     </Marker>
   );
 });
@@ -348,7 +383,11 @@ function usePetaData(located: DashboardCustomer[]) {
   useEffect(() => {
     if (isDemo) return;
     let cancelled = false;
-    fetch("/api/peta/data", { credentials: "same-origin" })
+    const load = () =>
+      fetch("/api/peta/data", {
+        credentials: "same-origin",
+        signal: AbortSignal.timeout(10_000),
+      })
       .then((res) => (res.ok ? res.json() : null))
       .then(
         (
@@ -397,9 +436,13 @@ function usePetaData(located: DashboardCustomer[]) {
           });
         },
       )
-      .catch(() => {});
+        .catch(() => {});
+    load();
+    // Peta ODP disegarkan berkala; gagal sekali tidak kosong selamanya.
+    const timer = setInterval(load, 60_000);
     return () => {
       cancelled = true;
+      clearInterval(timer);
     };
   }, [isDemo]);
 

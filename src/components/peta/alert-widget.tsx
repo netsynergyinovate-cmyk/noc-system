@@ -93,6 +93,13 @@ export function AlertWidget({
       items: byStatus("isolir"),
     },
     {
+      key: "lemah",
+      label: "Sinyal Lemah",
+      color: "#f59e0b",
+      Icon: AlertTriangle,
+      items: byStatus("lemah"),
+    },
+    {
       key: "offline",
       label: "Offline",
       color: "#71717a",

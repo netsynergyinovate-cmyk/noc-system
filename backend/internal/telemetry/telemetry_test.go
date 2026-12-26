@@ -105,6 +105,15 @@ func (d *fakeDB) Query(_ context.Context, sql string, _ ...any) (pgx.Rows, error
 	}
 }
 
+type fakeRow struct{ err error }
+
+func (r fakeRow) Scan(...any) error { return r.err }
+
+// QueryRow: latensi ONU/WA tambahan tidak ada di fake (error = dilewati).
+func (d *fakeDB) QueryRow(_ context.Context, _ string, _ ...any) pgx.Row {
+	return fakeRow{err: errors.New("tidak ada")}
+}
+
 type fakeSource struct {
 	routers []state.Router
 	res     map[string]state.Resource
@@ -257,7 +266,7 @@ func TestLatencyMeasuresRoutersOltsAndPublicTargets(t *testing.T) {
 		}
 	}
 	lat := s.Latest().Latency
-	if lat.TotalCount != 3 || lat.OnlineCount != 2 || lat.AvgLatencyMs == nil || lat.MeasuredAt == nil {
+	if lat.TotalCount != 4 || lat.OnlineCount != 3 || lat.AvgLatencyMs == nil || lat.MeasuredAt == nil {
 		t.Fatalf("ringkasan latensi salah: %+v", lat)
 	}
 	for _, it := range lat.Items {

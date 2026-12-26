@@ -12,16 +12,17 @@ import (
 	"noc-isp/backend/internal/fase1"
 )
 
-// Batch 8 peta OLT GET-menulis: port persis getVlanPonTraffic.
-// GET ini MENULIS: seed histori 24 jam bila tabel kosong + persist
-// sampel live tiap panggil + cache delta/buffer in-memory proses.
+// Batch 8 peta OLT GET-menulis: port getVlanPonTraffic.
+// GET ini MENULIS: persist sampel live NYATA tiap panggil (hanya
+// laju hasil delta counter router) + cache delta/buffer proses.
+// Perintah pengguna 27 Des 2026: tidak ada estimasi/seed/sinus/demo
+// di jalur ini; laju yang belum terhitung = null + rateReason.
 // Batch 14: fungsi yang sama melayani GET /api/traffic/vlans
 // (summary penuh) + collector ticker Go 2 detik bila
 // GO_TRAFFIC_VLANS=1 di backend; collector Next mati pada flag
 // yang sama (tepat satu penulis tick). GO_PETA_READ menyala
 // tanpa Batch 14 tetap dua penulis — Q2 Batch 8.
-// Estimasi karangan onuCount*2.3/0.35 + interpolasi seri + demo
-// deterministik dipertahankan paritas (Q4). Interface dibaca via
+// Interface dibaca via
 // routerproxy.Read existing (timeout ctx 8 detik persis legacy);
 // error router ditelan jadi daftar kosong. Query OLT/router aktif
 // + PON ports tidak ditelan (bagian traffic unavailable).
@@ -42,12 +43,14 @@ type vlanItem struct {
 	disabled  bool
 	onuCount  int
 	rxPower   *float64
-	currentDl float64
-	currentUl float64
-	peakDl    float64
-	peakUl    float64
-	avgDl     float64
-	avgUl     float64
+	currentDl *float64
+	currentUl *float64
+	peakDl    *float64
+	peakUl    *float64
+	avgDl     *float64
+	avgUl     *float64
+	// rateReason: alasan laju null (kosong bila laju nyata ada).
+	rateReason string
 	rxTotal   float64
 	txTotal   float64
 	series    []vlanPoint
@@ -59,8 +62,8 @@ type vlanTraffic struct {
 	rangeID        string
 	totalActivePon int
 	totalOnuOnline int
-	totalDl        float64
-	totalUl        float64
+	totalDl        *float64
+	totalUl        *float64
 	items          []vlanItem
 }
 
@@ -96,12 +99,13 @@ func (s *PetaReadStore) TrafficVlans(ctx context.Context, rangeID string) (*Obj,
 		o.Set("disabled", it.disabled)
 		o.Set("onuCount", it.onuCount)
 		o.Set("rxPowerDbm", rx)
-		o.Set("currentDownloadMbps", it.currentDl)
-		o.Set("currentUploadMbps", it.currentUl)
-		o.Set("peakDownloadMbps", it.peakDl)
-		o.Set("peakUploadMbps", it.peakUl)
-		o.Set("avgDownloadMbps", it.avgDl)
-		o.Set("avgUploadMbps", it.avgUl)
+		o.Set("currentDownloadMbps", f64OrNil(it.currentDl))
+		o.Set("currentUploadMbps", f64OrNil(it.currentUl))
+		o.Set("peakDownloadMbps", f64OrNil(it.peakDl))
+		o.Set("peakUploadMbps", f64OrNil(it.peakUl))
+		o.Set("avgDownloadMbps", f64OrNil(it.avgDl))
+		o.Set("avgUploadMbps", f64OrNil(it.avgUl))
+		o.Set("rateReason", it.rateReason)
 		o.Set("rxTotalBytes", it.rxTotal)
 		o.Set("txTotalBytes", it.txTotal)
 		o.Set("series", series)
@@ -113,8 +117,8 @@ func (s *PetaReadStore) TrafficVlans(ctx context.Context, rangeID string) (*Obj,
 	out.Set("range", t.rangeID)
 	out.Set("totalActivePon", t.totalActivePon)
 	out.Set("totalOnuOnline", t.totalOnuOnline)
-	out.Set("totalDownloadMbps", t.totalDl)
-	out.Set("totalUploadMbps", t.totalUl)
+	out.Set("totalDownloadMbps", f64OrNil(t.totalDl))
+	out.Set("totalUploadMbps", f64OrNil(t.totalUl))
 	out.Set("items", items)
 	return out, nil
 }
@@ -151,26 +155,15 @@ var vlanRangeSpecs = map[string][2]float64{
 	"7d":   {604800, 1800},
 }
 
-type basePon struct {
-	pon     int
-	vlan    string
-	id      int
-	onu     int
-	rxPower *float64
-	baseDl  float64
-	baseUl  float64
-}
-
-var basePonConfigs = []basePon{
-	{1, "vlan1101", 1101, 20, f64p(-20.37), 49.5, 6.0},
-	{2, "vlan1102", 1102, 15, f64p(-18.73), 22.5, 1.0},
-	{3, "vlan1103", 1103, 5, f64p(-16.25), 1.7, 0.3},
-	{4, "vlan1104", 1104, 13, f64p(-21.1), 10.6, 1.8},
-	{5, "vlan1105", 1105, 16, f64p(-20.54), 34.0, 2.4},
-	{6, "vlan1106", 1106, 0, nil, 0, 0},
-}
-
 func round1(n float64) float64 { return JSRound(n*10) / 10 }
+
+// f64OrNil: null JSON untuk laju yang belum terhitung, bukan 0 palsu.
+func f64OrNil(v *float64) any {
+	if v == nil {
+		return nil
+	}
+	return *v
+}
 
 // vlanState cache proses (pengganti Map modul Next).
 type vlanState struct {
@@ -191,9 +184,13 @@ func (s *PetaReadStore) vlanPonTraffic(ctx context.Context, rangeID string) (*vl
 	nowMs := now.UnixMilli()
 	nowSec := now.Unix()
 	if vlanDemoMode() {
-		return demoVlanTraffic(nowSec, rangeID), nil
+		// Mode demo tidak lagi mengarang angka PON (27 Des 2026):
+		// kosong berlabel demo, frontend menampilkan — + alasan.
+		return &vlanTraffic{
+			polledAt: fase1.FormatISOms(time.UnixMilli(nowMs).UTC()),
+			mode:     "demo", rangeID: rangeID, items: []vlanItem{},
+		}, nil
 	}
-	s.seedVlanHistory(ctx, nowSec)
 
 	var oltID, oltName string
 	err := s.pool.QueryRow(ctx, `
@@ -265,7 +262,7 @@ func (s *PetaReadStore) vlanPonTraffic(ctx context.Context, rangeID string) (*vl
 	}
 	var toPersist []persist
 	totalActivePon, totalOnu := 0, 0
-	var totalDl, totalUl float64
+	var totalDl, totalUl *float64
 	for pon := 1; pon <= 6; pon++ {
 		vlanName := fmt.Sprintf("vlan110%d", pon)
 		vlanID := 1100 + pon
@@ -296,43 +293,44 @@ func (s *PetaReadStore) vlanPonTraffic(ctx context.Context, rangeID string) (*vl
 				s.vlan.prev[cacheKey] = prev
 			}
 		}
-		dl, ul := 0.0, 0.0
-		estimate := func() {
-			dl = round1(float64(onuCount) * 2.3)
-			ul = round1(float64(onuCount) * 0.35)
-		}
-		if hasPrev && hasIface && prev[1] > 0 && prev[0] > 0 {
+		var dl, ul *float64
+		rateReason := ""
+		switch {
+		case !hasIface:
+			rateReason = "interface VLAN tidak terbaca dari router"
+		case !hasPrev || prev[1] <= 0 || prev[0] <= 0:
+			rateReason = "menunggu sampel counter router berikutnya"
+		default:
 			deltaSec := (float64(nowMs) - prev[2]) / 1000
-			if deltaSec >= 0.4 && deltaSec <= 30 {
-				if currTx >= prev[1] && currRx >= prev[0] {
-					calcDl := (currTx - prev[1]) * 8 / (deltaSec * 1e6)
-					calcUl := (currRx - prev[0]) * 8 / (deltaSec * 1e6)
-					if calcDl <= 600 && calcUl <= 150 {
-						dl = math.Max(0, round1(calcDl))
-						ul = math.Max(0, round1(calcUl))
-					} else {
-						estimate()
-					}
+			switch {
+			case deltaSec < 0.4 || deltaSec > 30:
+				rateReason = "selang sampel counter tidak valid"
+			case currTx < prev[1] || currRx < prev[0]:
+				rateReason = "counter router reset, menunggu sampel berikutnya"
+			default:
+				calcDl := (currTx - prev[1]) * 8 / (deltaSec * 1e6)
+				calcUl := (currRx - prev[0]) * 8 / (deltaSec * 1e6)
+				if calcDl <= 600 && calcUl <= 150 {
+					d := math.Max(0, round1(calcDl))
+					u := math.Max(0, round1(calcUl))
+					dl, ul = &d, &u
 				} else {
-					estimate()
+					rateReason = "laju di luar batas wajar, sampel ditolak"
 				}
-			} else {
-				estimate()
 			}
-		} else if hasIface && ifc.running && onuCount > 0 {
-			estimate()
 		}
 		s.vlan.prev[cacheKey] = [3]float64{currRx, currTx, float64(nowMs)}
-		if dl <= 600 && ul <= 150 {
+		if dl != nil && ul != nil {
 			toPersist = append(toPersist, persist{
-				vlanName, vlanID, pon, dl, ul, currRx, currTx})
+				vlanName, vlanID, pon, *dl, *ul, currRx, currTx})
 		}
-		if len(liveHistory) == 0 {
+		if dl != nil && ul != nil && len(liveHistory) == 0 {
 			liveHistory = append(liveHistory,
-				vlanPoint{float64(nowSec), dl, ul})
-		} else if float64(nowSec) > liveHistory[len(liveHistory)-1].ts {
+				vlanPoint{float64(nowSec), *dl, *ul})
+		} else if dl != nil && ul != nil &&
+			float64(nowSec) > liveHistory[len(liveHistory)-1].ts {
 			liveHistory = append(liveHistory,
-				vlanPoint{float64(nowSec), dl, ul})
+				vlanPoint{float64(nowSec), *dl, *ul})
 			if len(liveHistory) > 60 {
 				liveHistory = liveHistory[len(liveHistory)-60:]
 			}
@@ -342,45 +340,45 @@ func (s *PetaReadStore) vlanPonTraffic(ctx context.Context, rangeID string) (*vl
 		var series []vlanPoint
 		if rangeID == "live" {
 			series = liveHistory
-		} else if dbPoints := historical[vlanName]; len(dbPoints) >= 2 {
+		} else if dbPoints := historical[vlanName]; len(dbPoints) >= 1 {
+			// Arsip hanya dari vlan_traffic_samples nyata; kosong =
+			// kosong (frontend — + alasan), bukan interpolasi sinus.
 			series = dbPoints
-		} else {
-			spec := vlanRangeSpecs[rangeID]
-			step := spec[1]
-			pointsCount := int(math.Min(60, math.Floor(spec[0]/step)))
-			for i := pointsCount; i >= 0; i-- {
-				ptTime := float64(nowSec) - float64(i)*step
-				variance := math.Sin(ptTime/(step*4)) * 0.18
-				series = append(series, vlanPoint{
-					ptTime,
-					math.Max(0, round1(dl*(1+variance))),
-					math.Max(0, round1(ul*(1+variance))),
-				})
-			}
 		}
-		peakDl, peakUl, avgDl, avgUl := dl, ul, dl, ul
+		var peakDl, peakUl, avgDl, avgUl *float64
+		if dl != nil && ul != nil {
+			peakDl, peakUl, avgDl, avgUl = dl, ul, dl, ul
+		}
 		if len(series) > 0 {
-			peakDl, peakUl = series[0].dl, series[0].ul
+			pd, pu := series[0].dl, series[0].ul
 			var sumDl, sumUl float64
-			for _, p := range series {
-				peakDl = math.Max(peakDl, p.dl)
-				peakUl = math.Max(peakUl, p.ul)
-				sumDl += p.dl
-				sumUl += p.ul
+			for _, pt := range series {
+				pd = math.Max(pd, pt.dl)
+				pu = math.Max(pu, pt.ul)
+				sumDl += pt.dl
+				sumUl += pt.ul
 			}
-			avgDl = round1(sumDl / float64(len(series)))
-			avgUl = round1(sumUl / float64(len(series)))
+			ad := round1(sumDl / float64(len(series)))
+			au := round1(sumUl / float64(len(series)))
+			peakDl, peakUl, avgDl, avgUl = &pd, &pu, &ad, &au
 		}
 		name := oltName
 		if !hasOlt {
 			name = "HSGQ OLT"
 		}
-		if hasIface && ifc.running && onuCount > 0 {
+		if hasIface && ifc.running {
 			totalActivePon++
 		}
 		totalOnu += onuCount
-		totalDl += dl
-		totalUl += ul
+		if dl != nil && ul != nil {
+			if totalDl == nil {
+				d, u := *dl, *ul
+				totalDl, totalUl = &d, &u
+			} else {
+				*totalDl += *dl
+				*totalUl += *ul
+			}
+		}
 		items = append(items, vlanItem{
 			ponIndex: pon, ponName: fmt.Sprintf("PON %d", pon),
 			vlanName: vlanName, vlanID: vlanID, oltName: name,
@@ -389,7 +387,7 @@ func (s *PetaReadStore) vlanPonTraffic(ctx context.Context, rangeID string) (*vl
 			onuCount: onuCount, rxPower: pd.rx,
 			currentDl: dl, currentUl: ul,
 			peakDl: peakDl, peakUl: peakUl,
-			avgDl: avgDl, avgUl: avgUl,
+			avgDl: avgDl, avgUl: avgUl, rateReason: rateReason,
 			rxTotal: currRx, txTotal: currTx,
 			series: series,
 		})
@@ -420,77 +418,9 @@ func (s *PetaReadStore) vlanPonTraffic(ctx context.Context, rangeID string) (*vl
 		polledAt: fase1.FormatISOms(time.UnixMilli(nowMs).UTC()),
 		mode:     "live", rangeID: rangeID,
 		totalActivePon: totalActivePon, totalOnuOnline: totalOnu,
-		totalDl: round1(totalDl), totalUl: round1(totalUl),
+		totalDl: totalDl, totalUl: totalUl,
 		items: items,
 	}, nil
-}
-
-func (s *PetaReadStore) seedVlanHistory(ctx context.Context, nowSec int64) {
-	var count int64
-	if err := s.pool.QueryRow(ctx,
-		`SELECT count(*) FROM vlan_traffic_samples`).Scan(&count); err != nil {
-		return
-	}
-	if count > 0 {
-		return
-	}
-	type seedRow struct {
-		vlan string
-		id   int
-		pon  int
-		at   time.Time
-		dl   float64
-		ul   float64
-		rx   int64
-		tx   int64
-	}
-	var rows []seedRow
-	for step := 288; step >= 1; step-- {
-		ptTime := nowSec - int64(step)*300
-		hour := (time.Unix(ptTime, 0).UTC().Hour() + 7) % 24
-		diurnal := 0.85 + 0.35*math.Sin((float64(hour-10)/24)*2*math.Pi)
-		for _, cfg := range basePonConfigs {
-			at := time.Unix(ptTime, 0).UTC()
-			if cfg.onu == 0 {
-				rows = append(rows, seedRow{cfg.vlan, cfg.id, cfg.pon,
-					at, 0, 0, 0, 0})
-				continue
-			}
-			noise := math.Sin(float64(ptTime)/720) * 0.08
-			factor := math.Max(0.15, diurnal+noise)
-			dl := math.Max(0.1, round1(cfg.baseDl*factor))
-			ul := math.Max(0.05, round1(cfg.baseUl*factor))
-			rows = append(rows, seedRow{cfg.vlan, cfg.id, cfg.pon, at,
-				dl, ul, int64(JSRound(ul * 1e9)),
-				int64(JSRound(dl * 1e9))})
-		}
-	}
-	for i := 0; i < len(rows); i += 400 {
-		chunk := rows[i:]
-		if len(chunk) > 400 {
-			chunk = chunk[:400]
-		}
-		var sb strings.Builder
-		sb.WriteString(`INSERT INTO vlan_traffic_samples
-			(vlan_name, vlan_id, pon_index, sampled_at, download_mbps,
-			 upload_mbps, rx_bytes, tx_bytes) VALUES `)
-		args := []any{}
-		for j, r := range chunk {
-			if j > 0 {
-				sb.WriteString(",")
-			}
-			base := j * 8
-			fmt.Fprintf(&sb, "($%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d)",
-				base+1, base+2, base+3, base+4, base+5, base+6,
-				base+7, base+8)
-			args = append(args, r.vlan, r.id, r.pon, r.at, r.dl, r.ul,
-				r.rx, r.tx)
-		}
-		sb.WriteString(" ON CONFLICT DO NOTHING")
-		if _, err := s.pool.Exec(ctx, sb.String(), args...); err != nil {
-			return
-		}
-	}
 }
 
 func (s *PetaReadStore) historicalVlanSeries(ctx context.Context, rangeID string, nowSec int64) map[string][]vlanPoint {
@@ -565,75 +495,6 @@ func (s *PetaReadStore) recentLiveVlanSamples(ctx context.Context, vlanName stri
 	}
 	return points, float64(last.rx), float64(last.tx),
 		float64(last.ts) * 1000, true
-}
-
-func demoVlanTraffic(nowSec int64, rangeID string) *vlanTraffic {
-	spec := vlanRangeSpecs[rangeID]
-	step := spec[1]
-	count := 20
-	if rangeID != "live" {
-		count = int(math.Min(60, math.Floor(spec[0]/step)))
-	}
-	items := []vlanItem{}
-	totalActivePon, totalOnu := 0, 0
-	var totalDl, totalUl float64
-	for _, cfg := range basePonConfigs {
-		if cfg.onu > 0 {
-			totalActivePon++
-		}
-		totalOnu += cfg.onu
-		totalDl += cfg.baseDl
-		totalUl += cfg.baseUl
-		var series []vlanPoint
-		for i := count - 1; i >= 0; i-- {
-			ptTime := float64(nowSec) - float64(i)*step
-			wave, waveUl := 0.0, 0.0
-			if cfg.baseDl > 0 {
-				wave = math.Sin(ptTime/(step*4)) * (cfg.baseDl * 0.12)
-			}
-			if cfg.baseUl > 0 {
-				waveUl = math.Cos(ptTime/(step*4)) * (cfg.baseUl * 0.1)
-			}
-			series = append(series, vlanPoint{
-				ptTime,
-				math.Max(0, round1(cfg.baseDl+wave)),
-				math.Max(0, round1(cfg.baseUl+waveUl)),
-			})
-		}
-		peakDl, peakUl, avgDl, avgUl := cfg.baseDl, cfg.baseUl,
-			cfg.baseDl, cfg.baseUl
-		if len(series) > 0 {
-			peakDl, peakUl = series[0].dl, series[0].ul
-			var sumDl, sumUl float64
-			for _, p := range series {
-				peakDl = math.Max(peakDl, p.dl)
-				peakUl = math.Max(peakUl, p.ul)
-				sumDl += p.dl
-				sumUl += p.ul
-			}
-			avgDl = round1(sumDl / float64(len(series)))
-			avgUl = round1(sumUl / float64(len(series)))
-		}
-		items = append(items, vlanItem{
-			ponIndex: cfg.pon, ponName: fmt.Sprintf("PON %d", cfg.pon),
-			vlanName: cfg.vlan, vlanID: cfg.id,
-			oltName: "HSGQ CORE 8 PON",
-			running: cfg.onu > 0, disabled: false,
-			onuCount: cfg.onu, rxPower: cfg.rxPower,
-			currentDl: cfg.baseDl, currentUl: cfg.baseUl,
-			peakDl: peakDl, peakUl: peakUl, avgDl: avgDl, avgUl: avgUl,
-			rxTotal: JSRound(cfg.baseUl * 1e9),
-			txTotal: JSRound(cfg.baseDl * 1e9),
-			series:  series,
-		})
-	}
-	return &vlanTraffic{
-		polledAt: fase1.FormatISOms(time.Unix(nowSec, 0).UTC()),
-		mode:     "demo", rangeID: rangeID,
-		totalActivePon: totalActivePon, totalOnuOnline: totalOnu,
-		totalDl: round1(totalDl), totalUl: round1(totalUl),
-		items: items,
-	}
 }
 
 type vlanIface struct {

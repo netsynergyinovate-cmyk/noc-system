@@ -64,13 +64,22 @@ export function MapLegends() {
               </div>
             </div>
             <div className="flex items-center gap-2">
+              <span className="w-3 h-3 rounded-full bg-orange-500 shadow-sm shrink-0" />
+              <div className="flex flex-col">
+                <span className="font-medium text-foreground">Sinyal Lemah</span>
+                <span className="text-[10px] text-muted-foreground">
+                  Online, redaman Rx ≤ -26 dBm
+                </span>
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
               <span className="w-3 h-3 rounded-full bg-zinc-400 shadow-sm shrink-0" />
               <div className="flex flex-col">
                 <span className="font-medium text-foreground">
-                  Offline / Belum Aktif
+                  Offline / Putus
                 </span>
                 <span className="text-[10px] text-muted-foreground">
-                  Perangkat mati
+                  PPPoE putus, bukan isolir
                 </span>
               </div>
             </div>

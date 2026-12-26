@@ -298,8 +298,10 @@ export function NocDenseDashboard() {
     if (d < 86400) return `${Math.floor(d / 3600)} jam lalu`;
     return `${Math.floor(d / 86400)} hari lalu`;
   };
-  const persen = (a: number, b: number) =>
-    b > 0 ? Math.min(100, Math.round((a / b) * 100)) : 0;
+  // Penyebut 0/belum ada data = null (tampil —), bukan 0% palsu.
+  const persen = (a: number, b: number): number | null =>
+    b > 0 ? Math.min(100, Math.round((a / b) * 100)) : null;
+  const pctText = (v: number | null) => (v === null ? "—" : `${v}%`);
   const staleness = evaluateTrafficStaleness({
     isLive,
     lastDataReceivedAt: lastTrafficReceivedAt,
@@ -333,11 +335,18 @@ export function NocDenseDashboard() {
 
   const totalCust = customers.length;
   const onlinePct =
-    totalCust > 0 ? ((onlineCount / totalCust) * 100).toFixed(1) : "0.0";
+    totalCust > 0 ? ((onlineCount / totalCust) * 100).toFixed(1) : "0";
   const offlinePct =
-    totalCust > 0 ? ((offlineCount / totalCust) * 100).toFixed(1) : "0.0";
+    totalCust > 0 ? ((offlineCount / totalCust) * 100).toFixed(1) : "0";
   const pctLabel = (v: string) => v.replace(".", ",");
   const normalCount = Math.max(0, onlineCount - weakSignalCount);
+  // Hitungan peta real terpisah: isolir != putus/offline != lemah.
+  const isolirMapCount = customers.filter(
+    (c) => c.billingStatus === "isolir",
+  ).length;
+  const putusMapCount = customers.filter(
+    (c) => c.billingStatus !== "isolir" && (c.isLos || !c.isOnline),
+  ).length;
 
   // Beban: rata-rata terhadap puncak dari titik live (5 menit) di store; kosong = belum ada data.
   const traffic5 = useMemo(() => {
@@ -703,7 +712,6 @@ export function NocDenseDashboard() {
               ) : (
                 <TrafficChart
                   compact
-                  hideHoverData
                   rangeId={range}
                   history={historyWindow ?? undefined}
                   incidents={incidents}
@@ -731,11 +739,13 @@ export function NocDenseDashboard() {
                 const bp = panelsData?.botPelanggan;
                 const bo = panelsData?.botOperator;
                 const wa = panelsData?.whatsapp;
+                const tg = panelsData?.telegram ?? null;
+                const tgDetail = tg ? "log Telegram operator" : "menunggu log Telegram masuk";
                 const waTerkirim = wa ? wa.outboxTerkirimHariIni + wa.alertOperatorHariIni : null;
                 const waAntre = wa ? wa.outboxAntre + wa.alertOperatorAntre : null;
                 const waGagal = wa ? wa.outboxGagalHariIni + wa.alertOperatorGagalHariIni : null;
                 const panels = [
-                { title: "BOT Pelanggan", theme: "border-border bg-background/40", chip: "text-foreground", testid: "bot-pelanggan-panel", logo: null, accent: "text-emerald-400", bar: "bg-emerald-500", pct: bp ? persen(bp.dibalasHariIni + bp.dibalasAdminHariIni, bp.masukHariIni) : 0, rows: [
+                { title: "BOT Pelanggan", theme: "border-border bg-background/40", chip: "text-foreground", testid: "bot-pelanggan-panel", logo: null, accent: "text-emerald-400", bar: "bg-emerald-500", pct: bp ? persen(bp.dibalasHariIni + bp.dibalasAdminHariIni, bp.masukHariIni) : null, rows: [
                   [Inbox, "Chat masuk hari ini", num(bp?.masukHariIni), "text-teal-300", "dari pelanggan WA"],
                   [Reply, "Sudah dibalas", num(bp?.dibalasHariIni), "text-emerald-400", "oleh bot otomatis"],
                   [Hourglass, "Menunggu balasan", num(bp?.menungguBalasan), "text-amber-400", "pesan terakhir pelanggan"],
@@ -744,40 +754,40 @@ export function NocDenseDashboard() {
                   [CircleCheck, "Sumber data", bp ? "Terhubung" : "—", "text-emerald-400", "riwayat bot pelanggan"],
                   [MessagesSquare, "Chat aktif 15 menit", num(bp?.chatAktif15Menit), "text-lime-300", "sedang berlangsung"],
                   [Clock3, "Balasan terakhir", lalu(bp?.balasanTerakhirAt), "text-amber-300", "terkirim ke pelanggan"],
-                  [ShieldAlert, "Gangguan terdeteksi", "—", "text-rose-400", "belum ada sumber"],
+                  [ShieldAlert, "Gangguan terdeteksi", num(bp?.gangguanHariIni), "text-rose-400", "alert jaringan hari ini"],
                 ]},
-                { title: "BOT Operator", theme: "border-border bg-background/40", chip: "text-foreground", testid: "bot-operator-panel", logo: null, accent: "text-emerald-400", bar: "bg-emerald-500", pct: bo ? persen(bo.alertDiteruskanHariIni, bo.alertDiteruskanHariIni + bo.alertGagalHariIni) : 0, rows: [
-                  [Inbox, "Perintah masuk hari ini", num(bo?.perintahMasukHariIni), "text-teal-300", "log Hermes belum terhubung"],
-                  [Reply, "Sudah dijawab", num(bo?.sudahDijawabHariIni), "text-emerald-400", "log Hermes belum terhubung"],
+                { title: "BOT Operator", theme: "border-border bg-background/40", chip: "text-foreground", testid: "bot-operator-panel", logo: null, accent: "text-emerald-400", bar: "bg-emerald-500", pct: bo ? persen(bo.alertDiteruskanHariIni, bo.alertDiteruskanHariIni + bo.alertGagalHariIni) : null, rows: [
+                  [Inbox, "Perintah masuk hari ini", num(bo?.perintahMasukHariIni), "text-teal-300", bo?.sumberTerhubung ? "log perintah Hermes" : "menunggu log perintah masuk"],
+                  [Reply, "Sudah dijawab", num(bo?.sudahDijawabHariIni), "text-emerald-400", bo?.sumberTerhubung ? "log perintah Hermes" : "menunggu log perintah masuk"],
                   [Hourglass, "Alert masih antre", num(bo?.alertAntre), "text-amber-400", "menunggu giliran WA"],
                   [BellRing, "Alert diteruskan", num(bo?.alertDiteruskanHariIni), "text-orange-400", "WA ke operator hari ini"],
-                  [Timer, "Rata-rata respons", detik(bo?.rataResponsDetik), "text-teal-300", "log Hermes belum terhubung"],
-                  [CircleCheck, "Sumber perintah", "—", "text-emerald-400", "Hermes di VPS, belum terhubung"],
+                  [Timer, "Rata-rata respons", detik(bo?.rataResponsDetik), "text-teal-300", bo?.sumberTerhubung ? "perintah ke jawaban" : "menunggu log perintah masuk"],
+                  [CircleCheck, "Sumber perintah", bo?.sumberTerhubung ? "Terhubung" : "—", "text-emerald-400", bo?.sumberTerhubung ? "Hermes/gateway VPS" : "menunggu log perintah masuk"],
                   [Users, "Operator aktif", num(bo?.operatorAktif), "text-lime-300", "penerima alert WA aktif"],
                   [Clock3, "Alert terakhir", lalu(bo?.alertTerakhirAt), "text-amber-300", "terkirim ke operator"],
                   [ShieldAlert, "Alert gagal", num(bo?.alertGagalHariIni), "text-rose-400", "perlu dicek ulang"],
                 ]},
-                { title: "Pengiriman WhatsApp", theme: "border-border bg-background/40", chip: "text-foreground", testid: "whatsapp-panel", logo: "whatsapp", accent: "text-emerald-400", bar: "bg-emerald-500", pct: waTerkirim !== null && waGagal !== null ? persen(waTerkirim, waTerkirim + waGagal) : 0, rows: [
+                { title: "Pengiriman WhatsApp", theme: "border-border bg-background/40", chip: "text-foreground", testid: "whatsapp-panel", logo: "whatsapp", accent: "text-emerald-400", bar: "bg-emerald-500", pct: waTerkirim !== null && waGagal !== null ? persen(waTerkirim, waTerkirim + waGagal) : null, rows: [
                   [Send, "Terkirim hari ini", num(waTerkirim), "text-emerald-400", "outbox + alert operator"],
                   [Hourglass, "Masih antre", num(waAntre), "text-amber-400", "menunggu giliran"],
                   [TriangleAlert, "Gagal kirim", num(waGagal), "text-rose-400", "perlu dicek ulang"],
                   [ReceiptText, "Tagihan terkirim", num(wa?.tagihanTerkirimHariIni), "text-teal-300", "pengingat tagihan"],
                   [Wallet, "Bukti lunas terkirim", num(wa?.buktiLunasHariIni), "text-lime-300", "sesudah payment"],
                   [BellRing, "Notifikasi operator", num(wa?.alertOperatorHariIni), "text-orange-400", "alert WA operator"],
-                  [CheckCheck, "Sudah dibaca", "—", "text-teal-300", "belum ada sumber baca"],
+                  [CheckCheck, "Sudah dibaca", num(wa?.dibacaHariIni), "text-teal-300", wa?.dibacaHariIni != null ? "tanda baca gateway WA" : "menunggu tanda baca gateway"],
                   [Clock3, "Kirim terakhir", lalu(wa?.kirimTerakhirAt), "text-amber-300", "pesan WA terakhir"],
                   [Timer, "Rata-rata kirim", detik(wa?.rataKirimDetik), "text-emerald-300", "antre outbox ke terkirim"],
                 ]},
-                { title: "Telegram Operator", theme: "border-border bg-background/40", chip: "text-foreground", testid: "telegram-panel", logo: "telegram", accent: "text-emerald-400", bar: "bg-emerald-500", pct: 0, rows: [
-                  [Send, "Telegram terkirim", "—", "text-teal-300", "belum terhubung"],
-                  [Hourglass, "Masih antre", "—", "text-amber-400", "belum terhubung"],
-                  [TriangleAlert, "Gagal kirim", "—", "text-rose-400", "belum terhubung"],
-                  [BellRing, "Alert operator terkirim", "—", "text-orange-400", "belum terhubung"],
-                  [Wallet, "Payment tertahan", "—", "text-rose-400", "belum terhubung"],
-                  [Users, "Operator menerima", "—", "text-teal-300", "belum terhubung"],
-                  [CheckCheck, "Sudah dibaca operator", "—", "text-lime-300", "belum terhubung"],
-                  [Clock3, "Alert terakhir", "—", "text-amber-300", "belum terhubung"],
-                  [Timer, "Rata-rata kirim", "—", "text-teal-300", "belum terhubung"],
+                { title: "Telegram Operator", theme: "border-border bg-background/40", chip: "text-foreground", testid: "telegram-panel", logo: "telegram", accent: "text-emerald-400", bar: "bg-emerald-500", pct: tg?.terkirimHariIni != null && tg?.gagalHariIni != null ? persen(tg.terkirimHariIni, tg.terkirimHariIni + tg.gagalHariIni) : null, rows: [
+                  [Send, "Telegram terkirim", num(tg?.terkirimHariIni), "text-teal-300", tgDetail],
+                  [Hourglass, "Masih antre", num(tg?.antre), "text-amber-400", tgDetail],
+                  [TriangleAlert, "Gagal kirim", num(tg?.gagalHariIni), "text-rose-400", tgDetail],
+                  [BellRing, "Alert operator terkirim", num(tg?.alertTerkirimHariIni), "text-orange-400", tgDetail],
+                  [Wallet, "Payment tertahan", num(tg?.paymentTertahan), "text-rose-400", tgDetail],
+                  [Users, "Operator menerima", num(tg?.operatorMenerima), "text-teal-300", tgDetail],
+                  [CheckCheck, "Sudah dibaca operator", num(tg?.sudahDibacaHariIni), "text-lime-300", tgDetail],
+                  [Clock3, "Alert terakhir", lalu(tg?.alertTerakhirAt), "text-amber-300", tgDetail],
+                  [Timer, "Rata-rata kirim", detik(tg?.rataKirimDetik), "text-teal-300", tgDetail],
                 ]},
               ];
                 const botSections = panels.filter((x) => x.testid !== "whatsapp-panel");
@@ -847,27 +857,33 @@ export function NocDenseDashboard() {
                       </div>
                     );
                   }
-                  const total = 0;
                   const seg = [
-                    { label: "Terkirim", value: 0, color: "#34d399", cls: "text-emerald-400", Icon: Send, detail: "belum terhubung" },
-                    { label: "Alert", value: 0, color: "#fb923c", cls: "text-orange-400", Icon: BellRing, detail: "belum terhubung" },
-                    { label: "Dibaca", value: 0, color: "#5eead4", cls: "text-teal-300", Icon: CheckCheck, detail: "belum terhubung" },
+                    { label: "Terkirim", value: tg?.terkirimHariIni ?? null, color: "#34d399", cls: "text-emerald-400", Icon: Send, detail: tgDetail },
+                    { label: "Alert", value: tg?.alertTerkirimHariIni ?? null, color: "#fb923c", cls: "text-orange-400", Icon: BellRing, detail: tgDetail },
+                    { label: "Dibaca", value: tg?.sudahDibacaHariIni ?? null, color: "#5eead4", cls: "text-teal-300", Icon: CheckCheck, detail: tgDetail },
                   ];
-                  const arcs = seg.map((x) => ({ ...x, frac: 0, start: 0 }));
+                  const total = seg.reduce((sum, x) => sum + (x.value ?? 0), 0);
+                  let acc = 0;
+                  const arcs = seg.map((x) => {
+                    const frac = total > 0 && x.value !== null ? x.value / total : 0;
+                    const arc = { ...x, frac, start: acc };
+                    acc += frac;
+                    return arc;
+                  });
                   const aktif = arcs.find((a) => a.label === donutActive) ?? null;
                   const bawah = [
-                    ...arcs.map((a) => ({ label: a.label, value: "—", pct: 0, color: a.color, cls: a.cls, Icon: a.Icon, detail: a.detail })),
-                    { label: "Masih antre", value: "—", pct: 0, color: "#fbbf24", cls: "text-amber-400", Icon: Hourglass, detail: "belum terhubung" },
-                    { label: "Gagal kirim", value: "—", pct: 0, color: "#fb7185", cls: "text-rose-400", Icon: TriangleAlert, detail: "belum terhubung" },
-                    { label: "Payment tertahan", value: "—", pct: 0, color: "#fb7185", cls: "text-rose-400", Icon: Wallet, detail: "belum terhubung" },
-                    { label: "Operator menerima", value: "—", pct: 0, color: "#5eead4", cls: "text-teal-300", Icon: Users, detail: "belum terhubung" },
-                    { label: "Alert terakhir", value: "—", pct: 0, color: "#fcd34d", cls: "text-amber-300", Icon: Clock3, detail: "belum terhubung" },
-                    { label: "Rata-rata kirim", value: "—", pct: 0, color: "#34d399", cls: "text-emerald-400", Icon: Timer, detail: "belum terhubung" },
+                    ...arcs.map((a) => ({ label: a.label, value: num(a.value), pct: a.value === null ? null : Math.round(a.frac * 100), color: a.color, cls: a.cls, Icon: a.Icon, detail: a.detail })),
+                    { label: "Masih antre", value: num(tg?.antre), pct: null, color: "#fbbf24", cls: "text-amber-400", Icon: Hourglass, detail: tgDetail },
+                    { label: "Gagal kirim", value: num(tg?.gagalHariIni), pct: null, color: "#fb7185", cls: "text-rose-400", Icon: TriangleAlert, detail: tgDetail },
+                    { label: "Payment tertahan", value: num(tg?.paymentTertahan), pct: null, color: "#fb7185", cls: "text-rose-400", Icon: Wallet, detail: tgDetail },
+                    { label: "Operator menerima", value: num(tg?.operatorMenerima), pct: null, color: "#5eead4", cls: "text-teal-300", Icon: Users, detail: tgDetail },
+                    { label: "Alert terakhir", value: lalu(tg?.alertTerakhirAt), pct: null, color: "#fcd34d", cls: "text-amber-300", Icon: Clock3, detail: tgDetail },
+                    { label: "Rata-rata kirim", value: detik(tg?.rataKirimDetik), pct: null, color: "#34d399", cls: "text-emerald-400", Icon: Timer, detail: tgDetail },
                   ];
                   return (
                     <div className="mt-1 rounded border border-border bg-background/40 p-1.5" data-testid="bot-chart-lingkaran">
                       <div className="mb-1 flex items-center justify-between gap-2">
-                        <span className="text-[8.5px] font-bold uppercase tracking-wider text-foreground">Grafik Lingkaran Telegram — Belum Terhubung</span>
+                        <span className="text-[8.5px] font-bold uppercase tracking-wider text-foreground">{tg ? "Grafik Lingkaran Telegram" : "Grafik Lingkaran Telegram — Menunggu Log"}</span>
                         <span className="flex items-center gap-1 font-mono text-[8.5px] text-muted-foreground">
                           <span className="relative flex h-1.5 w-1.5"><span className="absolute h-full w-full animate-ping rounded-full bg-emerald-400 opacity-60" /><span className="relative h-1.5 w-1.5 rounded-full bg-emerald-400" /></span>
                           {wibClock.format(new Date(nowSec * 1000))} WIB
@@ -903,7 +919,7 @@ export function NocDenseDashboard() {
                             })}
                           </svg>
                           <span key={aktif ? aktif.label : `total-${total}`} className="donut-pop pointer-events-none absolute inset-0 flex flex-col items-center justify-center leading-none">
-                            <b className={`font-mono text-[16px] ${aktif ? aktif.cls : "text-foreground"}`}>{aktif ? "—" : "—"}</b>
+                            <b className={`font-mono text-[16px] ${aktif ? aktif.cls : "text-foreground"}`}>{aktif ? num(aktif.value) : tg ? total : "—"}</b>
                             <span className="mt-0.5 text-[7.5px] uppercase tracking-wide text-muted-foreground">{aktif ? aktif.label : "total"}</span>
                           </span>
                         </div>
@@ -917,8 +933,8 @@ export function NocDenseDashboard() {
                               <span className="h-2.5 w-2.5 shrink-0 rounded-sm transition-transform duration-300" style={{ background: a.color, transform: aktif?.label === a.label ? "scale(1.35)" : "scale(1)" }} />
                               <a.Icon className={`h-3 w-3 shrink-0 ${a.cls}`} />
                               <span className="flex-1 truncate">{a.label}</span>
-                              <b className={`font-mono text-[11px] ${a.cls}`}>—</b>
-                              <span className="w-9 text-right font-mono">—</span>
+                              <b className={`font-mono text-[11px] ${a.cls}`}>{num(a.value)}</b>
+                              <span className="w-9 text-right font-mono">{a.value === null ? "—" : `${Math.round(a.frac * 100)}%`}</span>
                             </li>
                           ))}
                           <li className="border-t border-border pt-1 text-[8.5px]">Sentuh / arahkan ke segmen untuk menonjolkan</li>
@@ -930,12 +946,12 @@ export function NocDenseDashboard() {
                             <span className="flex min-w-0 items-center gap-1 text-[8.5px] text-muted-foreground">
                               <b.Icon className={`h-3 w-3 shrink-0 ${b.cls}`} />
                               <span className="flex-1 truncate">{b.label}</span>
-                              <span className="shrink-0 font-mono">{b.pct}%</span>
+                              <span className="shrink-0 font-mono">{pctText(b.pct)}</span>
                             </span>
                             <span className={`block truncate font-mono text-[12px] font-bold leading-tight ${b.cls}`}>{b.value}</span>
                             <span className="block truncate text-[8px] text-muted-foreground">{b.detail}</span>
                             <span className="mt-0.5 block h-1 overflow-hidden rounded bg-muted">
-                              <span className="block h-full rounded transition-all duration-1000 ease-out" style={{ width: `${b.pct}%`, background: b.color }} />
+                              <span className="block h-full rounded transition-all duration-1000 ease-out" style={{ width: `${b.pct ?? 0}%`, background: b.color }} />
                             </span>
                           </div>
                         ))}
@@ -946,8 +962,8 @@ export function NocDenseDashboard() {
                 const activity = (panel: (typeof panels)[number]) => (
                   <div className="mt-1 flex items-center gap-1.5">
                     <span className="font-mono text-[8.5px] text-muted-foreground">AKTIVITAS</span>
-                    <div className="h-1.5 flex-1 overflow-hidden rounded bg-muted"><div className={`h-full rounded ${panel.bar} transition-all duration-1000`} style={{ width: `${panel.pct}%` }} /></div>
-                    <span className={`font-mono text-[9px] font-bold ${panel.accent}`}>{panel.pct}%</span>
+                    <div className="h-1.5 flex-1 overflow-hidden rounded bg-muted"><div className={`h-full rounded ${panel.bar} transition-all duration-1000`} style={{ width: `${panel.pct ?? 0}%` }} /></div>
+                    <span className={`font-mono text-[9px] font-bold ${panel.accent}`}>{pctText(panel.pct)}</span>
                   </div>
                 );
                 return (
@@ -969,7 +985,7 @@ export function NocDenseDashboard() {
                                 {panel.logo ? <PlatformLogo id={panel.logo} name={panel.title} /> : <Bot className={`h-3.5 w-3.5 shrink-0 ${panel.accent}`} />}
                                 {panel.title}
                               </h4>
-                              <span className={`font-mono text-[9px] font-bold ${panel.accent}`}>{panel.pct}%</span>
+                              <span className={`font-mono text-[9px] font-bold ${panel.accent}`}>{pctText(panel.pct)}</span>
                             </div>
                             {renderRows(panel, true)}
                             {botChart(panel)}
@@ -992,16 +1008,16 @@ export function NocDenseDashboard() {
                         <div className="rounded border border-border bg-background/40 p-1.5 text-center">
                           <svg viewBox="0 0 100 54" className="mx-auto h-11 w-full" role="img" aria-label="Gauge terkirim WhatsApp">
                             <path d="M8 50 A42 42 0 0 1 92 50" fill="none" stroke="currentColor" strokeWidth="9" strokeLinecap="round" className="text-muted" />
-                            <path d="M8 50 A42 42 0 0 1 92 50" fill="none" stroke="#10b981" strokeWidth="9" strokeLinecap="round" strokeDasharray={`${(waPanel.pct / 100) * 132} 132`} className="transition-all duration-1000" />
-                            <text x="50" y="46" textAnchor="middle" fill="currentColor" fontSize="15" fontWeight="bold" className="text-foreground">{wa ? `${waPanel.pct}%` : "—"}</text>
+                            <path d="M8 50 A42 42 0 0 1 92 50" fill="none" stroke="#10b981" strokeWidth="9" strokeLinecap="round" strokeDasharray={`${((waPanel.pct ?? 0) / 100) * 132} 132`} className="transition-all duration-1000" />
+                            <text x="50" y="46" textAnchor="middle" fill="currentColor" fontSize="15" fontWeight="bold" className="text-foreground">{pctText(waPanel.pct)}</text>
                           </svg>
                           <div className="font-mono text-[8.5px] text-muted-foreground">Terkirim berhasil</div>
                         </div>
                         <div className="rounded border border-border bg-background/40 p-1.5 font-mono text-[8.5px]">
                           <div className="flex justify-between text-muted-foreground"><span>Antrean</span><b className="text-amber-300">{num(waAntre)}</b></div>
                           <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-muted"><div className="h-full rounded-full bg-amber-400 transition-all duration-1000" style={{ width: `${Math.min(100, ((waAntre ?? 0) / 5) * 100)}%` }} /></div>
-                          <div className="mt-1.5 flex justify-between text-muted-foreground"><span>Dibaca</span><b className="text-teal-300">—</b></div>
-                          <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-muted"><div className="h-full rounded-full bg-teal-400 transition-all duration-1000" style={{ width: "0%" }} /></div>
+                          <div className="mt-1.5 flex justify-between text-muted-foreground"><span>Dibaca</span><b className="text-teal-300">{num(wa?.dibacaHariIni)}</b></div>
+                          <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-muted"><div className="h-full rounded-full bg-teal-400 transition-all duration-1000" style={{ width: `${wa?.dibacaHariIni != null && waTerkirim ? Math.min(100, (wa.dibacaHariIni / Math.max(1, waTerkirim)) * 100) : 0}%` }} /></div>
                         </div>
                       </div>
                     </div>
@@ -1026,28 +1042,23 @@ export function NocDenseDashboard() {
               <CustomerMap fill />
             </div>
 
-            <div className="mt-1 pt-1 border-t border-border flex items-center justify-between text-[10px] text-muted-foreground">
-              <div className="flex items-center gap-1.5">
+            <div className="mt-1 pt-1 border-t border-border flex flex-wrap items-center justify-between gap-x-2 text-[10px] text-muted-foreground" data-testid="map-status-counts">
+              <span className="flex items-center gap-1">
                 <CheckCircle2 className="w-2.5 h-2.5 text-emerald-500 shrink-0" />
-                <span>Normal</span>
-                <span className="font-mono font-bold text-foreground">
-                  {hasData ? normalCount : "—"}
-                </span>
-              </div>
-              <div className="flex items-center gap-1.5">
+                Normal <b className="font-mono text-foreground">{hasData ? normalCount : "—"}</b>
+              </span>
+              <span className="flex items-center gap-1">
                 <AlertTriangle className="w-2.5 h-2.5 text-amber-500 shrink-0" />
-                <span>Lemah (≤ -26)</span>
-                <span className="font-mono font-bold text-foreground">
-                  {hasData ? weakSignalCount : "—"}
-                </span>
-              </div>
-              <div className="flex items-center gap-1.5">
+                Lemah <b className="font-mono text-foreground">{hasData ? weakSignalCount : "—"}</b>
+              </span>
+              <span className="flex items-center gap-1">
+                <Ban className="w-2.5 h-2.5 text-yellow-500 shrink-0" />
+                Isolir <b className="font-mono text-foreground">{hasData ? isolirMapCount : "—"}</b>
+              </span>
+              <span className="flex items-center gap-1">
                 <XCircle className="w-2.5 h-2.5 text-rose-500 shrink-0" />
-                <span>Offline / LOS</span>
-                <span className="font-mono font-bold text-foreground">
-                  {hasData ? offlineCount : "—"}
-                </span>
-              </div>
+                Putus/LOS <b className="font-mono text-foreground">{hasData ? putusMapCount : "—"}</b>
+              </span>
             </div>
           </div>
 
@@ -1109,17 +1120,17 @@ export function NocDenseDashboard() {
                 </div>
               </div>
 
-              {/* Downdetector: status gangguan turunan ping TCP platform di atas.
-                  Bukan laporan pengguna: sumber laporan itu tidak ada. */}
-              <div className={card} data-testid="downdetector-panel">
+              {/* Status Platform: gangguan turunan ping TCP platform di
+                  atas. Bukan laporan pengguna Downdetector. */}
+              <div className={card} data-testid="status-platform-panel">
                 <div className="flex items-center justify-between mb-1">
                   <h3 className="text-[10.5px] font-bold uppercase tracking-wider text-foreground flex items-center gap-1.5">
                     <Radar className="w-2.5 h-2.5 text-amber-500 shrink-0" />
-                    Downdetector
+                    Status Platform
                   </h3>
                   <span className="text-[9px] text-muted-foreground font-mono">turunan ping TCP</span>
                 </div>
-                <div className="mb-1 flex items-center gap-2 rounded border border-border bg-background/40 px-1.5 py-1 font-mono text-[8.5px]" data-testid="downdetector-ringkas">
+                <div className="mb-1 flex items-center gap-2 rounded border border-border bg-background/40 px-1.5 py-1 font-mono text-[8.5px]" data-testid="status-platform-ringkas">
                   <svg viewBox="0 0 36 36" className="h-9 w-9 shrink-0 -rotate-90" role="img" aria-label="Lingkaran status platform">
                     <circle cx="18" cy="18" r="14" fill="none" stroke="#fb7185" strokeWidth="6" />
                     <circle cx="18" cy="18" r="14" fill="none" stroke="#10b981" strokeWidth="6" strokeDasharray={`${pingRows.length > 0 ? (pingRows.filter((x) => !x.gangguan).length / pingRows.length) * 87.96 : 0} 87.96`} className="transition-all duration-1000" />
@@ -1339,9 +1350,9 @@ export function NocDenseDashboard() {
             const jenisTotal = jenis.reduce((s, j) => s + j.value, 0);
             let donutAcc = 0;
             const donutSegs = jenis.map((j) => { const frac = jenisTotal > 0 ? j.value / jenisTotal : 0; const seg = { ...j, frac, start: donutAcc }; donutAcc += frac; return seg; });
-            const terkirimPct = akt ? persen(akt.terkirimHariIni, akt.terkirimHariIni + akt.gagalHariIni) : 0;
+            const terkirimPct = akt ? persen(akt.terkirimHariIni, akt.terkirimHariIni + akt.gagalHariIni) : null;
             const antre = akt?.antreSekarang ?? 0;
-            const antrePct = akt ? persen(akt.terkirimHariIni, akt.terkirimHariIni + antre) : 0;
+            const antrePct = akt ? persen(akt.terkirimHariIni, akt.terkirimHariIni + antre) : null;
             const terbaru = (akt?.terbaru ?? []).map((n) => ({
               Icon: n.jenis === "alert" ? ShieldAlert : n.jenis === "info" ? BellRing : ReceiptText,
               teks: n.label,
@@ -1396,14 +1407,14 @@ export function NocDenseDashboard() {
                     </div>
                   </div>
                   <div className="rounded border border-border bg-background/40 p-1.5">
-                    <div className="flex items-center justify-between font-mono text-[8.5px] text-muted-foreground"><span>Terkirim berhasil</span><b className="text-emerald-400">{akt ? `${terkirimPct}%` : "—"}</b></div>
+                    <div className="flex items-center justify-between font-mono text-[8.5px] text-muted-foreground"><span>Terkirim berhasil</span><b className="text-emerald-400">{pctText(terkirimPct)}</b></div>
                     <svg viewBox="0 0 100 54" className="mx-auto h-12 w-full" role="img" aria-label="Gauge persen terkirim berhasil">
                       <path d="M8 50 A42 42 0 0 1 92 50" fill="none" stroke="currentColor" strokeWidth="9" strokeLinecap="round" className="text-muted" />
-                      <path d="M8 50 A42 42 0 0 1 92 50" fill="none" stroke="#10b981" strokeWidth="9" strokeLinecap="round" strokeDasharray={`${(terkirimPct / 100) * 132} 132`} className="transition-all duration-1000" />
-                      <text x="50" y="46" textAnchor="middle" fill="currentColor" fontSize="15" fontWeight="bold" className="text-foreground">{akt ? `${terkirimPct}%` : "—"}</text>
+                      <path d="M8 50 A42 42 0 0 1 92 50" fill="none" stroke="#10b981" strokeWidth="9" strokeLinecap="round" strokeDasharray={`${((terkirimPct ?? 0) / 100) * 132} 132`} className="transition-all duration-1000" />
+                      <text x="50" y="46" textAnchor="middle" fill="currentColor" fontSize="15" fontWeight="bold" className="text-foreground">{pctText(terkirimPct)}</text>
                     </svg>
-                    <div className="flex items-center justify-between font-mono text-[8.5px] text-muted-foreground"><span>Antrean terkirim</span><b className="text-teal-300">{akt ? `${antrePct}%` : "—"}</b></div>
-                    <div className="mt-0.5 h-1.5 overflow-hidden rounded-full bg-muted"><div className="h-full rounded-full bg-teal-400 transition-all duration-1000" style={{ width: `${antrePct}%` }} /></div>
+                    <div className="flex items-center justify-between font-mono text-[8.5px] text-muted-foreground"><span>Antrean terkirim</span><b className="text-teal-300">{pctText(antrePct)}</b></div>
+                    <div className="mt-0.5 h-1.5 overflow-hidden rounded-full bg-muted"><div className="h-full rounded-full bg-teal-400 transition-all duration-1000" style={{ width: `${antrePct ?? 0}%` }} /></div>
                     <div className="mt-0.5 font-mono text-[8px] text-muted-foreground">{akt ? `${antre} menunggu giliran kirim` : "—"}</div>
                   </div>
                 </div>

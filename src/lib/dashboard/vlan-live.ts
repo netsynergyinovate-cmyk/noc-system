@@ -61,7 +61,21 @@ export function buildLiveVlanSummary(
     const dl = series.map((p) => p.downloadMbps);
     const ul = series.map((p) => p.uploadMbps);
     const avg = (values: number[]) =>
-      values.length ? values.reduce((a, b) => a + b, 0) / values.length : 0;
+      values.length
+        ? values.reduce((a, b) => a + b, 0) / values.length
+        : null;
+    // Laju null dari backend = belum terhitung: tampil — + alasan,
+    // bukan 0,0 (27 Des 2026). Titik lama di buffer tidak dipakai
+    // sebagai angka sekarang bila sampel terbaru null/basi.
+    const fresh =
+      v.at !== null && nowMs / 1000 - v.at <= 15 && v.downMbps !== null;
+    const rateReason = !v.running
+      ? "interface VLAN tidak running"
+      : v.downMbps === null || v.upMbps === null
+        ? "menunggu sampel counter router berikutnya"
+        : !fresh
+          ? "sampel counter router basi"
+          : "";
     items.push({
       ponIndex,
       ponName: `PON ${ponIndex}`,
@@ -72,12 +86,13 @@ export function buildLiveVlanSummary(
       disabled: v.disabled,
       onuCount: pon?.onuOnline ?? 0,
       rxPowerDbm: pon?.rxPowerDbm ?? null,
-      currentDownloadMbps: dl.at(-1) ?? 0,
-      currentUploadMbps: ul.at(-1) ?? 0,
-      peakDownloadMbps: Math.max(0, ...dl),
-      peakUploadMbps: Math.max(0, ...ul),
+      currentDownloadMbps: fresh ? (dl.at(-1) ?? null) : null,
+      currentUploadMbps: fresh ? (ul.at(-1) ?? null) : null,
+      peakDownloadMbps: dl.length ? Math.max(...dl) : null,
+      peakUploadMbps: ul.length ? Math.max(...ul) : null,
       avgDownloadMbps: avg(dl),
       avgUploadMbps: avg(ul),
+      rateReason,
       // Counter byte kumulatif tidak dikirim; footer menyembunyikan total bila 0.
       rxTotalBytes: 0,
       txTotalBytes: 0,
@@ -91,10 +106,14 @@ export function buildLiveVlanSummary(
     polledAt: new Date(nowMs).toISOString(),
     mode: "live",
     range: "live",
-    totalActivePon: items.filter((i) => i.running && i.onuCount > 0).length,
+    totalActivePon: items.filter((i) => i.running).length,
     totalOnuOnline: items.reduce((sum, i) => sum + i.onuCount, 0),
-    totalDownloadMbps: items.reduce((sum, i) => sum + i.currentDownloadMbps, 0),
-    totalUploadMbps: items.reduce((sum, i) => sum + i.currentUploadMbps, 0),
+    totalDownloadMbps: items.some((i) => i.currentDownloadMbps !== null)
+      ? items.reduce((sum, i) => sum + (i.currentDownloadMbps ?? 0), 0)
+      : null,
+    totalUploadMbps: items.some((i) => i.currentUploadMbps !== null)
+      ? items.reduce((sum, i) => sum + (i.currentUploadMbps ?? 0), 0)
+      : null,
     items,
   };
 }

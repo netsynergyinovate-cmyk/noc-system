@@ -14,7 +14,8 @@ import (
 // BOT Operator, WhatsApp, Aktivitas Notifikasi, Ping Platform,
 // Downdetector turunan). Dilindungi tiket realtime yang sama dengan
 // /api/v1/dashboard/telemetry (requireTicket di handler.go).
-// Cache 20 detik: frontend polling 20 detik, bukan per detik.
+// Cache 5 detik: frontend polling 5 detik (rasa hidup sama demo),
+// ping platform cache 15 detik.
 // Tanpa PII: tidak ada nomor, isi pesan, atau nama pelanggan.
 
 type DashboardPanelsSource interface {
@@ -64,8 +65,8 @@ var platformTargets = []struct{ id, name, host string }{
 }
 
 const (
-	panelsCacheTTL   = 20 * time.Second
-	platformCacheTTL = 45 * time.Second
+	panelsCacheTTL   = 5 * time.Second
+	platformCacheTTL = 15 * time.Second
 	platformTimeout  = 2 * time.Second
 	gangguanMs       = 300
 )

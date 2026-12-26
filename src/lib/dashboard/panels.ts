@@ -1,8 +1,8 @@
 "use client";
 
 // Panel dashboard rev1325 data nyata: agregat Go GET /api/v1/dashboard/panels
-// (tiket realtime, cache backend 20 detik) + RunsNet overview/delinquent
-// untuk card Tagihan & Pelanggan Menunggak. Polling panel 20 detik dan
+// (tiket realtime, cache backend 5 detik) + RunsNet overview/delinquent
+// untuk card Tagihan & Pelanggan Menunggak. Polling panel 5 detik dan
 // RunsNet 60 detik, bukan per detik; yang per detik tetap trafik WebSocket.
 
 import { useEffect, useState } from "react";
@@ -28,6 +28,7 @@ export interface DashboardPanels {
     rataResponsDetik: number | null;
     balasanTerakhirAt: number | null;
     buckets24Jam: PanelBucket[];
+    buckets24Menit?: PanelBucket[];
   };
   botOperator: {
     perintahMasukHariIni: number | null;
@@ -89,7 +90,7 @@ export interface MenunggakItem {
   oldestDueDate: string | null;
 }
 
-const PANELS_POLL_MS = 20_000;
+const PANELS_POLL_MS = 5_000;
 const RUNSNET_POLL_MS = 60_000;
 
 export function useDashboardPanels(): DashboardPanels | null {

@@ -77,8 +77,8 @@ type Target struct {
 // DefaultPublicTargets: dua DNS publik, untuk membedakan "jaringan kita" dari "internet".
 func DefaultPublicTargets() []Target {
 	return []Target{
-		{Name: "Cloudflare DNS", Addr: "1.1.1.1:53"},
-		{Name: "Google DNS", Addr: "8.8.8.8:53"},
+		{Name: "DNS", Addr: "1.1.1.1:53"},
+		{Name: "Upstream", Addr: "8.8.8.8:53"},
 	}
 }
 
@@ -446,6 +446,11 @@ func (s *Service) targets() []Target {
 	for _, r := range s.opts.Source.Routers() {
 		if addr, ok := routerAddr(r.Host); ok {
 			out = append(out, Target{Name: r.Name, Addr: addr})
+			// Baris MikroTik dashboard: ukur port API router yang sama,
+			// terpisah dari REST Gateway CORE (TCP connect saja, tanpa login).
+			if host, _, err := net.SplitHostPort(addr); err == nil {
+				out = append(out, Target{Name: "MikroTik", Addr: net.JoinHostPort(host, "8728")})
+			}
 		}
 	}
 	slices.SortFunc(out, func(a, b Target) int { return strings.Compare(a.Name, b.Name) })

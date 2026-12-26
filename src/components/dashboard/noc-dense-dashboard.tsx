@@ -231,13 +231,13 @@ export function NocDenseDashboard() {
     number | null
   >(null);
   const [nowSec, setNowSec] = useState(() => Math.floor(Date.now() / 1000));
+  // Cap waktu card bergerak per detik seperti demo, rentang apa pun.
   useEffect(() => {
-    if (!isLive) return;
     const timer = setInterval(() => {
       setNowSec(Math.floor(Date.now() / 1000));
     }, 1000);
     return () => clearInterval(timer);
-  }, [isLive]);
+  }, []);
 
   useEffect(() => {
     if (lastTrafficTime !== undefined && lastTrafficTime > 0) {
@@ -256,12 +256,34 @@ export function NocDenseDashboard() {
   const latencyItems = t?.latency.items ?? [];
   // Latensi nyata telemetri Go (router/OLT/DNS + GenieACS/env target).
   // Target env yang belum diisi tampil —, bukan angka karangan.
-  const latencyByName = new Map(latencyItems.map((x) => [x.name, x]));
+  // Daftar+urutan persis demo rev1325 (10 baris). Nilai dari telemetri Go:
+  // router CORE (REST) = Gateway CORE, port API MikroTik = MikroTik,
+  // OLT, GenieACS, DNS publik, Upstream; target env Server NOC/Backup/
+  // WA Gateway/Perangkat ONU yang belum diisi tampil — jujur.
+  const latPick = (...names: (string | undefined)[]) => {
+    for (const name of names) {
+      if (!name) continue;
+      const hit = [...latencyItems].reverse().find((x) => x.name === name);
+      if (hit) return hit;
+    }
+    return undefined;
+  };
+  const latRow = (name: string, item: ReturnType<typeof latPick>) => ({
+    name,
+    ms: item?.latencyMs ?? null,
+    online: item?.status === "online",
+  });
   const latencyRows = [
-    ...latencyItems.map((x) => ({ name: x.name, ms: x.latencyMs, online: x.status === "online" })),
-    ...["Server NOC", "Server Backup", "WA Gateway", "Upstream"]
-      .filter((name) => !latencyByName.has(name))
-      .map((name) => ({ name, ms: null as number | null, online: false })),
+    latRow("Server NOC", latPick("Server NOC")),
+    latRow("Gateway CORE", latPick(router?.name, "Gateway CORE")),
+    latRow("MikroTik", latPick("MikroTik")),
+    latRow("OLT", latPick(olt?.name, "OLT")),
+    latRow("GenieACS", latPick("GenieACS")),
+    latRow("Perangkat ONU", latPick("Perangkat ONU")),
+    latRow("DNS", latPick("DNS", "Cloudflare DNS")),
+    latRow("Upstream", latPick("Upstream", "Google DNS")),
+    latRow("Server Backup", latPick("Server Backup")),
+    latRow("WA Gateway", latPick("WA Gateway")),
   ];
   const pingRows = panelsData?.pingPlatform ?? [];
   const num = (v: number | null | undefined) =>
@@ -348,7 +370,7 @@ export function NocDenseDashboard() {
       : null;
 
   return (
-    <div className="w-full min-w-0 flex min-h-0 flex-1 flex-col gap-1.5 overflow-x-clip font-sans text-[11px] selection:bg-primary/20 selection:text-foreground">
+    <div className="dashboard-dense w-full min-w-0 flex flex-col gap-1.5 overflow-x-clip font-sans text-[11px] selection:bg-primary/20 selection:text-foreground">
       {/* 1. KPI PELANGGAN + TELEMETRI HARDWARE MIKROTIK & OLT */}
       {/* 6 card utama (Online, Offline, Sinyal Lemah, Tagihan, Isolir, Rata-rata Redaman) + 2 card perangkat kanan tetap
           selebar lama (1,5fr dari 9fr = 1/6 lebar baris, sama seperti grid 6 lama) */}
@@ -776,7 +798,8 @@ export function NocDenseDashboard() {
                 );
                 const botChart = (panel: (typeof panels)[number]) => {
                   if (panel.testid === "bot-pelanggan-panel") {
-                    const buckets = bp?.buckets24Jam ?? [];
+                    const buckets = bp?.buckets24Menit?.length ? bp.buckets24Menit : (bp?.buckets24Jam ?? []);
+                    const perMenit = Boolean(bp?.buckets24Menit?.length);
                     const masuk = buckets.map((b) => b.masuk);
                     const dibalas = buckets.map((b) => b.dibalas);
                     const maks = Math.max(1, ...masuk, ...dibalas);
@@ -784,18 +807,18 @@ export function NocDenseDashboard() {
                     return (
                       <div className="mt-1 rounded border border-border bg-background/40 p-1.5" data-testid="bot-chart-garis">
                         <div className="mb-0.5 flex items-center justify-between gap-2 text-[8.5px] text-muted-foreground">
-                          <span className="font-bold uppercase tracking-wider text-foreground">Grafik Chat per Jam</span>
+                          <span className="font-bold uppercase tracking-wider text-foreground">{perMenit ? "Grafik Chat per Menit" : "Grafik Chat per Jam"}</span>
                           <span className="flex items-center gap-2 font-mono">
-                            <span className="flex items-center gap-1"><span className="h-1.5 w-3 rounded bg-emerald-400" />Masuk <b className="text-emerald-400">{masuk.at(-1) ?? "—"}/jam</b></span>
-                            <span className="flex items-center gap-1"><span className="h-1.5 w-3 rounded bg-teal-300" />Dibalas <b className="text-teal-300">{dibalas.at(-1) ?? "—"}/jam</b></span>
+                            <span className="flex items-center gap-1"><span className="h-1.5 w-3 rounded bg-emerald-400" />Masuk <b className="text-emerald-400">{masuk.at(-1) ?? "—"}/{perMenit ? "menit" : "jam"}</b></span>
+                            <span className="flex items-center gap-1"><span className="h-1.5 w-3 rounded bg-teal-300" />Dibalas <b className="text-teal-300">{dibalas.at(-1) ?? "—"}/{perMenit ? "menit" : "jam"}</b></span>
                           </span>
                         </div>
-                        <svg viewBox="0 0 100 36" preserveAspectRatio="none" className="h-[52px] w-full" role="img" aria-label="Grafik garis chat masuk dan dibalas per jam">
+                        <svg viewBox="0 0 100 36" preserveAspectRatio="none" className="h-[52px] w-full" role="img" aria-label={perMenit ? "Grafik garis chat masuk dan dibalas per menit" : "Grafik garis chat masuk dan dibalas per jam"}>
                           {[9, 18, 27].map((y) => <line key={y} x1="0" x2="100" y1={y} y2={y} stroke="currentColor" strokeWidth="0.3" className="text-border" />)}
                           <polyline points={pts(masuk)} fill="none" stroke="#34d399" strokeWidth="1.6" vectorEffect="non-scaling-stroke" />
                           <polyline points={pts(dibalas)} fill="none" stroke="#5eead4" strokeWidth="1.4" vectorEffect="non-scaling-stroke" />
                         </svg>
-                        <div className="flex justify-between font-mono text-[8px] text-muted-foreground"><span>24 jam lalu</span><span>jam ini</span></div>
+                        <div className="flex justify-between font-mono text-[8px] text-muted-foreground"><span>{perMenit ? "24 menit lalu" : "24 jam lalu"}</span><span>{perMenit ? "menit ini" : "jam ini"}</span></div>
                       </div>
                     );
                   }
@@ -936,7 +959,7 @@ export function NocDenseDashboard() {
                           <span className="truncate">BOT — Pelanggan · Operator · Telegram Operator</span>
                           <span className="relative flex h-2 w-2 shrink-0"><span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-60" /><span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-400" /></span>
                         </h3>
-                        <span className="shrink-0 font-mono text-[9px] text-muted-foreground">{panelsData ? `${wibClock.format(new Date(panelsData.generatedAt * 1000))} WIB` : "—"}</span>
+                        <span className="shrink-0 font-mono text-[9px] text-muted-foreground">{`${wibClock.format(new Date(nowSec * 1000))} WIB`}</span>
                       </div>
                       <div className="flex flex-col gap-1.5">
                         {botSections.map((panel) => (
@@ -961,7 +984,7 @@ export function NocDenseDashboard() {
                           <span className="truncate">{waPanel.title}</span>
                           <span className="relative flex h-2 w-2 shrink-0"><span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-60" /><span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-400" /></span>
                         </h3>
-                        <span className="shrink-0 font-mono text-[9px] text-muted-foreground">{panelsData ? `${wibClock.format(new Date(panelsData.generatedAt * 1000))} WIB` : "—"}</span>
+                        <span className="shrink-0 font-mono text-[9px] text-muted-foreground">{`${wibClock.format(new Date(nowSec * 1000))} WIB`}</span>
                       </div>
                       {renderRows(waPanel)}
                       {activity(waPanel)}
@@ -1000,7 +1023,7 @@ export function NocDenseDashboard() {
             </div>
 
             <div className="relative w-full h-[132px] shrink-0 rounded sm:h-[150px] overflow-hidden border border-border bg-muted/20">
-              <CustomerMap />
+              <CustomerMap fill />
             </div>
 
             <div className="mt-1 pt-1 border-t border-border flex items-center justify-between text-[10px] text-muted-foreground">
@@ -1343,7 +1366,7 @@ export function NocDenseDashboard() {
                     <span className="truncate">Aktivitas Notifikasi per Jam</span>
                     <span className="relative flex h-1.5 w-1.5 shrink-0"><span className="absolute h-full w-full animate-ping rounded-full bg-emerald-400 opacity-60" /><span className="relative h-1.5 w-1.5 rounded-full bg-emerald-400" /></span>
                   </h3>
-                  <span className="shrink-0 font-mono text-[9px] text-muted-foreground">{panelsData ? `${wibClock.format(new Date(panelsData.generatedAt * 1000))} WIB` : "—"}</span>
+                  <span className="shrink-0 font-mono text-[9px] text-muted-foreground">{`${wibClock.format(new Date(nowSec * 1000))} WIB`}</span>
                 </div>
                 <div className="mb-0.5 flex items-center justify-end gap-2 font-mono text-[8.5px] text-muted-foreground">
                   <span className="flex items-center gap-1"><span className="h-2 w-2 rounded-sm bg-emerald-500" />Terkirim <b className="text-emerald-400">{bars.at(-1)?.terkirim ?? "—"}</b></span>

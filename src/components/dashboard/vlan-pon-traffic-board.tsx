@@ -527,6 +527,7 @@ function VlanRichChart({ series }: VlanRichChartProps) {
   const [hovered, setHovered] = useState<{
     idx: number;
     x: number;
+    w: number;
   } | null>(null);
 
   // Gambar kanvas berfitur lengkap sama dengan grafik uPlot halaman utama
@@ -693,7 +694,7 @@ function VlanRichChart({ series }: VlanRichChartProps) {
     const ratio = Math.max(0, Math.min(1, x / plotW));
     const idx = Math.round(ratio * (series.length - 1));
     hoveredIdxRef.current = idx;
-    setHovered({ idx, x: e.clientX - rect.left });
+    setHovered({ idx, x: e.clientX - rect.left, w: rect.width });
     renderCanvas();
   };
 
@@ -722,13 +723,10 @@ function VlanRichChart({ series }: VlanRichChartProps) {
           data-testid="pon-tooltip"
           className="pointer-events-none absolute top-0 z-10 rounded border border-border bg-popover px-1.5 py-1 font-mono text-[9px] leading-tight text-popover-foreground shadow"
           style={{
-            left:
-              hovered.x > (containerRef.current?.clientWidth ?? 0) / 2
-                ? undefined
-                : hovered.x + 10,
+            left: hovered.x > hovered.w / 2 ? undefined : hovered.x + 10,
             right:
-              hovered.x > (containerRef.current?.clientWidth ?? 0) / 2
-                ? (containerRef.current?.clientWidth ?? 0) - hovered.x + 10
+              hovered.x > hovered.w / 2
+                ? hovered.w - hovered.x + 10
                 : undefined,
           }}
         >

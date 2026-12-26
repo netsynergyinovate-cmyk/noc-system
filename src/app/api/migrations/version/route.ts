@@ -1,3 +1,4 @@
+import { goFlag, proxyGo } from "@/lib/go-proxy";
 import { withApiPermission } from "@/lib/api";
 import {
   applyUpgradeMigrationsIfNeeded,
@@ -9,6 +10,12 @@ import {
 export const runtime = "nodejs";
 
 export function GET(request: Request) {
+  if (goFlag("migrations-version-read"))
+    return proxyGo(
+      request,
+      "migrations-version-read",
+      "/api/migrations/version",
+    );
   return withApiPermission(request, { router: ["manage"] }, async () => {
     const currentVersion = getCurrentAppVersion();
     const recordedVersion = await getLatestRecordedAppVersion();
@@ -27,6 +34,12 @@ export function GET(request: Request) {
 }
 
 export function POST(request: Request) {
+  if (goFlag("migrations-version-apply"))
+    return proxyGo(
+      request,
+      "migrations-version-apply",
+      "/api/migrations/version",
+    );
   return withApiPermission(request, { router: ["manage"] }, async () => {
     const report = await applyUpgradeMigrationsIfNeeded();
     return Response.json({ data: report });

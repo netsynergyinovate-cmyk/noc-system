@@ -2,12 +2,25 @@ import { withApiPermission } from "@/lib/api";
 import { withAudit } from "@/lib/audit-middleware";
 import { enqueueDiagnosticTask } from "@/services/cpe.service";
 
+import { encodeGoPathSegment } from "@/lib/go-proxy-core";
+import { goFlag, proxyGo } from "@/lib/go-proxy";
+
 export const runtime = "nodejs";
 
-export function POST(
+export async function POST(
   request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
+  // Batch 18: flag menyala = Go Jalur A; gagal = 502
+  // eksplisit tanpa fallback legacy (reboot tak ter-retry).
+  if (goFlag("cpe-reboot")) {
+    const { id } = await params;
+    return proxyGo(
+      request,
+      "cpe-reboot",
+      `/api/cpe/${encodeGoPathSegment(id)}/reboot`,
+    );
+  }
   let target = "";
   const audit = withAudit({
     action: "cpe-changed",

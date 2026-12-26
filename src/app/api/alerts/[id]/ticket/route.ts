@@ -2,11 +2,22 @@ import { NextResponse } from "next/server";
 import { readJson, withApiSession } from "@/lib/api";
 import { goDiagnostics } from "@/lib/diagnostics/go-backend";
 import { getAlertTicket, updateAlertTicket } from "@/services/alerts.service";
+import { encodeGoPathSegment } from "@/lib/go-proxy-core";
+import { goFlag, proxyGo } from "@/lib/go-proxy";
 
 export const runtime = "nodejs";
 type Context = { params: Promise<{ id: string }> };
 
-export function GET(request: Request, context: Context) {
+export async function GET(request: Request, context: Context) {
+  // Batch 23: ticket dua permukaan satu flag.
+  if (goFlag("alerts-ticket")) {
+    const { id } = await context.params;
+    return proxyGo(
+      request,
+      "alerts-ticket",
+      `/api/alerts/${encodeGoPathSegment(id)}/ticket`,
+    );
+  }
   return withApiSession(request, async () => {
     const { id } = await context.params;
     const data = await getAlertTicket(id);
@@ -19,7 +30,15 @@ export function GET(request: Request, context: Context) {
   });
 }
 
-export function POST(request: Request, context: Context) {
+export async function POST(request: Request, context: Context) {
+  if (goFlag("alerts-ticket")) {
+    const { id } = await context.params;
+    return proxyGo(
+      request,
+      "alerts-ticket",
+      `/api/alerts/${encodeGoPathSegment(id)}/ticket`,
+    );
+  }
   return withApiSession(request, async (session) => {
     const { id } = await context.params;
     const raw = await readJson(request);

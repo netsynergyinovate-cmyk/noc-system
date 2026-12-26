@@ -1,3 +1,5 @@
+import { goFlag, proxyGo } from "@/lib/go-proxy";
+import { encodeGoPathSegment } from "@/lib/go-proxy-core";
 import { ApiError, withApiPermission } from "@/lib/api";
 import { withAudit } from "@/lib/audit-middleware";
 import { revokeApiKeyAny } from "@/services/api-keys.service";
@@ -8,7 +10,13 @@ type Context = { params: Promise<{ id: string }> };
 
 // Mencabut kunci (baris tetap ada untuk jejak). Permintaan berikutnya dengan
 // kunci itu langsung 401.
-export function DELETE(request: Request, context: Context) {
+export async function DELETE(request: Request, context: Context) {
+  if (goFlag("api-keys-write"))
+    return proxyGo(
+      request,
+      "api-keys-write",
+      `/api/api-keys/${encodeGoPathSegment((await context.params).id)}`,
+    );
   const audit = withAudit({ action: "api-key-revoked" });
   return withApiPermission(
     request,

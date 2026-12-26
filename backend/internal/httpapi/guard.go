@@ -471,7 +471,7 @@ func (g *Guard) authenticateSession(w http.ResponseWriter, r *http.Request, toke
 			"Sign in to continue.")
 		return auth.Actor{}, true
 	}
-	userID, err := auth.VerifySessionJWT(token, g.jwtSecret, g.now())
+	userID, subject, err := auth.VerifySessionJWTWithSubject(token, g.jwtSecret, g.now())
 	if err != nil {
 		return unauthorized()
 	}
@@ -490,6 +490,7 @@ func (g *Guard) authenticateSession(w http.ResponseWriter, r *http.Request, toke
 		Type:    auth.ActorSession,
 		UserID:  user.ID,
 		RawRole: user.RawRole,
+		Subject: subject,
 	}, false
 }
 

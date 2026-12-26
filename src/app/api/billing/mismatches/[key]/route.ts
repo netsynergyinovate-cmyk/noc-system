@@ -5,6 +5,8 @@ import {
   updateMismatchResolution,
 } from "@/services/billing.service";
 import { updateMismatchSchema } from "@/validators/billing";
+import { goFlag, proxyGo } from "@/lib/go-proxy";
+import { encodeGoTextPathSegment } from "@/lib/go-proxy-core";
 
 export const runtime = "nodejs";
 
@@ -14,6 +16,14 @@ interface RouteProps {
 
 export async function GET(request: Request, { params }: RouteProps) {
   const { key } = await params;
+  // Batch 24: key ter-encode utuh ke Go (decode kedua di
+  // handler Go persis legacy); mutasi di bawah tetap legacy.
+  if (goFlag("billing-mismatch-read"))
+    return proxyGo(
+      request,
+      "billing-mismatch-read",
+      `/api/billing/mismatches/${encodeGoTextPathSegment(key)}`,
+    );
   const decodedKey = decodeURIComponent(key);
 
   return withApiSession(request, async () => {
@@ -24,6 +34,14 @@ export async function GET(request: Request, { params }: RouteProps) {
 
 export async function PATCH(request: Request, { params }: RouteProps) {
   const { key } = await params;
+  // Batch 25: key ter-encode utuh ke Go (decode kedua
+  // di handler Go persis legacy, body menimpa path).
+  if (goFlag("billing-mismatch-write"))
+    return proxyGo(
+      request,
+      "billing-mismatch-write",
+      `/api/billing/mismatches/${encodeGoTextPathSegment(key)}`,
+    );
   const decodedKey = decodeURIComponent(key);
 
   return withApiSession(request, async (session) => {
@@ -68,11 +86,24 @@ export async function PATCH(request: Request, { params }: RouteProps) {
 }
 
 export async function PUT(request: Request, props: RouteProps) {
+  const { key } = await props.params;
+  if (goFlag("billing-mismatch-write"))
+    return proxyGo(
+      request,
+      "billing-mismatch-write",
+      `/api/billing/mismatches/${encodeGoTextPathSegment(key)}`,
+    );
   return PATCH(request, props);
 }
 
 export async function DELETE(request: Request, { params }: RouteProps) {
   const { key } = await params;
+  if (goFlag("billing-mismatch-write"))
+    return proxyGo(
+      request,
+      "billing-mismatch-write",
+      `/api/billing/mismatches/${encodeGoTextPathSegment(key)}`,
+    );
   const decodedKey = decodeURIComponent(key);
 
   return withApiSession(request, async (session) => {

@@ -4,12 +4,19 @@ import { recordAudit } from "@/services/audit.service";
 import { sendWhatsappRequest } from "@/services/whatsapp.service";
 import { sendWhatsappSchema } from "@/validators/whatsapp";
 
+
+import { goFlag, proxyGo } from "@/lib/go-proxy";
+
 export const runtime = "nodejs";
 
 const bad = (message: string) =>
   NextResponse.json({ error: "validation_error", message }, { status: 400 });
 
 export function POST(request: Request) {
+  // Batch 30: satu grup dengan POST whatsapp/logs;
+  // 502 tanpa fallback/retry (broadcast dobel).
+  if (goFlag("whatsapp-send"))
+    return proxyGo(request, "whatsapp-send", "/api/whatsapp/send");
   return withApiSession(request, async (session) => {
     const parsed = sendWhatsappSchema.safeParse(await readJson(request));
     if (!parsed.success)

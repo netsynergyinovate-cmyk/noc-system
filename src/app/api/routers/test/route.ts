@@ -10,14 +10,21 @@ import { recordClientTestResult } from "@/services/device-test-results.service";
 import { testRouterSchema } from "@/validators/routers";
 import { probeRouterApi } from "@/services/router-api-test.service";
 
+import { goFlag, proxyGo } from "@/lib/go-proxy";
+
 // Endpoint ini memeriksa router yang disebut pemanggil. Izin diperiksa lebih
 // dulu: akun hanya-lihat mendapat 403 sebelum ada koneksi keluar.
 //
 // Pre-flight produksi dijalankan backend Go (FR-02): REST maupun API biner,
 // maksimal 5 detik, tanpa fallback sukses palsu. Mode simulator hanya dipakai
 // bila diminta eksplisit (lingkungan demo).
-export const POST = (request: Request) =>
-  withApiPermission(request, { router: ["manage"] }, async (session) => {
+export function POST(request: Request) {
+  // Batch 18: flag menyala = Go Jalur A; gagal = 502
+  // eksplisit tanpa fallback legacy (probe tak ter-retry).
+  if (goFlag("router-test")) {
+    return proxyGo(request, "router-test", "/api/routers/test");
+  }
+  return withApiPermission(request, { router: ["manage"] }, async (session) => {
     const body = await readJson(request);
     const parsed = testRouterSchema.safeParse(body);
     if (!parsed.success) {
@@ -121,3 +128,4 @@ export const POST = (request: Request) =>
       result: probe,
     });
   });
+}

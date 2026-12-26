@@ -1,3 +1,4 @@
+import { goFlag, proxyGo } from "@/lib/go-proxy";
 import { withApiSession } from "@/lib/api";
 import {
   getMigrationHistoryRecords,
@@ -7,6 +8,8 @@ import {
 export const runtime = "nodejs";
 
 export function GET(request: Request) {
+  if (goFlag("migrations-read"))
+    return proxyGo(request, "migrations-read", "/api/migrations/history");
   return withApiSession(request, async () => {
     const url = new URL(request.url);
     if (url.searchParams.get("raw") === "true") {

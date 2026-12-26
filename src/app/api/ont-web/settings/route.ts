@@ -28,6 +28,10 @@ export async function GET(request: Request) {
 }
 
 export function PUT(request: Request) {
+  // Batch 20 sisipan PUT saja; GET tetap Batch 16.
+  if (goFlag("ont-web-settings")) {
+    return proxyGo(request, "ont-web-settings", "/api/ont-web/settings");
+  }
   // Audit mencatat metode dan target saja, tidak pernah isi body (ada kata sandi).
   const audit = withAudit({
     action: "cpe-changed",

@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"noc-isp/backend/internal/fase1"
 )
@@ -172,7 +173,23 @@ func writeJSVal(buf *bytes.Buffer, v any) {
 // tanpa escape HTML/unicode selain kontrol.
 func writeJSONString(buf *bytes.Buffer, s string) {
 	buf.WriteByte('"')
-	for _, r := range s {
+	for i := 0; i < len(s); {
+		// Lone surrogate WTF-8 internal (Batch 37):
+		// JSON.stringify legacy meng-escape \udXXX.
+		if i+2 < len(s) && s[i] == 0xED &&
+			s[i+1] >= 0xA0 && s[i+1] <= 0xBF &&
+			s[i+2] >= 0x80 && s[i+2] <= 0xBF {
+			code := 0xD000 | (int(s[i+1]&0x3F) << 6) | int(s[i+2]&0x3F)
+			buf.WriteString("\\u")
+			const hexd = "0123456789abcdef"
+			for shift := 12; shift >= 0; shift -= 4 {
+				buf.WriteByte(hexd[(code>>shift)&0xF])
+			}
+			i += 3
+			continue
+		}
+		r, size := utf8.DecodeRuneInString(s[i:])
+		i += size
 		switch r {
 		case '"':
 			buf.WriteString(`\"`)

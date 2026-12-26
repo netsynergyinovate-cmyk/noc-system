@@ -1,3 +1,4 @@
+import { goFlag, proxyGo } from "@/lib/go-proxy";
 import {
   getRealSystemHealthChecks,
   getRealDeploySafetyOverview,
@@ -10,7 +11,11 @@ export const runtime = "nodejs";
  * Endpoint pemeriksaan kesehatan aplikasi untuk automation deploy & probe sistem.
  * Mengembalikan status detail tiap komponen (database, migrasi, memori, perangkat).
  */
-export async function GET() {
+export async function GET(request: Request) {
+  // Batch 36: sisipan proxy per-method sebelum guard legacy;
+  // flag mati = legacy utuh, mutasi Batch 37 tidak ikut.
+  if (goFlag("deploy-read-public"))
+    return proxyGo(request, "deploy-read-public", "/api/deploy/health");
   const [checks, overview] = await Promise.all([
     getRealSystemHealthChecks(),
     getRealDeploySafetyOverview(),

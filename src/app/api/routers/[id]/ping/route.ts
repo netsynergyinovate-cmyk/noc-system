@@ -2,13 +2,26 @@ import { NextResponse } from "next/server";
 import { withApiSession } from "@/lib/api";
 import { pingFromRouter } from "@/services/router-ping.service";
 
+import { encodeGoPathSegment } from "@/lib/go-proxy-core";
+import { goFlag, proxyGo } from "@/lib/go-proxy";
+
 export const runtime = "nodejs";
 
-export const POST = (
+export async function POST(
   request: Request,
   { params }: { params: Promise<{ id: string }> },
-) =>
-  withApiSession(request, async () => {
+) {
+  // Batch 18: flag menyala = Go Jalur A; gagal = 502
+  // eksplisit tanpa fallback legacy (ping tak ter-retry).
+  if (goFlag("router-ping")) {
+    const { id } = await params;
+    return proxyGo(
+      request,
+      "router-ping",
+      `/api/routers/${encodeGoPathSegment(id)}/ping`,
+    );
+  }
+  return withApiSession(request, async () => {
     const { id } = await params;
     const body = (await request.json().catch(() => ({}))) as {
       host?: string;
@@ -41,3 +54,4 @@ export const POST = (
       );
     }
   });
+}

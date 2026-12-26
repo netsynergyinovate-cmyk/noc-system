@@ -1,3 +1,4 @@
+import { goFlag, proxyGo } from "@/lib/go-proxy";
 import { withApiSession } from "@/lib/api";
 import {
   MOCK_PREFLIGHT_CHECKS,
@@ -8,6 +9,10 @@ import { validateRequiredEnv } from "@/lib/required-env-validator";
 export const runtime = "nodejs";
 
 export function GET(request: Request) {
+  // Batch 36: sisipan proxy per-method sebelum guard legacy;
+  // flag mati = legacy utuh, mutasi Batch 37 tidak ikut.
+  if (goFlag("deploy-read-session"))
+    return proxyGo(request, "deploy-read-session", "/api/deploy/preflight");
   return withApiSession(request, async () => {
     // Evaluasi preflight nyata menggunakan validator kunci env wajib
     const envValidation = validateRequiredEnv(process.env);

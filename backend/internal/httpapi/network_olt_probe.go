@@ -38,6 +38,26 @@ type pingResult struct {
 	HasError  bool
 }
 
+// Seam jaringan uji OLT (S1 Batch 20): tes menyuntik fake
+// resolver/dial, produksi nil = resolver+dialer bawaan.
+// Resolusi selalu deviceprobe.ResolveOnce: literal + hasil
+// resolusi metadata/link-local/unspecified/multicast
+// ditolak sebelum dial (kredensial tidak terkirim),
+// loopback/privat/LAN/CGNAT tetap boleh paritas perangkat
+// sah; dial IP hasil resolusi sekali anti-rebinding.
+type ipLookupFunc func(ctx context.Context, host string) ([]net.IP, error)
+type ipDialFunc func(ctx context.Context, ip net.IP, port int) (net.Conn, error)
+
+const invalidHostMsg20 = "Host tidak valid: gunakan IPv4 atau nama host tanpa path, kredensial, atau karakter khusus."
+
+func dialOltIP(ctx context.Context, ip net.IP, port int, dial ipDialFunc) (net.Conn, error) {
+	if dial != nil {
+		return dial(ctx, ip, port)
+	}
+	d := net.Dialer{}
+	return d.DialContext(ctx, "tcp", net.JoinHostPort(ip.String(), strconv.Itoa(port)))
+}
+
 type telnetLoginResult struct {
 	OK        bool
 	Code      string
@@ -183,11 +203,25 @@ type clientTestRaw struct {
 	Data           *store.Obj
 }
 
+type deviceTestSaver interface {
+	SaveDeviceTest(ctx context.Context, r store.DeviceTestRecord) error
+}
+
 // recordTestResult meniru recordClientTestResult: normalisasi
 // kode, redaksi secret, simpan (gagal DB diam), respons
 // {type,mode,ok,status,code,statusCode?,message,latencyMs,
-// endpointTested,timestamp,data?}.
+// endpointTested,timestamp,data?}. Batch 18 menggeneralisasi
+// type ("olt" Batch 17, "mikrotik" routers/test) + endpoint
+// bawaan per type/tls persis TEST_PATH legacy.
 func (api *oltActionsAPI) recordTestResult(ctx context.Context,
+	mode string, raw clientTestRaw, host string, port int,
+	username, password, testedBy string, deviceID *string) *store.Obj {
+	return recordClientTest(ctx, api.store, api.now, "olt", false,
+		mode, raw, host, port, username, password, testedBy, deviceID)
+}
+
+func recordClientTest(ctx context.Context, saver deviceTestSaver,
+	now func() time.Time, typ string, tls bool,
 	mode string, raw clientTestRaw, host string, port int,
 	username, password, testedBy string, deviceID *string) *store.Obj {
 	code := "HTTP_ERROR"
@@ -198,7 +232,14 @@ func (api *oltActionsAPI) recordTestResult(ctx context.Context,
 	}
 	endpoint := raw.EndpointTested
 	if !raw.HasEndpoint {
-		endpoint = fmt.Sprintf("GET http://%s:%d/api/v1/system", host, port)
+		scheme, testPath := "http", "/api/v1/system"
+		if tls {
+			scheme = "https"
+		}
+		if typ == "mikrotik" {
+			testPath = "/rest/system/resource"
+		}
+		endpoint = fmt.Sprintf("GET %s://%s:%d%s", scheme, host, port, testPath)
 	}
 	status := "error"
 	if raw.OK {
@@ -208,7 +249,7 @@ func (api *oltActionsAPI) recordTestResult(ctx context.Context,
 	}
 	message := deviceprobe.RedactSecrets(raw.Message, username, password)
 	endpoint = deviceprobe.RedactSecrets(endpoint, username, password)
-	timestamp := api.now().Unix()
+	timestamp := now().Unix()
 	if raw.Timestamp != nil {
 		timestamp = *raw.Timestamp
 	}
@@ -216,15 +257,15 @@ func (api *oltActionsAPI) recordTestResult(ctx context.Context,
 	if raw.Data != nil {
 		details, _ = json.Marshal(raw.Data)
 	}
-	_ = api.store.SaveDeviceTest(ctx, store.DeviceTestRecord{
-		DeviceID: deviceID, Host: host, Port: port, Username: username,
+	_ = saver.SaveDeviceTest(ctx, store.DeviceTestRecord{
+		Type: typ, DeviceID: deviceID, Host: host, Port: port, Username: username,
 		EndpointTested: endpoint, Mode: mode, Status: status, Code: code,
 		StatusCode: raw.StatusCode, Message: message,
 		LatencyMs: raw.LatencyMs, OK: raw.OK, Details: details,
 		TestedBy: testedBy, TestedAt: time.Unix(timestamp, 0),
 	})
 	out := store.NewObj()
-	out.Set("type", "olt").Set("mode", mode).Set("ok", raw.OK).
+	out.Set("type", typ).Set("mode", mode).Set("ok", raw.OK).
 		Set("status", status).Set("code", code)
 	if raw.StatusCode != nil {
 		out.Set("statusCode", *raw.StatusCode)
@@ -625,6 +666,11 @@ var (
 )
 
 func realTelnetLogin(ctx context.Context, hostRaw, username, password string) telnetLoginResult {
+	return realTelnetLoginNet(ctx, hostRaw, username, password, nil, nil)
+}
+
+func realTelnetLoginNet(ctx context.Context, hostRaw, username, password string,
+	lookup ipLookupFunc, dial ipDialFunc) telnetLoginResult {
 	start := time.Now()
 	fail := func(code, msg string) telnetLoginResult {
 		return telnetLoginResult{Code: code, Message: msg,
@@ -637,19 +683,18 @@ func realTelnetLogin(ctx context.Context, hostRaw, username, password string) te
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	// Resolve sekali, dial IP hasil (anti rebinding).
-	ipStr := host
-	if net.ParseIP(host) == nil {
-		addrs, err := net.DefaultResolver.LookupIPAddr(ctx, host)
-		if err != nil || len(addrs) == 0 {
-			return fail("DNS_ERROR",
-				"Host tidak ditemukan. Pastikan alamat OLT benar.")
-		}
-		ipStr = addrs[0].IP.String()
+	// Resolve sekali + cek blocked-IP literal/hasil resolusi
+	// (S1: sandi plaintext tidak terkirim ke metadata/
+	// link-local), dial IP hasil anti-rebinding.
+	ip, err := deviceprobe.ResolveOnce(ctx, host, lookup)
+	if errors.Is(err, deviceprobe.ErrBlockedIP) {
+		return fail("INVALID_HOST", invalidHostMsg20)
 	}
-	d := net.Dialer{}
-	conn, err := d.DialContext(ctx, "tcp",
-		net.JoinHostPort(ipStr, strconv.Itoa(port)))
+	if err != nil {
+		return fail("DNS_ERROR",
+			"Host tidak ditemukan. Pastikan alamat OLT benar.")
+	}
+	conn, err := dialOltIP(ctx, ip, port, dial)
 	if err != nil {
 		switch {
 		case errors.Is(err, syscall.ECONNREFUSED):
@@ -722,7 +767,9 @@ func realTelnetLogin(ctx context.Context, hostRaw, username, password string) te
 			}
 		}
 		if rerr != nil {
-			if ctx.Err() != nil || errors.Is(rerr, context.DeadlineExceeded) {
+			var netErr net.Error
+			if ctx.Err() != nil || errors.Is(rerr, context.DeadlineExceeded) ||
+				(errors.As(rerr, &netErr) && netErr.Timeout()) {
 				if stage == "user" {
 					return fail("TIMEOUT", fmt.Sprintf(
 						"OLT %s:%d tidak menampilkan prompt login (timeout). Pastikan ini port telnet OLT, bukan port web (HTTP).",
@@ -805,6 +852,12 @@ func sanitizeHostLegacy(raw string, port int) (*url.URL, error) {
 
 func realHsgqHTTPTest(ctx context.Context, host string, port int,
 	username, password, mode string) (hsgqHTTPResult, error) {
+	return realHsgqHTTPTestNet(ctx, host, port, username, password, mode, nil, nil)
+}
+
+func realHsgqHTTPTestNet(ctx context.Context, host string, port int,
+	username, password, mode string,
+	lookup ipLookupFunc, dial ipDialFunc) (hsgqHTTPResult, error) {
 	base, err := sanitizeHostLegacy(host, port)
 	if err != nil {
 		return hsgqHTTPResult{}, err
@@ -836,24 +889,22 @@ func realHsgqHTTPTest(ctx context.Context, host string, port int,
 	defer cancel()
 	hostname := base.Hostname()
 	effPort, _ := strconv.Atoi(base.Port())
+	// S1 pola sama uji Batch 20: resolve sekali + blokir
+	// metadata/link-local literal/hasil resolusi sebelum
+	// Basic terkirim; dial IP hasil anti-rebinding.
+	ip, rerr := deviceprobe.ResolveOnce(ctx, hostname, lookup)
+	if errors.Is(rerr, deviceprobe.ErrBlockedIP) {
+		return hsgqHTTPResult{}, &invalidHostError{invalidHostMsg20}
+	}
+	if rerr != nil {
+		code, msg := describeNetworkError(rerr)
+		return hsgqHTTPResult{LatencyMs: elapsed(), HasCode: true,
+			Code: code, Message: msg}, nil
+	}
 	transport := &http.Transport{
 		Proxy: nil,
 		DialContext: func(dctx context.Context, _, _ string) (net.Conn, error) {
-			ipStr := hostname
-			if net.ParseIP(hostname) == nil {
-				addrs, err := net.DefaultResolver.LookupIPAddr(dctx, hostname)
-				if err != nil || len(addrs) == 0 {
-					if err == nil {
-						err = &net.DNSError{Err: "no such host",
-							Name: hostname, IsNotFound: true}
-					}
-					return nil, err
-				}
-				ipStr = addrs[0].IP.String()
-			}
-			d := net.Dialer{}
-			return d.DialContext(dctx, "tcp",
-				net.JoinHostPort(ipStr, strconv.Itoa(effPort)))
+			return dialOltIP(dctx, ip, effPort, dial)
 		},
 		DisableKeepAlives: true,
 	}

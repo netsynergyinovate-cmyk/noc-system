@@ -113,14 +113,83 @@ func registerNetworkRead(mux *http.ServeMux, opts Options) {
 		return guard.RequirePermission(
 			[]auth.Permission{auth.PermCPEManage})(h)
 	}
-	// Routers 6 (semua sesi-saja).
+	// Batch 20: method tulis pada pola Batch 16 yang sama;
+	// Batch20 kosong = stub 405 lama persis.
+	var b20 *batch20API
+	if opts.Batch20 != nil {
+		b20 = batch20Handlers(opts)
+	}
+	// Batch 21: CRUD routers pada pola Batch 16 + literal
+	// source-ip/bootstrap; kosong = stub 405 lama persis.
+	var b21 *batch21API
+	if opts.Batch21 != nil {
+		b21 = batch21Handlers(opts)
+	}
+	routerManage := func(h http.Handler) http.Handler {
+		return guard.RequirePermission(
+			[]auth.Permission{auth.PermRouterManage})(h)
+	}
+	cpeManageH := func(h http.Handler) http.Handler {
+		return guard.RequirePermission(
+			[]auth.Permission{auth.PermCPEManage})(h)
+	}
+	audit20 := func(action string, h http.HandlerFunc) http.Handler {
+		return guard.WithAudit(AuditOptions{Action: action})(h)
+	}
+	// Dewi minor 6: Allow stub hanya mengiklankan method
+	// Batch 20 bila handler-nya benar terdaftar.
+	allow20 := func(base, extra string) string {
+		if b20 == nil {
+			return base
+		}
+		return base + ", " + extra
+	}
+	allow21 := func(base, extra string) string {
+		if b21 == nil {
+			return base
+		}
+		return base + ", " + extra
+	}
+	_ = routerManage
+	_ = audit20
+	// Routers 6 (semua sesi-saja) + Batch 21 CRUD/source-ip/
+	// bootstrap router:manage; literal menang atas {id}.
 	mux.Handle("GET /api/routers", session(api.routersList))
-	mux.Handle("/api/routers", methodNotAllowed("GET, HEAD, POST"))
+	if b21 != nil {
+		mux.Handle("POST /api/routers",
+			routerManage(audit20("router-added", b21.routerCreate)))
+		mux.Handle("POST /api/routers/source-ip",
+			routerManage(http.HandlerFunc(b21.routerSourceIP)))
+		// PATCH/DELETE source-ip jatuh ke {id} -> 404
+		// ROUTER_NOT_FOUND persis Next; stub hanya method
+		// yang legacy-nya 405 di file literal.
+		for _, m := range []string{"GET", "PUT", "OPTIONS"} {
+			mux.Handle(m+" /api/routers/source-ip",
+				methodNotAllowed("POST"))
+		}
+		mux.Handle("POST /api/routers/bootstrap/inspect",
+			routerManage(http.HandlerFunc(b21.bootstrapInspect)))
+		stubLiteralPost(mux, "/api/routers/bootstrap/inspect", "POST")
+		mux.Handle("POST /api/routers/bootstrap/prepare",
+			routerManage(http.HandlerFunc(b21.bootstrapPrepare)))
+		stubLiteralPost(mux, "/api/routers/bootstrap/prepare", "POST")
+		mux.Handle("POST /api/routers/bootstrap/apply",
+			routerManage(audit20("router-provisioned", b21.bootstrapApply)))
+		stubLiteralPost(mux, "/api/routers/bootstrap/apply", "POST")
+	}
+	mux.Handle("/api/routers",
+		methodNotAllowed(allow21("GET, HEAD", "POST")))
 	mux.Handle("GET /api/routers/resources", session(api.routersResources))
 	stubLiteral(mux, "/api/routers/resources", "GET, HEAD")
 	mux.Handle("GET /api/routers/{id}", session(api.routerDetail))
+	if b21 != nil {
+		mux.Handle("PATCH /api/routers/{id}",
+			routerManage(audit20("router-updated", b21.routerUpdate)))
+		mux.Handle("DELETE /api/routers/{id}",
+			routerManage(audit20("router-deleted", b21.routerDelete)))
+	}
 	mux.Handle("/api/routers/{id}",
-		methodNotAllowed("GET, HEAD, PATCH, DELETE"))
+		methodNotAllowed(allow21("GET, HEAD", "PATCH, DELETE")))
 	mux.Handle("GET /api/routers/{id}/pppoe", session(api.routerPppoe))
 	mux.Handle("/api/routers/{id}/pppoe", methodNotAllowed("GET, HEAD"))
 	mux.Handle("GET /api/routers/{id}/queues", session(api.routerQueues))
@@ -129,11 +198,21 @@ func registerNetworkRead(mux *http.ServeMux, opts Options) {
 	mux.Handle("/api/routers/{id}/service", methodNotAllowed("GET, HEAD"))
 	// OLTs 8.
 	mux.Handle("GET /api/olts", session(api.oltsList))
-	mux.Handle("/api/olts", methodNotAllowed("GET, HEAD, POST"))
+	if b20 != nil {
+		mux.Handle("POST /api/olts",
+			routerManage(audit20("olt-added", b20.oltCreate)))
+	}
+	mux.Handle("/api/olts", methodNotAllowed(allow20("GET, HEAD", "POST")))
 	mux.Handle("GET /api/olts/critical-optics", session(api.criticalOptics))
 	stubLiteral(mux, "/api/olts/critical-optics", "GET, HEAD")
 	mux.Handle("GET /api/olts/{id}", session(api.oltDetail))
-	mux.Handle("/api/olts/{id}", methodNotAllowed("GET, HEAD, PUT, DELETE"))
+	if b20 != nil {
+		mux.Handle("PUT /api/olts/{id}",
+			routerManage(audit20("olt-updated", b20.oltUpdate)))
+		mux.Handle("DELETE /api/olts/{id}",
+			routerManage(audit20("olt-deleted", b20.oltDelete)))
+	}
+	mux.Handle("/api/olts/{id}", methodNotAllowed(allow20("GET, HEAD", "PUT, DELETE")))
 	mux.Handle("GET /api/olts/{id}/onus", session(api.oltLiveOnus))
 	mux.Handle("/api/olts/{id}/onus", methodNotAllowed("GET, HEAD"))
 	mux.Handle("GET /api/olts/{id}/optical", session(api.oltOptical))
@@ -144,8 +223,12 @@ func registerNetworkRead(mux *http.ServeMux, opts Options) {
 	mux.Handle("/api/olts/{id}/pon/{ponIndex}",
 		methodNotAllowed("GET, HEAD"))
 	mux.Handle("GET /api/olts/{id}/onu-changes", cpeManage(api.onuChanges))
+	if b20 != nil {
+		mux.Handle("POST /api/olts/{id}/onu-changes",
+			cpeManage(b20.onuChangesPost))
+	}
 	mux.Handle("/api/olts/{id}/onu-changes",
-		methodNotAllowed("GET, HEAD, POST"))
+		methodNotAllowed(allow20("GET, HEAD", "POST")))
 	// ONUs 4.
 	mux.Handle("GET /api/onus", session(api.onusList))
 	mux.Handle("/api/onus", methodNotAllowed("GET, HEAD"))
@@ -154,25 +237,38 @@ func registerNetworkRead(mux *http.ServeMux, opts Options) {
 	mux.Handle("GET /api/onus/{id}", session(api.onuDetail))
 	mux.Handle("/api/onus/{id}", methodNotAllowed("GET, HEAD"))
 	mux.Handle("GET /api/onus/{id}/map", cpeManage(api.onuMap))
+	if b20 != nil {
+		mux.Handle("POST /api/onus/{id}/map", cpeManage(b20.onuMapWrite))
+		mux.Handle("PUT /api/onus/{id}/map", cpeManage(b20.onuMapWrite))
+		mux.Handle("DELETE /api/onus/{id}/map", cpeManage(b20.onuMapWrite))
+	}
 	mux.Handle("/api/onus/{id}/map",
-		methodNotAllowed("GET, HEAD, POST, PUT, DELETE"))
+		methodNotAllowed(allow20("GET, HEAD", "POST, PUT, DELETE")))
 	// CPE 5 (semua sesi-saja) + ont-web settings 1.
 	mux.Handle("GET /api/cpe", session(api.cpeList))
 	mux.Handle("/api/cpe", methodNotAllowed("GET, HEAD"))
 	mux.Handle("GET /api/cpe/config", session(api.cpeConfig))
 	stubLiteral(mux, "/api/cpe/config", "GET, HEAD")
 	mux.Handle("GET /api/cpe/tasks", session(api.cpeTasks))
+	if b20 != nil {
+		mux.Handle("POST /api/cpe/tasks",
+			cpeManageH(audit20("cpe-changed", b20.cpeTasksPost)))
+	}
 	for _, m := range []string{"PATCH", "PUT", "DELETE", "OPTIONS"} {
 		mux.Handle(m+" /api/cpe/tasks",
-			methodNotAllowed("GET, HEAD, POST"))
+			methodNotAllowed(allow20("GET, HEAD", "POST")))
 	}
 	mux.Handle("GET /api/cpe/{id}", session(api.cpeDevice))
 	mux.Handle("/api/cpe/{id}", methodNotAllowed("GET, HEAD"))
 	mux.Handle("GET /api/cpe/{id}/detail", session(api.cpeDetail))
 	mux.Handle("/api/cpe/{id}/detail", methodNotAllowed("GET, HEAD"))
 	mux.Handle("GET /api/ont-web/settings", cpeManage(api.ontWebSettings))
+	if b20 != nil {
+		mux.Handle("PUT /api/ont-web/settings",
+			cpeManageH(audit20("cpe-changed", b20.ontWebSettingsPut)))
+	}
 	mux.Handle("/api/ont-web/settings",
-		methodNotAllowed("GET, HEAD, PUT"))
+		methodNotAllowed(allow20("GET, HEAD", "PUT")))
 }
 
 // stubLiteral: methodless literal vs GET wildcard konflik mux

@@ -1,3 +1,4 @@
+import { goFlag, proxyGo } from "@/lib/go-proxy";
 import { getRawPool } from "@/db";
 import { withApiSession } from "@/lib/api";
 
@@ -9,6 +10,8 @@ export const runtime = "nodejs";
  * Dapat diakses oleh semua pengguna yang login untuk melihat hierarki peran.
  */
 export function GET(request: Request) {
+  if (goFlag("settings-read"))
+    return proxyGo(request, "settings-read", "/api/settings/users/overview");
   return withApiSession(request, async () => {
     const pool = getRawPool();
     const res = await pool.query(

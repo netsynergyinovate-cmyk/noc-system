@@ -1,3 +1,4 @@
+import { goFlag, proxyGo } from "@/lib/go-proxy";
 import { withApiSession } from "@/lib/api";
 import {
   getRollbackHistoryEvents,
@@ -8,6 +9,10 @@ import type { MigrationRollbackEvent } from "@/lib/dashboard/deploy-safety";
 export const runtime = "nodejs";
 
 export function GET(request: Request) {
+  // Batch 36: sisipan proxy per-method sebelum guard legacy;
+  // flag mati = legacy utuh, mutasi Batch 37 tidak ikut.
+  if (goFlag("deploy-read-session"))
+    return proxyGo(request, "deploy-read-session", "/api/deploy/rollback-history");
   return withApiSession(request, async () => {
     const url = new URL(request.url);
     const search = url.searchParams.get("search")?.toLowerCase();
@@ -39,6 +44,10 @@ export function GET(request: Request) {
 }
 
 export function POST(request: Request) {
+  // Batch 37: sisipan proxy per-method sebelum guard legacy;
+  // flag mati = legacy utuh, method lain tidak ikut.
+  if (goFlag("deploy-write-session"))
+    return proxyGo(request, "deploy-write-session", "/api/deploy/rollback-history");
   return withApiSession(request, async () => {
     let body: Partial<MigrationRollbackEvent> = {};
     try {

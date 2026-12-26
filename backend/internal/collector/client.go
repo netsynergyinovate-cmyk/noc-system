@@ -3,10 +3,12 @@ package collector
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -33,6 +35,22 @@ type Target struct {
 	Protocol string
 	Username string
 	Password string
+	// PinnedIP (preflight saja): IP hasil satu resolusi yang
+	// sudah lolos cek blokir. Bila terisi, REST maupun API
+	// biner dial IP ini persis (anti DNS-rebinding, tidak
+	// resolve ulang), Host/TLS ServerName tetap hostname
+	// BaseURL, transport Proxy nil (proxy-env tidak boleh
+	// memindahkan tujuan/kredensial), redirect REST ditolak
+	// (ErrUseLastResponse). Kosong = perilaku poller lama.
+	PinnedIP net.IP
+	// DialTCP membuka TCP ke PinnedIP:port; kosong = dialer
+	// bawaan. Fake tes menyuntik mock di sini.
+	DialTCP func(ctx context.Context, ip net.IP, port int) (net.Conn, error)
+	// TLSConfig REST pinned (tes CA lokal); ServerName kosong
+	// diisi transport dari hostname URL. Kosong = verifikasi
+	// TLS penuh bawaan. API biner 8729 tetap InsecureSkipVerify
+	// persis perilaku lama, ServerName hostname.
+	TLSConfig *tls.Config
 }
 
 // Client mengambil data dari satu router lewat REST API RouterOS v7 (bawaan)
@@ -50,6 +68,10 @@ type Client struct {
 	apiHost string
 	apiPort int
 	apiTLS  bool
+
+	// Preflight pinned (Target.PinnedIP); nil = poller lama.
+	pinnedIP net.IP
+	dialTCP  func(ctx context.Context, ip net.IP, port int) (net.Conn, error)
 }
 
 // NewClient memeriksa target dan menyiapkan klien. httpClient menentukan
@@ -72,7 +94,43 @@ func NewClient(t Target, httpClient *http.Client) (*Client, error) {
 	if httpClient == nil {
 		httpClient = &http.Client{}
 	}
-	c := &Client{base: base, username: t.Username, password: t.Password, http: httpClient}
+	c := &Client{base: base, username: t.Username, password: t.Password, http: httpClient,
+		pinnedIP: t.PinnedIP, dialTCP: t.DialTCP}
+	if t.PinnedIP != nil {
+		// Transport pinned menggantikan transport bersama
+		// poller: Proxy nil, dial hanya PinnedIP (port dari
+		// alamat URL, host URL tidak di-resolve ulang),
+		// redirect ditolak. Host header + TLS ServerName
+		// tetap hostname URL oleh transport/http.
+		timeout := httpClient.Timeout
+		c.http = &http.Client{
+			Timeout: timeout,
+			Transport: &http.Transport{
+				Proxy: nil,
+				DialContext: func(ctx context.Context, _, addr string) (net.Conn, error) {
+					_, portStr, err := net.SplitHostPort(addr)
+					if err != nil {
+						return nil, err
+					}
+					port, err := strconv.Atoi(portStr)
+					if err != nil {
+						return nil, err
+					}
+					return c.dialPinned(ctx, port)
+				},
+				TLSClientConfig:       t.TLSConfig,
+				ForceAttemptHTTP2:     false,
+				MaxIdleConnsPerHost:   2,
+				IdleConnTimeout:       30 * time.Second,
+				TLSHandshakeTimeout:   5 * time.Second,
+				ExpectContinueTimeout: 1 * time.Second,
+				DisableCompression:    true,
+			},
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		}
+	}
 	proto := strings.ToLower(strings.TrimSpace(t.Protocol))
 	if proto == "api" || (proto == "" && isAPIProtocolPort(t.BaseURL)) {
 		host := base.Hostname()
@@ -95,6 +153,17 @@ func NewClient(t Target, httpClient *http.Client) (*Client, error) {
 
 // usesBinaryAPI benar bila klien ini berbicara lewat API biner.
 func (c *Client) usesBinaryAPI() bool { return c.apiHost != "" }
+
+// dialPinned dial TCP ke PinnedIP:port persis, tanpa resolusi
+// hostname dan tanpa proxy.
+func (c *Client) dialPinned(ctx context.Context, port int) (net.Conn, error) {
+	if c.dialTCP != nil {
+		return c.dialTCP(ctx, c.pinnedIP, port)
+	}
+	d := net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}
+	return d.DialContext(ctx, "tcp",
+		net.JoinHostPort(c.pinnedIP.String(), strconv.Itoa(port)))
+}
 
 // PostRaw menjalankan perintah ukur (POST) yang tidak mengubah konfigurasi,
 // mis. /rest/tool/ping. Path memakai bentuk REST yang sama supaya pemanggil

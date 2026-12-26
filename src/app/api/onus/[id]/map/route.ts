@@ -10,6 +10,15 @@ type Context = { params: Promise<{ id: string }> };
 
 // Audit `onu-mapped`/`onu-unmapped` ditulis service (satu transaksi dengan update).
 async function handle(request: Request, context: Context) {
+  // Batch 20 sisipan POST/PUT saja; GET tetap Batch 16.
+  if (goFlag("onu-map")) {
+    const { id } = await context.params;
+    return proxyGo(
+      request,
+      "onu-map",
+      `/api/onus/${encodeGoPathSegment(id)}/map`,
+    );
+  }
   return withApiPermission(request, { cpe: ["manage"] }, async (session) => {
     const id = oltIdSchema.parse((await context.params).id);
     const { customerId } = mapOnuSchema.parse(await readJson(request));
@@ -54,7 +63,15 @@ export async function GET(request: Request, context: Context) {
   });
 }
 
-export function DELETE(request: Request, context: Context) {
+export async function DELETE(request: Request, context: Context) {
+  if (goFlag("onu-map")) {
+    const { id } = await context.params;
+    return proxyGo(
+      request,
+      "onu-map",
+      `/api/onus/${encodeGoPathSegment(id)}/map`,
+    );
+  }
   return withApiPermission(request, { cpe: ["manage"] }, async (session) => {
     const id = oltIdSchema.parse((await context.params).id);
     const data = await mapOnuToCustomer(id, null, session.user.id);

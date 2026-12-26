@@ -4,6 +4,8 @@ import { withApiPermission, readJson, ApiError } from "@/lib/api";
 import { DeviceConnectionError, sanitizeHost } from "@/lib/device-connection";
 import { sourceIpFor } from "@/services/router-discovery";
 
+import { goFlag, proxyGo } from "@/lib/go-proxy";
+
 const bodySchema = z.object({
   host: z.string().trim().min(1).max(255),
   port: z.number().int().min(1).max(65535).optional(),
@@ -11,8 +13,13 @@ const bodySchema = z.object({
 
 // Alamat sumber yang dipakai server NOC untuk menuju host router (tanpa mengirim paket apa pun), agar operator
 // bisa menuliskannya persis di /ip service ... address=. Hanya peran router:manage.
-export const POST = (request: Request) =>
-  withApiPermission(request, { router: ["manage"] }, async () => {
+export const POST = (request: Request) => {
+  // Batch 21: flag menyala = Go Jalur A; gagal = 502
+  // eksplisit tanpa fallback legacy.
+  if (goFlag("router-source-ip")) {
+    return proxyGo(request, "router-source-ip", "/api/routers/source-ip");
+  }
+  return withApiPermission(request, { router: ["manage"] }, async () => {
     const parsed = bodySchema.safeParse(await readJson(request));
     if (!parsed.success)
       throw new ApiError(422, "VALIDATION_ERROR", "Isi host dengan benar.");
@@ -32,3 +39,4 @@ export const POST = (request: Request) =>
       data: { host, port, sourceIp: await sourceIpFor(host, port) },
     });
   });
+};

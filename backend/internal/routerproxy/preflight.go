@@ -2,6 +2,7 @@ package routerproxy
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"noc-isp/backend/internal/collector"
+	"noc-isp/backend/internal/deviceprobe"
 	"noc-isp/backend/internal/netsource"
 )
 
@@ -58,17 +60,34 @@ type PreflightResult struct {
 }
 
 // Preflighter menjalankan uji koneksi fisik dari backend Go, sehingga Next.js
-// tidak perlu membuka koneksi router sendiri.
+// tidak perlu membuka koneksi router sendiri. Pagar SSRF
+// (Galang P1 Batch 21): hostname di-resolve SEKALI lewat
+// deviceprobe.ResolveOnce (blokir metadata/link-local/
+// unspecified/multicast literal + hasil resolusi), lalu
+// REST maupun API biner dial IP itu persis (collector
+// Target.PinnedIP: Proxy nil, redirect REST ditolak,
+// Host/TLS ServerName hostname) — tidak ada resolusi kedua
+// yang bisa di-rebinding dan proxy-env tidak memindahkan
+// tujuan/kredensial. Pesan galat/endpoint/field router
+// diredaksi RedactSecrets (password + Basic b64); log hanya
+// kode + kelas error, tanpa endpoint/error mentah.
 type Preflighter struct {
 	logger *slog.Logger
+	// Fake tes; kosong = resolver/dialer nyata + TLS penuh.
+	Lookup    func(ctx context.Context, host string) ([]net.IP, error)
+	DialTCP   func(ctx context.Context, ip net.IP, port int) (net.Conn, error)
+	TLSConfig *tls.Config
 }
 
 func NewPreflighter(logger *slog.Logger) *Preflighter { return &Preflighter{logger: logger} }
 
 func (p *Preflighter) Preflight(ctx context.Context, in PreflightInput) PreflightResult {
 	started := time.Now()
+	redact := func(text string) string {
+		return deviceprobe.RedactSecrets(text, in.Username, in.Password)
+	}
 	fail := func(code, message string, port int, tls bool, endpoint string) PreflightResult {
-		return PreflightResult{OK: false, Code: code, Message: message, LatencyMs: max(1, time.Since(started).Milliseconds()), Port: port, TLS: tls, Endpoint: endpoint}
+		return PreflightResult{OK: false, Code: code, Message: redact(message), LatencyMs: max(1, time.Since(started).Milliseconds()), Port: port, TLS: tls, Endpoint: redact(endpoint)}
 	}
 
 	host := strings.TrimSpace(in.Host)
@@ -112,46 +131,78 @@ func (p *Preflighter) Preflight(ctx context.Context, in PreflightInput) Prefligh
 		endpoint = fmt.Sprintf("API %s:%d", u.Hostname(), port)
 	}
 
+	reqCtx, cancel := context.WithTimeout(ctx, PreflightTimeout)
+	defer cancel()
+	// Satu resolusi untuk seluruh preflight (resource +
+	// groupCheck): IP inilah yang di-dial, hostname tidak
+	// pernah di-resolve ulang oleh collector/transport.
+	pinnedIP, err := deviceprobe.ResolveOnce(reqCtx, u.Hostname(), p.Lookup)
+	if err != nil {
+		if errors.Is(err, deviceprobe.ErrBlockedIP) {
+			return fail("INVALID_HOST", "Alamat link-local/metadata cloud tidak diizinkan.", port, tls, endpoint)
+		}
+		var dnsErr *net.DNSError
+		if errors.As(err, &dnsErr) {
+			return fail("DNS_ERROR", "Nama host router tidak ditemukan.", port, tls, endpoint)
+		}
+		if errors.Is(err, context.DeadlineExceeded) {
+			return fail("TIMEOUT", "Router tidak menjawab dalam 5 detik. Periksa alamat, port, dan firewall.", port, tls, endpoint)
+		}
+		return fail("CONNECTION_FAILED", "Gagal menghubungi router: "+err.Error(), port, tls, endpoint)
+	}
 	target := collector.Target{
-		RouterID: "preflight",
-		BaseURL:  base,
-		Protocol: proto,
-		Username: in.Username,
-		Password: in.Password,
+		RouterID:  "preflight",
+		BaseURL:   base,
+		Protocol:  proto,
+		Username:  in.Username,
+		Password:  in.Password,
+		PinnedIP:  pinnedIP,
+		DialTCP:   p.DialTCP,
+		TLSConfig: p.TLSConfig,
 	}
 	client, err := collector.NewClient(target, collector.DefaultHTTPClient())
 	if err != nil {
 		return fail("INVALID_HOST", err.Error(), port, tls, endpoint)
 	}
-	reqCtx, cancel := context.WithTimeout(ctx, PreflightTimeout)
-	defer cancel()
 	resource, err := client.Resource(reqCtx)
 	if err != nil {
 		code, message := mapPreflightError(err, proto)
 		if p.logger != nil {
-			p.logger.Warn("pre-flight router gagal", "endpoint", endpoint, "error", err)
+			// Hanya kode + kelas error: endpoint/error mentah
+			// bisa menggemakan kredensial dari router jahat.
+			p.logger.Warn("pre-flight router gagal", "code", code,
+				"errorClass", fmt.Sprintf("%T", err))
 		}
 		return fail(code, message, port, tls, endpoint)
 	}
 
 	result := PreflightResult{
-		OK:            true,
-		Code:          "OK",
-		Message:       "Sukses: handshake router berhasil.",
-		LatencyMs:     max(1, time.Since(started).Milliseconds()),
-		Port:          port,
-		TLS:           tls,
-		Endpoint:      endpoint,
-		Version:       resource.Version,
-		CPULoad:       resource.CPULoad,
-		Uptime:        formatUptime(resource.Uptime),
-		BoardName:     resource.Board,
-		FreeMemory:    resource.FreeMemory,
-		TotalMemory:   resource.TotalMemory,
-		SourceIP:      netsource.SourceIP(in.Host),
-		LocalSourceIP: netsource.LocalSourceIP(in.Host),
+		OK:          true,
+		Code:        "OK",
+		Message:     "Sukses: handshake router berhasil.",
+		LatencyMs:   max(1, time.Since(started).Milliseconds()),
+		Port:        port,
+		TLS:         tls,
+		Endpoint:    redact(endpoint),
+		Version:     redact(resource.Version),
+		CPULoad:     resource.CPULoad,
+		Uptime:      formatUptime(resource.Uptime),
+		BoardName:   redact(resource.Board),
+		FreeMemory:  resource.FreeMemory,
+		TotalMemory: resource.TotalMemory,
+		// Alamat sumber menuju IP pinned (tanpa resolusi ulang).
+		SourceIP:      netsource.SourceIP(pinnedIP.String()),
+		LocalSourceIP: netsource.LocalSourceIP(pinnedIP.String()),
 	}
 	result.GroupCheck = readGroupCheck(reqCtx, client, in.Username)
+	if gc := result.GroupCheck; gc != nil {
+		gc.Group = redact(gc.Group)
+		gc.Policy = redact(gc.Policy)
+		if gc.Fix != nil {
+			fixed := redact(*gc.Fix)
+			gc.Fix = &fixed
+		}
+	}
 	return result
 }
 

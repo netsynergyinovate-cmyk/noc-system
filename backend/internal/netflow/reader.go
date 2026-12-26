@@ -22,6 +22,9 @@ type Reader struct {
 	sitesMu       sync.Mutex
 	sitesCache    map[string]*sitesCacheEntry
 	sitesInflight map[string]*sitesCall
+
+	summaryMu    sync.Mutex
+	summaryCache map[string]summaryCacheEntry
 }
 
 func NewReader(db ReaderDB) *Reader {
@@ -145,8 +148,38 @@ func parseRangeDuration(rangeStr string) time.Duration {
 	}
 }
 
-// Summary menghitung total trafik masuk dan keluar langsung dari kolom direction di netflow_samples.
+type summaryCacheEntry struct {
+	at   time.Time
+	data *SummaryData
+}
+
+// Summary dengan cache 15 detik: query aslinya 4x scan rentang penuh
+// (24 jam = 1,4 jt baris) tiap polling browser, di HDD ORI membuat
+// halaman NetFlow sangat lama. Bucket data sendiri 5 menit, snapshot
+// 15 detik, jadi cache 15 detik tidak membuat angka lebih basi dari sumbernya.
 func (r *Reader) Summary(ctx context.Context, rangeStr string, routerID string) (*SummaryData, error) {
+	key := rangeStr + "|" + routerID
+	r.summaryMu.Lock()
+	if e, ok := r.summaryCache[key]; ok && time.Since(e.at) < 15*time.Second {
+		r.summaryMu.Unlock()
+		return e.data, nil
+	}
+	r.summaryMu.Unlock()
+	data, err := r.summaryUncached(ctx, rangeStr, routerID)
+	if err != nil {
+		return nil, err
+	}
+	r.summaryMu.Lock()
+	if r.summaryCache == nil {
+		r.summaryCache = map[string]summaryCacheEntry{}
+	}
+	r.summaryCache[key] = summaryCacheEntry{at: time.Now(), data: data}
+	r.summaryMu.Unlock()
+	return data, nil
+}
+
+// Summary menghitung total trafik masuk dan keluar langsung dari kolom direction di netflow_samples.
+func (r *Reader) summaryUncached(ctx context.Context, rangeStr string, routerID string) (*SummaryData, error) {
 	d := parseRangeDuration(rangeStr)
 	from := time.Now().Add(-d)
 	secs := d.Seconds()

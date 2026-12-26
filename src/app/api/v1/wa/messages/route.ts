@@ -3,6 +3,9 @@ import { findRecentDuplicateReceiptAny, invoiceImageForWaAny, receiptMessageForW
 import { queueWaMessage } from "@/services/wa-messages.service";
 import { waSendSchema } from "@/validators/wa-messages";
 
+
+import { goFlag, proxyGo } from "@/lib/go-proxy";
+
 export const runtime = "nodejs";
 
 // Batas caption WhatsApp; teks lebih panjang dikirim sebagai pesan terpisah sebelum gambar.
@@ -15,6 +18,10 @@ const CAPTION_MAX = 1024;
 // - `invoice` {code|custId, expect}: dari data RunsNet; status tidak cocok = gambar dilewati, teks tetap terkirim.
 // `data.image` = id pesan bergambar, atau alasan bila gambar tidak dilampirkan.
 export function POST(request: Request) {
+  // Batch 30: 502 tanpa fallback/retry (antre WA
+  // dobel / dedupe receipt mengunci, Q2/Q3).
+  if (goFlag("v1-wa-send"))
+    return proxyGo(request, "v1-wa-send", "/api/v1/wa/messages");
   return withApiPermission(request, { billing: ["manage"] }, async (session) => {
     const { invoice, receipt, ...parsed } = waSendSchema.parse(await readJson(request));
     if (receipt) {

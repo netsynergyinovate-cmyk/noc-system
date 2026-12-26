@@ -1,4 +1,5 @@
 import { runNocSheetsAgentWithThinking } from "@/services/google-sheets-live-agent";
+import { goFlag, proxyGoStreamWithBody } from "@/lib/go-proxy";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 120; // 2 menit untuk multi-turn reasoning dan Google batchUpdate
@@ -8,6 +9,10 @@ interface RequestBody {
 }
 
 export async function POST(req: Request) {
+  // Batch 35: proxy SSE berbody sebelum legacy
+  // tanpa auth persis (Q2 blocker flag).
+  if (goFlag("sheets-agent"))
+    return proxyGoStreamWithBody(req, "sheets-agent", "/api/sheets-agent");
   try {
     const body = (await req.json().catch(() => ({}))) as RequestBody;
     const prompt = body?.prompt;

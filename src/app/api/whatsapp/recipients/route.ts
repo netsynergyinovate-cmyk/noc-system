@@ -11,15 +11,24 @@ import {
 } from "@/services/whatsapp.service";
 import { createRecipientSchema } from "@/validators/whatsapp";
 
+
+import { goFlag, proxyGo } from "@/lib/go-proxy";
+
 export const runtime = "nodejs";
 
 export function GET(request: Request) {
+  // Batch 30: sisipan GET saja; POST grup recipients.
+  if (goFlag("whatsapp-read"))
+    return proxyGo(request, "whatsapp-read", "/api/whatsapp/recipients");
   return withApiSession(request, async () =>
     Response.json({ data: await listRecipients() }),
   );
 }
 
 export function POST(request: Request) {
+  // Batch 30: sisipan POST saja; GET grup baca utuh.
+  if (goFlag("whatsapp-recipients"))
+    return proxyGo(request, "whatsapp-recipients", "/api/whatsapp/recipients");
   return withApiPermission(request, { threshold: ["manage"] }, async () => {
     const input = createRecipientSchema.parse(await readJson(request));
     try {

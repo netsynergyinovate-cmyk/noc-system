@@ -1,3 +1,4 @@
+import { goFlag, proxyGo } from "@/lib/go-proxy";
 import { withApiSession } from "@/lib/api";
 import { filterSchemaMigrations } from "@/lib/dashboard/schema-migrations";
 import { getRealSchemaMigrationsData } from "@/services/schema-migration-runner.service";
@@ -5,6 +6,8 @@ import { getRealSchemaMigrationsData } from "@/services/schema-migration-runner.
 export const runtime = "nodejs";
 
 export function GET(request: Request) {
+  if (goFlag("migrations-read"))
+    return proxyGo(request, "migrations-read", "/api/migrations");
   return withApiSession(request, async () => {
     const url = new URL(request.url);
     const statusParam = (url.searchParams.get("status") || "all") as

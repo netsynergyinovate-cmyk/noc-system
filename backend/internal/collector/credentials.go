@@ -3,6 +3,7 @@ package collector
 import (
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
@@ -15,6 +16,10 @@ import (
 // errBadCipher sengaja tidak memuat detail: pesan galat dekripsi tidak boleh
 // membantu menebak kunci atau isi.
 var errBadCipher = errors.New("kata sandi terenkripsi tidak valid atau kunci salah")
+
+// errEncrypt sengaja generik: pesan galat enkripsi tidak boleh memuat
+// plaintext, kunci, atau ciphertext parsial.
+var errEncrypt = errors.New("gagal mengenkripsi kata sandi")
 
 // normalizeKey meniru normalizeKey di src/lib/encryption-core.ts: kunci tepat
 // 32 byte dipakai apa adanya, panjang lain diturunkan lewat SHA-256.
@@ -58,6 +63,41 @@ func DecryptCredential(data, secret string) (string, error) {
 		return "", errBadCipher
 	}
 	return string(plain), nil
+}
+
+// EncryptCredential menulis kata sandi dalam format legacy Next.js persis
+// (src/lib/encryption-core.ts encryptWithKey): AES-256-GCM, IV acak 12 byte
+// dari crypto/rand per enkripsi, tanpa AAD/salt/versi, keluaran
+// base64(iv):base64(tag16):base64(ciphertext) ber-padding. Kunci tepat
+// 32 byte dipakai apa adanya, panjang lain diturunkan SHA-256
+// (normalizeKey yang sama dengan DecryptCredential). Plaintext kosong
+// diterima apa adanya (segmen ketiga kosong); semantik kosong/NULL per
+// domain adalah urusan pemanggil. Secret kosong/spasi-saja ditolak;
+// kegagalan lain generik tanpa plaintext/kunci. Fondasi Batch 19: belum
+// dipakai rute mana pun.
+func EncryptCredential(plain, secret string) (string, error) {
+	if strings.TrimSpace(secret) == "" {
+		return "", errors.New("DEVICE_SECRET kosong: backend tidak bisa mengenkripsi kata sandi router")
+	}
+	block, err := aes.NewCipher(normalizeKey(secret))
+	if err != nil {
+		return "", errEncrypt
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		return "", errEncrypt
+	}
+	iv := make([]byte, gcm.NonceSize())
+	if _, err := rand.Read(iv); err != nil {
+		return "", errEncrypt
+	}
+	// Seal menempelkan tag 16 byte di belakang ciphertext; legacy
+	// menyimpannya sebagai segmen kedua tersendiri.
+	sealed := gcm.Seal(nil, iv, []byte(plain), nil)
+	enc, tag := sealed[:len(sealed)-gcm.Overhead()], sealed[len(sealed)-gcm.Overhead():]
+	return base64.StdEncoding.EncodeToString(iv) + ":" +
+		base64.StdEncoding.EncodeToString(tag) + ":" +
+		base64.StdEncoding.EncodeToString(enc), nil
 }
 
 // BaseURLFromHost mengubah isi kolom routers.host menjadi BaseURL klien. Aturan

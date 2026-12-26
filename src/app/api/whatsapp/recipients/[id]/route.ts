@@ -9,10 +9,19 @@ import {
   updateRecipientSchema,
 } from "@/validators/whatsapp";
 
+
+import { encodeGoPathSegment } from "@/lib/go-proxy-core";
+import { goFlag, proxyGo } from "@/lib/go-proxy";
+
 export const runtime = "nodejs";
 type Context = { params: Promise<{ id: string }> };
 
-export function PUT(request: Request, context: Context) {
+export async function PUT(request: Request, context: Context) {
+  // Batch 30: sisipan PUT saja satu grup recipients.
+  if (goFlag("whatsapp-recipients")) {
+    const { id } = await context.params;
+    return proxyGo(request, "whatsapp-recipients", `/api/whatsapp/recipients/${encodeGoPathSegment(id)}`);
+  }
   return withApiPermission(request, { threshold: ["manage"] }, async () => {
     const id = recipientIdSchema.parse((await context.params).id);
     const input = updateRecipientSchema.parse(await readJson(request));
@@ -30,7 +39,12 @@ export function PUT(request: Request, context: Context) {
   });
 }
 
-export function DELETE(request: Request, context: Context) {
+export async function DELETE(request: Request, context: Context) {
+  // Batch 30: body DELETE dibuang proxy persis legacy.
+  if (goFlag("whatsapp-recipients")) {
+    const { id } = await context.params;
+    return proxyGo(request, "whatsapp-recipients", `/api/whatsapp/recipients/${encodeGoPathSegment(id)}`);
+  }
   return withApiPermission(request, { threshold: ["manage"] }, async () => {
     const id = recipientIdSchema.parse((await context.params).id);
     if (!(await deleteRecipient(id)))

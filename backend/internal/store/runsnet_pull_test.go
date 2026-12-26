@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -485,5 +486,94 @@ func TestRunsnetPullKedalamanJSONCap(t *testing.T) {
 	if err != nil || len(rows) != 1 || hits != 1 || rows[0].custID != "cust-a" {
 		t.Fatalf("scrape normal sesudah serangan rows=%+v hits=%d err=%v",
 			rows, hits, err)
+	}
+}
+
+// P2-3 Galang (Batch 25): redirect beda host tidak diikuti
+// bila permintaan membawa body password / Cookie sesi —
+// nol body/cookie sampai host tujuan. Redirect host sama
+// dan GET tanpa kredensial tetap jalan persis lama.
+func TestRunsnetPullRedirectBedaHostBerkredensial(t *testing.T) {
+	var dstHits atomic.Int32
+	dst := httptest.NewServer(http.HandlerFunc(
+		func(w http.ResponseWriter, r *http.Request) {
+			dstHits.Add(1)
+			_, _ = io.Copy(io.Discard, r.Body)
+			_, _ = w.Write([]byte("tujuan"))
+		}))
+	defer dst.Close()
+	src := httptest.NewServer(http.HandlerFunc(
+		func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/login307":
+				http.Redirect(w, r, dst.URL+"/tujuan",
+					http.StatusTemporaryRedirect)
+			case "/detail302":
+				http.Redirect(w, r, dst.URL+"/tujuan",
+					http.StatusFound)
+			case "/sama307":
+				http.Redirect(w, r, "/tujuan",
+					http.StatusTemporaryRedirect)
+			case "/get302":
+				http.Redirect(w, r, dst.URL+"/tujuan",
+					http.StatusFound)
+			case "/tujuan":
+				_, _ = w.Write([]byte("sama-host"))
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+	defer src.Close()
+	client := newPullStore(src.URL).pullHTTPClient()
+	if http.DefaultClient.CheckRedirect != nil {
+		t.Fatalf("http.DefaultClient ikut diubah")
+	}
+
+	// POST form login (body password + Cookie) 307 beda
+	// host: ditolak, tujuan nol hit.
+	req, _ := http.NewRequest(http.MethodPost, src.URL+"/login307",
+		strings.NewReader("username=u&password=sandi-sintetis"))
+	req.Header.Set("Content-Type",
+		"application/x-www-form-urlencoded")
+	req.Header.Set("Cookie", "PHPSESSID=sesi-sintetis")
+	if _, err := client.Do(req); err == nil ||
+		!strings.Contains(err.Error(), "beda host") {
+		t.Fatalf("307 beda host berbody = %v", err)
+	}
+	// POST tanpa body tetapi Cookie sesi 302 beda host:
+	// ditolak juga (Go meneruskan Cookie manual).
+	req, _ = http.NewRequest(http.MethodPost,
+		src.URL+"/detail302", nil)
+	req.Header.Set("Cookie", "PHPSESSID=sesi-sintetis")
+	if _, err := client.Do(req); err == nil ||
+		!strings.Contains(err.Error(), "beda host") {
+		t.Fatalf("302 beda host bercookie = %v", err)
+	}
+	if dstHits.Load() != 0 {
+		t.Fatalf("host tujuan kena %d kali", dstHits.Load())
+	}
+	// Redirect host sama berbody tetap diikuti.
+	req, _ = http.NewRequest(http.MethodPost, src.URL+"/sama307",
+		strings.NewReader("username=u&password=sandi-sintetis"))
+	req.Header.Set("Cookie", "PHPSESSID=sesi-sintetis")
+	res, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("307 sama host: %v", err)
+	}
+	body, _ := io.ReadAll(res.Body)
+	_ = res.Body.Close()
+	if res.StatusCode != http.StatusOK ||
+		string(body) != "sama-host" {
+		t.Fatalf("307 sama host = %d %s", res.StatusCode, body)
+	}
+	// GET tanpa kredensial beda host persis lama diikuti.
+	res, err = client.Get(src.URL + "/get302")
+	if err != nil {
+		t.Fatalf("GET beda host: %v", err)
+	}
+	_ = res.Body.Close()
+	if res.StatusCode != http.StatusOK || dstHits.Load() != 1 {
+		t.Fatalf("GET beda host = %d hits=%d",
+			res.StatusCode, dstHits.Load())
 	}
 }

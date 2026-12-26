@@ -7,12 +7,25 @@ import {
 } from "@/services/cpe-detail.service";
 import { changeDeviceWifiSchema } from "@/validators/cpe";
 
+import { encodeGoTextPathSegment } from "@/lib/go-proxy-core";
+import { goFlag, proxyGo } from "@/lib/go-proxy";
+
 export const runtime = "nodejs";
 type Context = { params: Promise<{ id: string }> };
 
 // Ubah nama Wi-Fi (SSID) dan/atau sandinya di satu modem lewat TR-069. Izin "cpe:manage".
 // Audit mencatat modem, nomor SSID dan FIELD yang diubah, tidak pernah SSID baru maupun sandinya.
-export function POST(request: Request, context: Context) {
+export async function POST(request: Request, context: Context) {
+  // Batch 18: flag menyala = Go Jalur A; gagal = 502
+  // eksplisit tanpa fallback legacy (wifi tak ter-retry).
+  if (goFlag("cpe-wifi")) {
+    const { id } = await context.params;
+    return proxyGo(
+      request,
+      "cpe-wifi",
+      `/api/cpe/${encodeGoTextPathSegment(id)}/wifi`,
+    );
+  }
   let target = "";
   const audit = withAudit({
     action: "cpe-changed",

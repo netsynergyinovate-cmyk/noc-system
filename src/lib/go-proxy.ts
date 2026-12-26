@@ -6,6 +6,7 @@ import {
   filterGoRequestHeaders,
   filterGoResponseHeaders,
   GO_BODY_CAPS,
+  GO_BODY_DISCARD_GROUPS,
   GO_DELETE_BODY_GROUPS,
   GO_BODY_READ_TIMEOUT_MS,
   GO_PROXY_TIMEOUTS_MS,
@@ -112,6 +113,190 @@ export function goFlag(group: GoGroup): boolean {
       return goFlagEnabled(process.env.GO_ONU_REBOOT);
     case "onu-unbind":
       return goFlagEnabled(process.env.GO_ONU_UNBIND);
+    case "cpe-test":
+      return goFlagEnabled(process.env.GO_CPE_TEST);
+    case "router-discover":
+      return goFlagEnabled(process.env.GO_ROUTER_DISCOVER);
+    case "router-test":
+      return goFlagEnabled(process.env.GO_ROUTER_TEST);
+    case "router-ping":
+      return goFlagEnabled(process.env.GO_ROUTER_PING);
+    case "cpe-wifi":
+      return goFlagEnabled(process.env.GO_CPE_WIFI);
+    case "cpe-reboot":
+      return goFlagEnabled(process.env.GO_CPE_REBOOT);
+    case "onu-map":
+      return goFlagEnabled(process.env.GO_ONU_MAP);
+    case "olt-match-changes":
+      return goFlagEnabled(process.env.GO_OLT_MATCH_CHANGES);
+    case "cpe-tasks":
+      return goFlagEnabled(process.env.GO_CPE_TASKS);
+    case "olt-crud":
+      return goFlagEnabled(process.env.GO_OLT_CRUD);
+    case "ont-web-settings":
+      return goFlagEnabled(process.env.GO_ONT_WEB_SETTINGS);
+    case "cpe-secrets":
+      return goFlagEnabled(process.env.GO_CPE_SECRETS);
+    case "router-source-ip":
+      return goFlagEnabled(process.env.GO_ROUTER_SOURCE_IP);
+    case "routers-crud":
+      return goFlagEnabled(process.env.GO_ROUTERS_CRUD);
+    case "router-bootstrap":
+      return goFlagEnabled(process.env.GO_ROUTER_BOOTSTRAP);
+    case "anomalies-read":
+      return goFlagEnabled(process.env.GO_ANOMALIES_READ);
+    case "diagnostics-compare":
+      return goFlagEnabled(process.env.GO_DIAGNOSTICS_COMPARE);
+    case "anomalies-detect":
+      return goFlagEnabled(process.env.GO_ANOMALIES_DETECT);
+    case "customer-incidents":
+      return goFlagEnabled(process.env.GO_CUSTOMER_INCIDENTS);
+    case "anomalies-write":
+      return goFlagEnabled(process.env.GO_ANOMALIES_WRITE);
+    case "alerts-read":
+      return goFlagEnabled(process.env.GO_ALERTS_READ);
+    case "alerts-ticket":
+      return goFlagEnabled(process.env.GO_ALERTS_TICKET);
+    case "alerts-handle":
+      return goFlagEnabled(process.env.GO_ALERTS_HANDLE);
+    case "alerts-notify":
+      return goFlagEnabled(process.env.GO_ALERTS_NOTIFY);
+    case "billing-read":
+      return goFlagEnabled(process.env.GO_BILLING_READ);
+    case "billing-runsnet-read":
+      return goFlagEnabled(process.env.GO_BILLING_RUNSNET_READ);
+    case "billing-invoice-wa":
+      return goFlagEnabled(process.env.GO_BILLING_INVOICE_WA);
+    case "billing-runsnet-settings":
+      return goFlagEnabled(process.env.GO_BILLING_RUNSNET_SETTINGS);
+    case "billing-mismatch-read":
+      return goFlagEnabled(process.env.GO_BILLING_MISMATCH_READ);
+    case "billing-runsnet-live":
+      return goFlagEnabled(process.env.GO_BILLING_RUNSNET_LIVE);
+    case "billing-mismatch-write":
+      return goFlagEnabled(process.env.GO_BILLING_MISMATCH_WRITE);
+    case "billing-sync":
+      return goFlagEnabled(process.env.GO_BILLING_SYNC);
+    case "billing-runsnet-settings-write":
+      return goFlagEnabled(process.env.GO_BILLING_RUNSNET_SETTINGS_WRITE);
+    case "billing-test":
+      return goFlagEnabled(process.env.GO_BILLING_TEST);
+    case "billing-runsnet-settings-test":
+      return goFlagEnabled(process.env.GO_BILLING_RUNSNET_SETTINGS_TEST);
+    case "billing-runsnet-sync":
+      return goFlagEnabled(process.env.GO_BILLING_RUNSNET_SYNC);
+    case "payment-methods-read":
+      return goFlagEnabled(process.env.GO_PAYMENT_METHODS_READ);
+    case "payment-methods-write":
+      return goFlagEnabled(process.env.GO_PAYMENT_METHODS_WRITE);
+    case "kasir-customers-put":
+      return goFlagEnabled(process.env.GO_KASIR_CUSTOMERS_PUT);
+    case "kasir-sync":
+      return goFlagEnabled(process.env.GO_KASIR_SYNC);
+    case "bot-payment-proof":
+      return goFlagEnabled(process.env.GO_BOT_PAYMENT_PROOF);
+    case "bot-read-billing":
+      return goFlagEnabled(process.env.GO_BOT_READ_BILLING);
+    case "bot-read-admin":
+      return goFlagEnabled(process.env.GO_BOT_READ_ADMIN);
+    case "bot-read-queue":
+      return goFlagEnabled(process.env.GO_BOT_READ_QUEUE);
+    case "bot-read-reminder":
+      return goFlagEnabled(process.env.GO_BOT_READ_REMINDER);
+    case "bot-read-settings":
+      return goFlagEnabled(process.env.GO_BOT_READ_SETTINGS);
+    case "bot-invoice-image":
+      return goFlagEnabled(process.env.GO_BOT_INVOICE_IMAGE);
+    case "bot-write-sessions":
+      return goFlagEnabled(process.env.GO_BOT_WRITE_SESSIONS);
+    case "bot-write-phones":
+      return goFlagEnabled(process.env.GO_BOT_WRITE_PHONES);
+    case "bot-write-settings":
+      return goFlagEnabled(process.env.GO_BOT_WRITE_SETTINGS);
+    case "bot-write-query":
+      return goFlagEnabled(process.env.GO_BOT_WRITE_QUERY);
+    case "bot-write-notices":
+      return goFlagEnabled(process.env.GO_BOT_WRITE_NOTICES);
+    case "bot-write-outbox":
+      return goFlagEnabled(process.env.GO_BOT_WRITE_OUTBOX);
+    case "whatsapp-read":
+      return goFlagEnabled(process.env.GO_WHATSAPP_READ);
+    case "whatsapp-recipients":
+      return goFlagEnabled(process.env.GO_WHATSAPP_RECIPIENTS);
+    case "v1-wa-read":
+      return goFlagEnabled(process.env.GO_V1_WA_READ);
+    case "v1-wa-send":
+      return goFlagEnabled(process.env.GO_V1_WA_SEND);
+    case "whatsapp-send":
+      return goFlagEnabled(process.env.GO_WHATSAPP_SEND);
+    case "whatsapp-retry":
+      return goFlagEnabled(process.env.GO_WHATSAPP_RETRY);
+    case "bot-inbound":
+      return goFlagEnabled(process.env.GO_BOT_INBOUND);
+    case "onboarding-read":
+      return goFlagEnabled(process.env.GO_ONBOARDING_READ);
+    case "onboarding-write":
+      return goFlagEnabled(process.env.GO_ONBOARDING_WRITE);
+    case "onboarding-mikrotik":
+      return goFlagEnabled(process.env.GO_ONBOARDING_MIKROTIK);
+    case "settings-read":
+      return goFlagEnabled(process.env.GO_SETTINGS_READ);
+    case "realtime-ticket":
+      return goFlagEnabled(process.env.GO_REALTIME_TICKET);
+    case "api-keys-read":
+      return goFlagEnabled(process.env.GO_API_KEYS_READ);
+    case "settings-write":
+      return goFlagEnabled(process.env.GO_SETTINGS_WRITE);
+    case "api-keys-write":
+      return goFlagEnabled(process.env.GO_API_KEYS_WRITE);
+    case "migrations-status":
+      return goFlagEnabled(process.env.GO_MIGRATIONS_STATUS);
+    case "migrations-read":
+      return goFlagEnabled(process.env.GO_MIGRATIONS_READ);
+    case "migrations-version-read":
+      return goFlagEnabled(process.env.GO_MIGRATIONS_VERSION_READ);
+    case "migrations-verify":
+      return goFlagEnabled(process.env.GO_MIGRATIONS_VERIFY);
+    case "migrations-version-apply":
+      return goFlagEnabled(process.env.GO_MIGRATIONS_VERSION_APPLY);
+    case "migrations-run":
+      return goFlagEnabled(process.env.GO_MIGRATIONS_RUN);
+    case "transfer-read":
+      return goFlagEnabled(process.env.GO_TRANSFER_READ);
+    case "transfer-run":
+      return goFlagEnabled(process.env.GO_TRANSFER_RUN);
+    case "sheets-agent":
+      return goFlagEnabled(process.env.GO_SHEETS_AGENT);
+    case "deploy-read-public":
+      return goFlagEnabled(process.env.GO_DEPLOY_READ_PUBLIC);
+    case "deploy-read-session":
+      return goFlagEnabled(process.env.GO_DEPLOY_READ_SESSION);
+    case "deploy-read-manage":
+      return goFlagEnabled(process.env.GO_DEPLOY_READ_MANAGE);
+    case "deploy-monitor":
+      return goFlagEnabled(process.env.GO_DEPLOY_MONITOR);
+    case "deploy-access-info":
+      return goFlagEnabled(process.env.GO_DEPLOY_ACCESS_INFO);
+    case "deploy-write-session":
+      return goFlagEnabled(process.env.GO_DEPLOY_WRITE_SESSION);
+    case "deploy-markers-write":
+      return goFlagEnabled(process.env.GO_DEPLOY_MARKERS_WRITE);
+    case "deploy-config-write":
+      return goFlagEnabled(process.env.GO_DEPLOY_CONFIG_WRITE);
+    case "deploy-history-write":
+      return goFlagEnabled(process.env.GO_DEPLOY_HISTORY_WRITE);
+    case "deploy-ssh-credentials-write":
+      return goFlagEnabled(process.env.GO_DEPLOY_SSH_CREDENTIALS_WRITE);
+    case "deploy-ssh-probe":
+      return goFlagEnabled(process.env.GO_DEPLOY_SSH_PROBE);
+    case "deploy-ssh-exec":
+      return goFlagEnabled(process.env.GO_DEPLOY_SSH_EXEC);
+    case "deploy-rollback":
+      return goFlagEnabled(process.env.GO_DEPLOY_ROLLBACK);
+    case "deploy-execute":
+      return goFlagEnabled(process.env.GO_DEPLOY_EXECUTE);
+    case "health":
+      return goFlagEnabled(process.env.GO_HEALTH);
     case "map-read":
       return goFlagEnabled(process.env.GO_MAP_READ);
     case "peta-read":
@@ -231,15 +416,30 @@ function backendUnreachable(
     group === "tr069-provision" ||
     group === "olt-sync-names-write" ||
     group === "onu-reboot" ||
-    group === "onu-unbind"
+    group === "onu-unbind" ||
+    group === "cpe-test" ||
+    group === "router-discover" ||
+    group === "router-test" ||
+    group === "router-ping" ||
+    group === "cpe-wifi" ||
+    group === "cpe-reboot" ||
+    group === "onu-map" ||
+    group === "olt-match-changes" ||
+    group === "cpe-tasks" ||
+    group === "olt-crud" ||
+    group === "ont-web-settings" ||
+    group === "cpe-secrets" ||
+    group === "router-source-ip" ||
+    group === "routers-crud" ||
+    group === "router-bootstrap"
   ) {
-    // Batch 16+17: segmen {id} perangkat/CPE diredaksi
-    // (PII); literal resources/critical-optics/stale/
-    // config/tasks/discover-port/test tetap informatif,
-    // query tidak pernah dilog.
+    // Batch 16+17+18: segmen {id} perangkat/CPE diredaksi
+    // (PII); literal resources/discover/test/critical-
+    // optics/stale/config/tasks/discover-port tetap
+    // informatif, query tidak pernah dilog.
     logPath = path
       .replace(
-        /^\/api\/routers\/(?!resources(?:\/|$))[^/]+/,
+        /^\/api\/routers\/(?!resources(?:\/|$)|discover(?:\/|$)|test(?:\/|$)|source-ip(?:\/|$)|bootstrap(?:\/|$))[^/]+/,
         "/api/routers/{id}",
       )
       .replace(
@@ -252,9 +452,91 @@ function backendUnreachable(
       )
       .replace(/^\/api\/onus\/(?!stale(?:\/|$))[^/]+/, "/api/onus/{id}")
       .replace(
-        /^\/api\/cpe\/(?!config(?:\/|$)|tasks(?:\/|$))[^/]+/,
+        /^\/api\/cpe\/(?!config(?:\/|$)|tasks(?:\/|$)|test(?:\/|$))[^/]+/,
         "/api/cpe/{id}",
       );
+  } else if (
+    group === "anomalies-read" ||
+    group === "anomalies-write" ||
+    group === "anomalies-detect" ||
+    group === "customer-incidents" ||
+    group === "diagnostics-compare"
+  ) {
+    // Batch 22: segmen {id} anomali diredaksi; literal
+    // detect/customer-incidents/diagnostics tetap.
+    logPath = path.replace(
+      /^\/api\/anomalies\/(?!detect(?:\/|$)|customer-incidents(?:\/|$)|diagnostics(?:\/|$))[^/]+/,
+      "/api/anomalies/{id}",
+    );
+  } else if (
+    group === "alerts-read" ||
+    group === "alerts-ticket" ||
+    group === "alerts-handle" ||
+    group === "alerts-notify"
+  ) {
+    // Batch 23: segmen {id} alert diredaksi; literal
+    // whatsapp/resend tetap informatif.
+    logPath = path.replace(
+      /^\/api\/alerts\/(?!whatsapp\/resend(?:\/|$))[^/]+/,
+      "/api/alerts/{id}",
+    );
+  } else if (group === "payment-methods-write") {
+    // Batch 26: segmen {id} metode bayar diredaksi.
+    logPath = path.replace(
+      /^\/api\/payment-methods\/[^/]+/,
+      "/api/payment-methods/{id}",
+    );
+  } else if (
+    group === "bot-read-reminder" ||
+    group === "bot-invoice-image"
+  ) {
+    // Batch 28: segmen {code} pelanggan/invoice
+    // diredaksi; query tidak pernah dilog.
+    logPath = path
+      .replace(
+        /^\/api\/bot\/customers\/[^/]+/,
+        "/api/bot/customers/{code}",
+      )
+      .replace(
+        /^\/api\/bot\/invoices\/(?!notices(?:\/|$))[^/]+/,
+        "/api/bot/invoices/{code}",
+      );
+  } else if (
+    group === "whatsapp-recipients" ||
+    group === "v1-wa-read"
+  ) {
+    // Batch 30: segmen {id} recipients/inbox/messages
+    // diredaksi; literal logs/retry/inbox/messages
+    // tetap informatif, query tidak pernah dilog.
+    logPath = path
+      .replace(
+        /^\/api\/whatsapp\/recipients\/[^/]+/,
+        "/api/whatsapp/recipients/{id}",
+      )
+      .replace(
+        /^\/api\/v1\/wa\/inbox\/[^/]+\/media/,
+        "/api/v1/wa/inbox/{id}/media",
+      )
+      .replace(
+        /^\/api\/v1\/wa\/messages\/[^/]+/,
+        "/api/v1/wa/messages/{id}",
+      );
+  } else if (group === "api-keys-write") {
+    // Batch 33: segmen {id} api-key diredaksi log.
+    logPath = path.replace(
+      /^\/api\/api-keys\/[^/]+/,
+      "/api/api-keys/{id}",
+    );
+  } else if (
+    group === "billing-mismatch-read" ||
+    group === "billing-mismatch-write"
+  ) {
+    // Batch 24+25: segmen {key} mismatch bisa mengkode
+    // pelanggan/invoice; diredaksi, query tidak dilog.
+    logPath = path.replace(
+      /^\/api\/billing\/mismatches\/[^/]+/,
+      "/api/billing/mismatches/{key}",
+    );
   }
   console.error(goProxyFailureLogLine(group, logPath, failure));
   return Response.json(goBackendUnreachableBody(), {
@@ -267,6 +549,15 @@ export async function proxyGo(
   request: Request,
   group: GoGroup,
   path: string,
+  // Batch 23 handle: endpoint tanpa-body di grup campuran
+  // (create berbody satu flag) membuang body persis legacy
+  // tanpa cap, pola GO_BODY_DISCARD_GROUPS per-endpoint.
+  // Batch 37 discardBodyCap (execute/dry-run, P2-3
+  // Galang): body tetap dibuang, tetapi dibaca
+  // ber-cap grup dulu (413 lewat cap, 502 galat
+  // baca) supaya unggahan tidak ditahan tanpa batas
+  // di lapisan Next.
+  opts?: { discardBody?: boolean; discardBodyCap?: boolean; forwardHost?: boolean; forwardDeployHost?: boolean; forwardMonitorToken?: boolean },
 ): Promise<Response> {
   if (!env.BACKEND_INTERNAL_URL) {
     return backendUnreachable(group, path, "konfigurasi");
@@ -276,10 +567,12 @@ export async function proxyGo(
   // (fetch GET berbody melempar).
   let body: Uint8Array<ArrayBuffer> | undefined;
   if (
-    request.method === "POST" ||
-    request.method === "PATCH" ||
-    request.method === "PUT" ||
-    (request.method === "DELETE" && GO_DELETE_BODY_GROUPS.has(group))
+    (!opts?.discardBody || opts?.discardBodyCap) &&
+    !GO_BODY_DISCARD_GROUPS.has(group) &&
+    (request.method === "POST" ||
+      request.method === "PATCH" ||
+      request.method === "PUT" ||
+      (request.method === "DELETE" && GO_DELETE_BODY_GROUPS.has(group)))
   ) {
     const payloadTooLarge = () =>
       Response.json(goPayloadTooLargeBody(group), {
@@ -304,13 +597,46 @@ export async function proxyGo(
     ).catch(() => undefined);
     if (read === undefined) return backendUnreachable(group, path, "body");
     if (read === null) return payloadTooLarge();
-    if (read.byteLength > 0) body = read;
+    if (!opts?.discardBodyCap && read.byteLength > 0) body = read;
+  }
+  const requestHeaders = filterGoRequestHeaders(request.headers);
+  if (opts?.forwardDeployHost) {
+    // Batch 36 gerbang loopback kelas A: legacy
+    // membaca x-forwarded-host lebih dulu baru
+    // host. Keduanya diteruskan lewat header yang
+    // SELALU ditimpa/dihapus proxy ini (nilai
+    // klien x-go-* tidak pernah lolos apa adanya);
+    // pemanggil langsung port backend tetap bisa
+    // memalsukan (Q3, bukti port terbatas wajib).
+    delete requestHeaders["x-go-forwarded-host"];
+    delete requestHeaders["x-go-original-host"];
+    const forwarded = request.headers.get("x-forwarded-host");
+    if (forwarded) requestHeaders["x-go-forwarded-host"] = forwarded;
+    const host = request.headers.get("host");
+    if (host) requestHeaders["x-go-original-host"] = host;
+  }
+  if (opts?.forwardMonitorToken) {
+    // Batch 36 monitor-token: diteruskan sadar
+    // hanya grup deploy-monitor, selalu ditimpa
+    // dari header asli (absen = dihapus). Token
+    // tidak pernah masuk log proxy (path konstanta).
+    delete requestHeaders["x-monitor-token"];
+    const monitor = request.headers.get("x-monitor-token");
+    if (monitor) requestHeaders["x-monitor-token"] = monitor;
+  }
+  if (opts?.forwardHost) {
+    // Batch 33 mode: fetch menimpa header Host ke alamat
+    // backend internal, jadi host asli browser diteruskan
+    // lewat header yang SELALU ditimpa proxy ini (nilai
+    // dari klien tidak pernah lolos apa adanya).
+    const host = request.headers.get("host");
+    if (host) requestHeaders["x-go-original-host"] = host;
   }
   let res: Response;
   try {
     res = await fetch(buildGoUrl(env.BACKEND_INTERNAL_URL, path, request.url), {
       method: request.method,
-      headers: filterGoRequestHeaders(request.headers),
+      headers: requestHeaders,
       body,
       cache: "no-store",
       // Path konstanta yang benar tidak pernah me-redirect; 3xx berarti
@@ -342,4 +668,119 @@ export async function proxyGo(
     return backendUnreachable(group, path, "body");
   }
   return new Response(responseBody, { status: res.status, headers });
+}
+
+// Proxy streaming NDJSON khusus billing-runsnet-sync:
+// proxyGo mem-buffer respons utuh, baris tahap sync
+// tidak akan mengalir. Di sini body Go diteruskan apa
+// adanya tanpa buffering; 502 eksplisit hanya sebelum
+// header/byte pertama (fetch gagal/redirect/konfigurasi),
+// tanpa fallback ke legacy dan tanpa retry (sync dobel).
+// Putus di tengah stream = stream terpotong persis
+// legacy; sync Go tetap diteruskan + tercatat, hasil
+// akhir dibaca dari Riwayat Sinkron. Body permintaan
+// dibuang persis legacy (grup discard).
+export async function proxyGoStream(
+  request: Request,
+  group: GoGroup,
+  path: string,
+): Promise<Response> {
+  if (!env.BACKEND_INTERNAL_URL) {
+    return backendUnreachable(group, path, "konfigurasi");
+  }
+  let res: Response;
+  try {
+    res = await fetch(buildGoUrl(env.BACKEND_INTERNAL_URL, path, request.url), {
+      method: request.method,
+      headers: filterGoRequestHeaders(request.headers),
+      cache: "no-store",
+      redirect: "manual",
+      signal: AbortSignal.timeout(GO_PROXY_TIMEOUTS_MS[group]),
+    });
+  } catch (err) {
+    const kelas =
+      err instanceof Error && err.name === "TimeoutError" ? "timeout" : "fetch";
+    return backendUnreachable(group, path, kelas);
+  }
+  if (res.status >= 300 && res.status < 400) {
+    return backendUnreachable(group, path, res.status);
+  }
+  const headers = filterGoResponseHeaders(res.headers);
+  if (request.method === "HEAD" || res.status === 204 || res.status === 304) {
+    return new Response(null, { status: res.status, headers });
+  }
+  return new Response(res.body, { status: res.status, headers });
+}
+
+// Proxy streaming SSE berbody Batch 35 sheets-agent:
+// proxyGo mem-buffer respons utuh (trace/ping tidak
+// mengalir) dan proxyGoStream membuang body. Varian
+// ini meneruskan body ber-cap persis proxyGo lalu
+// mengalirkan respons Go per frame tanpa buffering;
+// 502 eksplisit hanya sebelum byte pertama (fetch
+// gagal/redirect/konfigurasi/body), tanpa fallback
+// ke legacy dan tanpa retry (tulisan sheet dobel).
+// Putus di tengah stream = SSE terpotong tanpa
+// event error; agent Go tetap menyelesaikan efek
+// persis legacy (Q5). Status sah Go termasuk 400/
+// 413/500 diteruskan apa adanya.
+export async function proxyGoStreamWithBody(
+  request: Request,
+  group: GoGroup,
+  path: string,
+): Promise<Response> {
+  if (!env.BACKEND_INTERNAL_URL) {
+    return backendUnreachable(group, path, "konfigurasi");
+  }
+  let body: Uint8Array<ArrayBuffer> | undefined;
+  if (
+    request.method === "POST" ||
+    request.method === "PATCH" ||
+    request.method === "PUT"
+  ) {
+    const payloadTooLarge = () =>
+      Response.json(goPayloadTooLargeBody(group), {
+        status: 413,
+        headers: { "Cache-Control": "private, no-store" },
+      });
+    if (
+      contentLengthExceedsCap(
+        request.headers.get("content-length"),
+        GO_BODY_CAPS[group],
+      )
+    ) {
+      return payloadTooLarge();
+    }
+    const read = await readBodyCapped(
+      request.body,
+      GO_BODY_CAPS[group],
+      GO_BODY_READ_TIMEOUT_MS,
+    ).catch(() => undefined);
+    if (read === undefined) return backendUnreachable(group, path, "body");
+    if (read === null) return payloadTooLarge();
+    if (read.byteLength > 0) body = read;
+  }
+  let res: Response;
+  try {
+    res = await fetch(buildGoUrl(env.BACKEND_INTERNAL_URL, path, request.url), {
+      method: request.method,
+      headers: filterGoRequestHeaders(request.headers),
+      body,
+      cache: "no-store",
+      redirect: "manual",
+      signal: AbortSignal.timeout(GO_PROXY_TIMEOUTS_MS[group]),
+    });
+  } catch (err) {
+    const kelas =
+      err instanceof Error && err.name === "TimeoutError" ? "timeout" : "fetch";
+    return backendUnreachable(group, path, kelas);
+  }
+  if (res.status >= 300 && res.status < 400) {
+    return backendUnreachable(group, path, res.status);
+  }
+  const headers = filterGoResponseHeaders(res.headers);
+  if (request.method === "HEAD" || res.status === 204 || res.status === 304) {
+    return new Response(null, { status: res.status, headers });
+  }
+  return new Response(res.body, { status: res.status, headers });
 }

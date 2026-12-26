@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -254,6 +255,196 @@ type Options struct {
 	// OltBind/OntWeb + transport probe nyata.
 	OltActionMachine OltActionMachine
 	OltProber        *oltProber
+	// RouterCpeActions melayani aksi/probe routers + CPE 7
+	// endpoint POST (Batch 18). Kosong berarti rute tidak
+	// terdaftar; 6 flag Next GO_CPE_TEST/GO_ROUTER_DISCOVER/
+	// GO_ROUTER_TEST/GO_ROUTER_PING/GO_CPE_WIFI/GO_CPE_REBOOT
+	// bawaan mati yang menentukan. Routers/RouterPreflight
+	// existing dipakai in-process; env GenieACS dari
+	// NetworkReadEnv per permintaan.
+	RouterCpeActions RouterCpeActionsStore
+	// Fake tes Batch 18; kosong = cpe.Client nyata, probe
+	// REST nyata, /proc nyata.
+	RouterCpeGenieClient func(cfg genieConfig, timeoutMs int) genieNbi
+	// Batch20 melayani CRUD OLT/ONU/CPE/ONT + secrets 11
+	// endpoint. Kosong berarti rute tidak terdaftar; 6 flag
+	// Next GO_ONU_MAP/GO_OLT_MATCH_CHANGES/GO_CPE_TASKS/
+	// GO_OLT_CRUD/GO_ONT_WEB_SETTINGS/GO_CPE_SECRETS bawaan
+	// mati yang menentukan. Env kunci dibaca per permintaan
+	// dari NetworkReadEnv (DEVICE_SECRET/ROUTER_SECRET_KEY).
+	Batch20 Batch20Store
+	// Fake tes Batch 20; kosong = transport nyata.
+	Batch20GenieClient func(cfg genieConfig, timeoutMs int) genieNbi
+	Batch20TelnetLogin func(ctx context.Context, host, username, password string) telnetLoginResult
+	Batch20OltHTTPTest func(ctx context.Context, host string, port int, tls bool, username, password string) oltHTTP20Result
+	Batch20RawNBI      func(ctx context.Context, nbiURL, deviceID string, taskName, parameterValues any) (int, any, error)
+	// Batch21 melayani CRUD routers + source-ip + bootstrap
+	// 7 endpoint. Kosong berarti rute tidak terdaftar; 3 flag
+	// Next GO_ROUTER_SOURCE_IP/GO_ROUTERS_CRUD/
+	// GO_ROUTER_BOOTSTRAP bawaan mati yang menentukan.
+	// Kunci jalur A dibaca handler dari NetworkReadEnv
+	// (DEVICE_SECRET saja); preflight in-process.
+	Batch21 Batch21Store
+	// Fake tes Batch 21; kosong = transport nyata.
+	Batch21Preflight   func(ctx context.Context, in routerproxy.PreflightInput) routerproxy.PreflightResult
+	Batch21Lookup      func(ctx context.Context, host string) ([]net.IP, error)
+	Batch21Dial        func(ctx context.Context, ip net.IP, port int) (net.Conn, error)
+	Batch21PublicIP    func(ctx context.Context) *string
+	Batch21InContainer *bool
+	Batch21SourceUDP   func(ctx context.Context, host string, port int) *string
+	// Batch22 melayani anomalies inti 9 endpoint. Kosong
+	// berarti rute tidak terdaftar; 5 flag Next
+	// GO_ANOMALIES_READ/GO_DIAGNOSTICS_COMPARE/
+	// GO_ANOMALIES_DETECT/GO_CUSTOMER_INCIDENTS/
+	// GO_ANOMALIES_WRITE bawaan mati yang menentukan.
+	// Compare juga butuh Diagnostics existing terisi.
+	Batch22 Batch22Store
+	// Batch23 melayani alerts + tickets 9 endpoint. Kosong
+	// berarti rute tidak terdaftar; 4 flag Next
+	// GO_ALERTS_READ/GO_ALERTS_TICKET/GO_ALERTS_HANDLE/
+	// GO_ALERTS_NOTIFY bawaan mati yang menentukan.
+	// WHATSAPP_API_KEY/DASHBOARD_DATA dibaca handler dari
+	// NetworkReadEnv per permintaan; diagnosa tiket memakai
+	// Diagnostics existing in-process.
+	Batch23 Batch23Store
+	// Fake tes Batch 23; kosong = gateway fonnte nyata
+	// (simulasi legacy bila WHATSAPP_API_KEY kosong).
+	Batch23WASender func(ctx context.Context, apiKey, target, message string) WASendResult23
+	// Batch24 melayani billing baca 9 GET. Kosong berarti
+	// rute tidak terdaftar; 6 flag Next GO_BILLING_READ/
+	// GO_BILLING_RUNSNET_READ/GO_BILLING_INVOICE_WA/
+	// GO_BILLING_RUNSNET_SETTINGS/GO_BILLING_MISMATCH_READ/
+	// GO_BILLING_RUNSNET_LIVE bawaan mati yang menentukan.
+	// Overview/history memakai Billing/BillingNextRun
+	// existing (Reader+scheduler) bila terisi.
+	Batch24 Batch24Store
+	// Batch25 melayani billing mutasi 11 endpoint. Kosong
+	// berarti rute tidak terdaftar; 6 flag Next
+	// GO_BILLING_MISMATCH_WRITE/GO_BILLING_SYNC/
+	// GO_BILLING_RUNSNET_SETTINGS_WRITE/GO_BILLING_TEST/
+	// GO_BILLING_RUNSNET_SETTINGS_TEST/
+	// GO_BILLING_RUNSNET_SYNC bawaan mati yang menentukan.
+	// Store wajib membungkus Batch24Store yang sama (Map
+	// mismatch bersama); billing/sync memakai
+	// BillingTrigger existing, billing/test DeviceProber
+	// existing, env BILLING_*/DASHBOARD_DATA dari
+	// NetworkReadEnv per permintaan.
+	Batch25 Batch25Store
+	// Batch26 melayani payment 6 endpoint. Kosong
+	// berarti rute tidak terdaftar; 5 flag Next
+	// GO_PAYMENT_METHODS_READ/GO_PAYMENT_METHODS_WRITE/
+	// GO_KASIR_CUSTOMERS_PUT/GO_KASIR_SYNC/
+	// GO_BOT_PAYMENT_PROOF bawaan mati yang menentukan.
+	// Store membungkus Batch25Store yang sama; env Kasir/
+	// brand/verify dibaca store per panggilan dari env
+	// proses backend (Q6/Q7 blocker flag).
+	Batch26 Batch26Store
+	// Batch27 shadow bot internal (0 endpoint publik):
+	// rute POST /internal/bot/shadow hanya terdaftar
+	// bila Batch27ShadowEnabled (backend GO_BOT_SHADOW
+	// literal "1") + store + guard terisi; flag mati =
+	// rute absen 404. GO_BOT_DEDUPE app-saja, backend
+	// tidak membacanya.
+	Batch27              Batch27ShadowStore
+	Batch27ShadowEnabled bool
+	// Batch28 melayani bot baca/admin 14 GET. Kosong
+	// berarti rute tidak terdaftar; 6 flag Next
+	// GO_BOT_READ_BILLING/GO_BOT_READ_ADMIN/
+	// GO_BOT_READ_QUEUE/GO_BOT_READ_REMINDER/
+	// GO_BOT_READ_SETTINGS/GO_BOT_INVOICE_IMAGE bawaan
+	// mati literal "1" app-saja yang menentukan.
+	// Store membungkus Batch26Store yang sama; env
+	// brand/verify/secret proses backend (Q2/Q7).
+	Batch28 Batch28Store
+	// Batch29 melayani bot mutasi non-inbound 11
+	// endpoint. Kosong berarti rute tidak terdaftar;
+	// 6 flag Next GO_BOT_WRITE_SESSIONS/PHONES/
+	// SETTINGS/QUERY/NOTICES/OUTBOX bawaan mati
+	// literal "1" app-saja yang menentukan. Store
+	// membungkus Batch28Store yang sama; env secret/
+	// brand/verify proses backend (Q8 receipts).
+	Batch29 Batch29Store
+	// Batch30 melayani WhatsApp + v1/wa 12 endpoint.
+	// Kosong berarti rute tidak terdaftar; 6 flag Next
+	// GO_WHATSAPP_READ/GO_WHATSAPP_RECIPIENTS/
+	// GO_V1_WA_READ/GO_V1_WA_SEND/GO_WHATSAPP_SEND/
+	// GO_WHATSAPP_RETRY bawaan mati literal "1"
+	// app-saja yang menentukan (send+logs POST satu
+	// grup, retry terakhir). Store membungkus
+	// Batch29Store yang sama; WHATSAPP_API_KEY dibaca
+	// handler dari NetworkReadEnv per permintaan
+	// (mock suntik Batch23WASender yang sama), env
+	// secret/brand/verify/RunsNet proses backend
+	// wajib sama app sebelum flag kirim/v1 (Q5/Q6).
+	Batch30 Batch30Store
+	// Batch31 melayani bot inbound cutover 1 endpoint
+	// POST /api/bot/inbound. Kosong berarti rute tidak
+	// terdaftar; flag Next GO_BOT_INBOUND bawaan mati
+	// literal "1" app-saja yang menentukan, paling
+	// akhir sesudah shadow + dedupe. Store membungkus
+	// Batch30Store yang sama; env GenieACS/Kasir/
+	// brand/BOT_PACKAGE_INFO/RunsNet proses backend
+	// wajib sama app sebelum flag (Q9).
+	Batch31 Batch31Store
+	// Batch32 melayani onboarding 10 endpoint-method.
+	// Kosong berarti rute tidak terdaftar; 3 flag Next
+	// GO_ONBOARDING_READ/WRITE/MIKROTIK bawaan mati
+	// literal "1" app-saja yang menentukan (mikrotik
+	// probe terakhir). Env mode-live/integrasi/mikrotik
+	// proses backend wajib sama efektif app sebelum
+	// flag (Q9); kredensial probe hanya transit.
+	Batch32 Batch32Store
+	// Batch32Preflight suntik tes probe onboarding;
+	// kosong = Batch21Preflight/preflighter existing.
+	Batch32Preflight func(ctx context.Context, in routerproxy.PreflightInput) routerproxy.PreflightResult
+	// Batch33 melayani settings/api-keys/realtime-ticket
+	// 9 endpoint-method. Kosong berarti rute tidak
+	// terdaftar; 5 flag Next GO_SETTINGS_READ/
+	// GO_REALTIME_TICKET/GO_API_KEYS_READ/
+	// GO_SETTINGS_WRITE/GO_API_KEYS_WRITE bawaan mati
+	// literal "1" app-saja yang menentukan (api-keys
+	// write terakhir). Batch33Tokens nil =
+	// REALTIME_TOKEN_SECRET absen, tiket 503 persis
+	// legacy; BACKEND_URL/BETTER_AUTH_URL dibaca dari
+	// NetworkReadEnv per permintaan, nilai efektif
+	// wajib sama app sebelum flag (Q6).
+	Batch33       Batch33Store
+	Batch33Tokens *auth.Tokens
+	// Batch34 melayani migrations 7 endpoint-method.
+	// Kosong berarti rute tidak terdaftar; 6 flag Next
+	// GO_MIGRATIONS_STATUS/READ/VERSION_READ/VERIFY/
+	// VERSION_APPLY/RUN bawaan mati literal "1"
+	// app-saja yang menentukan (run terakhir).
+	// APP_VERSION/NEXT_PUBLIC_APP_VERSION dibaca dari
+	// NetworkReadEnv per permintaan, nilai efektif
+	// wajib sama app sebelum flag (Q8); katalog SQL
+	// embed salinan byte-identik drizzle/ atau folder
+	// DRIZZLE_MIGRATIONS_DIR store.
+	Batch34 Batch34Store
+	// Batch35 melayani transfer + sheets-agent 5
+	// endpoint-method. Kosong berarti rute tidak
+	// terdaftar; 3 flag Next GO_TRANSFER_READ/
+	// GO_TRANSFER_RUN/GO_SHEETS_AGENT bawaan mati
+	// literal "1" app-saja yang menentukan
+	// (sheets-agent tanpa auth terakhir, Q2).
+	// Env transfer/sheets proses backend wajib
+	// sama efektif app sebelum flag (Q6), secret
+	// tidak disalin.
+	Batch35 Batch35Store
+	// Batch36 deploy baca + OPTIONS 18 endpoint;
+	// 5 flag GO_DEPLOY_* app-saja literal "1"
+	// (access-info terakhir Q4), guard 5 kelas
+	// persis legacy bukan hanya developer.
+	Batch36 Batch36Store
+	// Batch37 deploy mutasi/SSH/execute/rollback 15
+	// endpoint; 9 flag GO_DEPLOY_* app-saja literal
+	// "1" (execute terakhir), guard 3 kelas persis
+	// legacy, audit nol 15/15. Store yang sama
+	// dengan Batch36 (in-memory/single-flight era
+	// Go konsisten).
+	Batch37                Batch37Store
+	RouterCpeDiscoverProbe func(ctx context.Context, ip string, port int, tls bool) *restProbe
+	RouterCpeReadProc      func(path string) ([]byte, error)
 	// NetworkReadEnv sumber env CPE/config; kosong =
 	// os.Getenv. Nilai env tidak dicatat di log.
 	NetworkReadEnv func(string) string
@@ -287,6 +478,10 @@ type errorResponse struct {
 func NewHandler(opts Options) http.Handler {
 	started := time.Now()
 	mux := http.NewServeMux()
+
+	// Batch 38: /api/health tanpa syarat persis /healthz
+	// (tanpa store/guard/Options), paritas legacy Next.
+	mux.HandleFunc("/api/health", handleHealthBatch38)
 
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
@@ -542,6 +737,134 @@ func NewHandler(opts Options) http.Handler {
 			opts.Logger.Warn("rute olt-actions Batch 17 tidak didaftarkan: guard kosong")
 		}
 	}
+	if opts.RouterCpeActions != nil {
+		if opts.Guard != nil {
+			registerRouterCpeActions(mux, opts)
+		} else if opts.Logger != nil {
+			opts.Logger.Warn("rute router-cpe-actions Batch 18 tidak didaftarkan: guard kosong")
+		}
+	}
+	if opts.Batch20 != nil {
+		if opts.Guard != nil {
+			registerBatch20(mux, opts)
+		} else if opts.Logger != nil {
+			opts.Logger.Warn("rute batch20 tidak didaftarkan: guard kosong")
+		}
+	}
+	if opts.Batch22 != nil {
+		if opts.Guard != nil {
+			registerBatch22(mux, opts)
+		} else if opts.Logger != nil {
+			opts.Logger.Warn("rute batch22 tidak didaftarkan: guard kosong")
+		}
+	}
+	if opts.Batch23 != nil {
+		if opts.Guard != nil {
+			registerBatch23(mux, opts)
+		} else if opts.Logger != nil {
+			opts.Logger.Warn("rute batch23 tidak didaftarkan: guard kosong")
+		}
+	}
+	batch25Registered := opts.Batch25 != nil && opts.Guard != nil
+	if opts.Batch24 != nil {
+		if opts.Guard != nil {
+			registerBatch24(mux, opts, batch25Registered)
+		} else if opts.Logger != nil {
+			opts.Logger.Warn("rute batch24 tidak didaftarkan: guard kosong")
+		}
+	}
+	if opts.Batch25 != nil {
+		if opts.Guard != nil {
+			registerBatch25(mux, opts)
+		} else if opts.Logger != nil {
+			opts.Logger.Warn("rute batch25 tidak didaftarkan: guard kosong")
+		}
+	}
+	if opts.Batch26 != nil {
+		if opts.Guard != nil {
+			registerBatch26(mux, opts)
+		} else if opts.Logger != nil {
+			opts.Logger.Warn("rute batch26 tidak didaftarkan: guard kosong")
+		}
+	}
+	if opts.Batch27ShadowEnabled {
+		if opts.Batch27 != nil && opts.Guard != nil {
+			registerBatch27(mux, opts)
+		} else if opts.Logger != nil {
+			opts.Logger.Warn("rute shadow batch27 tidak didaftarkan: store/guard kosong")
+		}
+	}
+	if opts.Batch28 != nil {
+		if opts.Guard != nil {
+			registerBatch28(mux, opts)
+		} else if opts.Logger != nil {
+			opts.Logger.Warn("rute batch28 tidak didaftarkan: guard kosong")
+		}
+	}
+	if opts.Batch29 != nil {
+		if opts.Guard != nil {
+			registerBatch29(mux, opts)
+		} else if opts.Logger != nil {
+			opts.Logger.Warn("rute batch29 tidak didaftarkan: guard kosong")
+		}
+	}
+	if opts.Batch30 != nil {
+		if opts.Guard != nil {
+			registerBatch30(mux, opts)
+		} else if opts.Logger != nil {
+			opts.Logger.Warn("rute batch30 tidak didaftarkan: guard kosong")
+		}
+	}
+	if opts.Batch31 != nil {
+		if opts.Guard != nil {
+			registerBatch31(mux, opts)
+		} else if opts.Logger != nil {
+			opts.Logger.Warn("rute batch31 tidak didaftarkan: guard kosong")
+		}
+	}
+	if opts.Batch32 != nil {
+		if opts.Guard != nil {
+			registerBatch32(mux, opts)
+		} else if opts.Logger != nil {
+			opts.Logger.Warn("rute batch32 tidak didaftarkan: guard kosong")
+		}
+	}
+	if opts.Batch33 != nil {
+		if opts.Guard != nil {
+			registerBatch33(mux, opts)
+		} else if opts.Logger != nil {
+			opts.Logger.Warn("rute batch33 tidak didaftarkan: guard kosong")
+		}
+	}
+	if opts.Batch34 != nil {
+		if opts.Guard != nil {
+			registerBatch34(mux, opts)
+		} else if opts.Logger != nil {
+			opts.Logger.Warn("rute batch34 tidak didaftarkan: guard kosong")
+		}
+	}
+	if opts.Batch35 != nil {
+		if opts.Guard != nil {
+			registerBatch35(mux, opts)
+		} else if opts.Logger != nil {
+			opts.Logger.Warn("rute batch35 tidak didaftarkan: guard kosong")
+		}
+	}
+	if opts.Batch36 != nil {
+		if opts.Guard != nil {
+			registerBatch36(mux, opts)
+		} else if opts.Logger != nil {
+			opts.Logger.Warn("rute batch36 tidak didaftarkan: store/guard kosong")
+		}
+	}
+	if opts.Batch37 != nil {
+		if opts.Guard != nil {
+			registerBatch37(mux, opts)
+		} else if opts.Logger != nil {
+			opts.Logger.Warn("rute batch37 tidak didaftarkan: store/guard kosong")
+		}
+	}
+
 	if opts.ConfigStatus {
 		if opts.Guard != nil {
 			registerConfigStatus(mux, opts)

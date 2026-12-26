@@ -1,3 +1,4 @@
+import { goFlag, proxyGo } from "@/lib/go-proxy";
 import { withApiSession } from "@/lib/api";
 import {
   getRealOptionalIntegrationsOverview,
@@ -8,6 +9,8 @@ import type { OptionalIntegrationStatus } from "@/lib/dashboard/optional-integra
 export const runtime = "nodejs";
 
 export function GET(request: Request) {
+  if (goFlag("onboarding-write"))
+    return proxyGo(request, "onboarding-write", "/api/onboarding/integrations");
   return withApiSession(request, async () => {
     const overview = await getRealOptionalIntegrationsOverview();
 
@@ -18,6 +21,8 @@ export function GET(request: Request) {
 }
 
 export function POST(request: Request) {
+  if (goFlag("onboarding-write"))
+    return proxyGo(request, "onboarding-write", "/api/onboarding/integrations");
   return withApiSession(request, async () => {
     let body: { id?: string; status?: OptionalIntegrationStatus } = {};
     try {

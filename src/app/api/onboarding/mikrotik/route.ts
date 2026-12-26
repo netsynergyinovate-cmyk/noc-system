@@ -1,3 +1,4 @@
+import { goFlag, proxyGo } from "@/lib/go-proxy";
 import { withApiPermission, withApiSession } from "@/lib/api";
 import {
   getOnboardingMikrotikStatus,
@@ -8,6 +9,8 @@ import type { OnboardingMikrotikInput } from "@/lib/dashboard/onboarding-mikroti
 export const runtime = "nodejs";
 
 export function GET(request: Request) {
+  if (goFlag("onboarding-mikrotik"))
+    return proxyGo(request, "onboarding-mikrotik", "/api/onboarding/mikrotik");
   return withApiSession(request, async () => {
     const status = await getOnboardingMikrotikStatus();
     return Response.json({
@@ -18,6 +21,8 @@ export function GET(request: Request) {
 
 // Menguji koneksi = server menghubungi host pemanggil: butuh router:manage.
 export function POST(request: Request) {
+  if (goFlag("onboarding-mikrotik"))
+    return proxyGo(request, "onboarding-mikrotik", "/api/onboarding/mikrotik");
   return withApiPermission(request, { router: ["manage"] }, async () => {
     let body: Partial<OnboardingMikrotikInput> = {};
     try {

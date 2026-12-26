@@ -9,16 +9,29 @@ import { recordClientTestResult } from "@/services/device-test-results.service";
 import { probeRouterApi } from "@/services/router-api-test.service";
 import { oltIdSchema as uuidSchema } from "@/validators/devices";
 
+import { encodeGoPathSegment } from "@/lib/go-proxy-core";
+import { goFlag, proxyGo } from "@/lib/go-proxy";
+
 export const runtime = "nodejs";
 
 // Server menghubungi host router tersimpan (lewat backend Go): butuh
 // router:manage. Kredensial dibaca dari database, jadi operator tidak perlu
 // mengetik ulang; semua angka berasal dari router nyata.
-export const POST = (
+export async function POST(
   request: Request,
   { params }: { params: Promise<{ id: string }> },
-) =>
-  withApiPermission(request, { router: ["manage"] }, async (session) => {
+) {
+  // Batch 18: flag menyala = Go Jalur A; gagal = 502
+  // eksplisit tanpa fallback legacy (probe tak ter-retry).
+  if (goFlag("router-test")) {
+    const { id } = await params;
+    return proxyGo(
+      request,
+      "router-test",
+      `/api/routers/${encodeGoPathSegment(id)}/test`,
+    );
+  }
+  return withApiPermission(request, { router: ["manage"] }, async (session) => {
     const { id } = await params;
     if (!uuidSchema.safeParse(id).success) {
       throw new ApiError(404, "ROUTER_NOT_FOUND", "Router tidak ditemukan.");
@@ -107,3 +120,4 @@ export const POST = (
 
     return NextResponse.json({ success: true, data: result });
   });
+}

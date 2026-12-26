@@ -22,6 +22,11 @@ export async function GET(request: Request) {
 
 // Seperti POST /api/routers: izin diperiksa sebelum body dibaca.
 export function POST(request: Request) {
+  // Batch 20: flag menyala = Go Jalur A; gagal = 502
+  // eksplisit tanpa fallback legacy.
+  if (goFlag("olt-crud")) {
+    return proxyGo(request, "olt-crud", "/api/olts");
+  }
   const audit = withAudit({
     action: "olt-added",
     getTarget: (_req, res) => res.headers.get("Location") ?? "/api/olts",

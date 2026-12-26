@@ -6,6 +6,7 @@ import {
   withApiSession,
 } from "@/lib/api";
 import { alertKinds, alertSeverities } from "@/db/schema";
+import { goFlag, proxyGo } from "@/lib/go-proxy";
 import {
   DEFAULT_LIMIT,
   MAX_LIMIT,
@@ -34,8 +35,12 @@ function intParam(
 }
 
 // Membuat alert memicu broadcast WhatsApp, jadi butuh izin alert:handle (bukan sekadar login).
-export const POST = (request: Request) =>
-  withApiPermission(request, { alert: ["handle"] }, async () => {
+export const POST = (request: Request) => {
+  // Batch 23: flag menyala = Go Jalur A; gagal = 502
+  // eksplisit tanpa fallback legacy (fallback = WA dobel).
+  if (goFlag("alerts-handle"))
+    return proxyGo(request, "alerts-handle", "/api/alerts");
+  return withApiPermission(request, { alert: ["handle"] }, async () => {
     const raw = await readJson(request);
     const body =
       raw && typeof raw === "object" && !Array.isArray(raw)
@@ -68,9 +73,12 @@ export const POST = (request: Request) =>
       { status: 201 },
     );
   });
+};
 
-export const GET = (request: Request) =>
-  withApiSession(request, async () => {
+export const GET = (request: Request) => {
+  if (goFlag("alerts-read"))
+    return proxyGo(request, "alerts-read", "/api/alerts");
+  return withApiSession(request, async () => {
     const params = new URL(request.url).searchParams;
 
     const status = (params.get("status") || "all") as AlertListStatus;
@@ -113,3 +121,4 @@ export const GET = (request: Request) =>
       meta: { total, status, limit, offset },
     });
   });
+};

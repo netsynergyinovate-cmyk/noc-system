@@ -13,6 +13,14 @@ import (
 	"time"
 )
 
+// maxResponseBytes membatasi balasan NBI yang dibaca (pola
+// collector router 16 MiB). Host pemanggil cpe/test bebas,
+// jadi server pembanjir tidak boleh menghabiskan memori
+// backend bersama lewat decode []map[string]any tak terbatas
+// (Galang Batch 18 S1). Proyeksi _id dan satu dokumen modem
+// jauh di bawah batas ini.
+const maxResponseBytes = 16 << 20
+
 var (
 	ErrDeviceNotFound = errors.New("perangkat tidak ditemukan di GenieACS")
 	ErrTaskConflict   = errors.New("konflik antrean task di GenieACS")
@@ -121,8 +129,17 @@ func (c *Client) ListDevicesProjected(ctx context.Context, queryJSON string, pro
 		return nil, &StatusError{Status: res.StatusCode}
 	}
 
+	body, err := io.ReadAll(io.LimitReader(res.Body, maxResponseBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("decode devices: %w", err)
+	}
+	if len(body) > maxResponseBytes {
+		// Awalan "decode devices:" agar pemanggil Batch 18
+		// memetakannya ke pesan legacy "bukan JSON yang valid".
+		return nil, fmt.Errorf("decode devices: balasan GenieACS lebih dari %d MB", maxResponseBytes>>20)
+	}
 	var devices []map[string]any
-	if err := json.NewDecoder(res.Body).Decode(&devices); err != nil {
+	if err := json.Unmarshal(body, &devices); err != nil {
 		return nil, fmt.Errorf("decode devices: %w", err)
 	}
 	return devices, nil
@@ -167,7 +184,12 @@ func (c *Client) PostTask(ctx context.Context, deviceID string, task map[string]
 
 	statusCode = res.StatusCode
 	var resBody map[string]any
-	_ = json.NewDecoder(res.Body).Decode(&resBody)
+	// Cap sama S1: balasan task pembanjir dipotong, taskId
+	// kosong, pemetaan status di bawah tidak berubah.
+	if body, err := io.ReadAll(io.LimitReader(res.Body, maxResponseBytes+1)); err == nil &&
+		len(body) <= maxResponseBytes {
+		_ = json.Unmarshal(body, &resBody)
+	}
 	if tid, ok := resBody["_id"].(string); ok {
 		taskID = tid
 	}

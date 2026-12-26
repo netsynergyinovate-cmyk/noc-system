@@ -1,3 +1,4 @@
+import { goFlag, proxyGo } from "@/lib/go-proxy";
 import { withApiPermission } from "@/lib/api";
 import {
   evaluateDeployAccess,
@@ -13,6 +14,10 @@ import { executeSshCommand } from "@/services/ssh-client.service";
 export const runtime = "nodejs";
 
 export async function GET(request: Request) {
+  // Batch 36: sisipan proxy per-method sebelum guard legacy;
+  // flag mati = legacy utuh, mutasi Batch 37 tidak ikut.
+  if (goFlag("deploy-access-info"))
+    return proxyGo(request, "deploy-access-info", "/api/deploy/access-info", { forwardDeployHost: true });
   const guard = evaluateDeployAccess(request);
   const denied = deployGuardResponse(guard);
   if (denied) return denied;

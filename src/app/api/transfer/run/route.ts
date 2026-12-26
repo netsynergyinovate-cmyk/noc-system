@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { goFlag, proxyGo } from "@/lib/go-proxy";
 import { withApiPermission } from "@/lib/api";
 import {
   runDataTransferTransactionally,
@@ -14,7 +15,20 @@ const transferTriggerSchema = z.object({
   tables: z.array(z.enum(TRANSFERRABLE_TABLES)).optional(),
 });
 
+// Batch 35: sisipan proxy tepat satu titik di sini;
+// transfer/route.ts re-export meneruskan kedua alias
+// path lewat handler ini (jangan sisip di sana,
+// proxy dobel = run dua kali). Path tujuan = alias
+// yang diminta, hanya dua nilai sah ini.
+function transferProxyPath(request: Request): string {
+  return new URL(request.url).pathname === "/api/transfer"
+    ? "/api/transfer"
+    : "/api/transfer/run";
+}
+
 export function GET(request: Request) {
+  if (goFlag("transfer-read"))
+    return proxyGo(request, "transfer-read", transferProxyPath(request));
   return withApiPermission(request, { system: ["manage"] }, async () => {
     const config = getTransferConnectionConfig();
     return Response.json({
@@ -31,6 +45,8 @@ export function GET(request: Request) {
 }
 
 export function POST(request: Request) {
+  if (goFlag("transfer-run"))
+    return proxyGo(request, "transfer-run", transferProxyPath(request));
   return withApiPermission(request, { system: ["manage"] }, async (session) => {
     let body = {};
     try {

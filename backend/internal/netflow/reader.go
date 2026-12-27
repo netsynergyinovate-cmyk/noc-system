@@ -23,8 +23,9 @@ type Reader struct {
 	sitesCache    map[string]*sitesCacheEntry
 	sitesInflight map[string]*sitesCall
 
-	summaryMu    sync.Mutex
-	summaryCache map[string]summaryCacheEntry
+	cacheMu  sync.Mutex
+	cache    map[string]*readerCacheEntry
+	inflight map[string]*readerCall
 }
 
 func NewReader(db ReaderDB) *Reader {
@@ -152,9 +153,33 @@ func parseRangeDuration(rangeStr string) time.Duration {
 	}
 }
 
-type summaryCacheEntry struct {
-	at   time.Time
-	data *SummaryData
+type readerCacheEntry struct { at time.Time; data any }
+type readerCall struct { done chan struct{}; data any; err error }
+
+// cached: cache 60 detik + stale-while-revalidate + singleflight untuk
+// semua query NetFlow berat. Polling duplikat tidak menumpuk scan DB;
+// data basi langsung tampil <2 detik, refresh jalan di latar.
+func cached[T any](r *Reader, ctx context.Context, key string, fn func(context.Context) (T, error)) (T, error) {
+	var zero T
+	r.cacheMu.Lock()
+	if r.cache == nil { r.cache = map[string]*readerCacheEntry{}; r.inflight = map[string]*readerCall{} }
+	if e, ok := r.cache[key]; ok {
+		if time.Since(e.at) >= 60*time.Second {
+			if _, busy := r.inflight[key]; !busy {
+				call := &readerCall{done: make(chan struct{})}; r.inflight[key]=call
+				go func(){ bg,cancel:=context.WithTimeout(context.Background(),90*time.Second); defer cancel(); d,err:=fn(bg); call.data,call.err=d,err; r.cacheMu.Lock(); if err==nil { r.cache[key]=&readerCacheEntry{at:time.Now(),data:d} }; delete(r.inflight,key); r.cacheMu.Unlock(); close(call.done) }()
+			}
+		}
+		r.cacheMu.Unlock(); return e.data.(T), nil
+	}
+	if call, busy := r.inflight[key]; busy {
+		r.cacheMu.Unlock()
+		select { case <-call.done: if call.err!=nil {return zero,call.err}; return call.data.(T),nil; case <-ctx.Done(): return zero,ctx.Err() }
+	}
+	call := &readerCall{done: make(chan struct{})}; r.inflight[key]=call; r.cacheMu.Unlock()
+	d,err:=fn(ctx); call.data,call.err=d,err
+	r.cacheMu.Lock(); if err==nil { r.cache[key]=&readerCacheEntry{at:time.Now(),data:d} }; delete(r.inflight,key); r.cacheMu.Unlock(); close(call.done)
+	return d,err
 }
 
 // Summary dengan cache 15 detik: query aslinya 4x scan rentang penuh
@@ -162,24 +187,7 @@ type summaryCacheEntry struct {
 // halaman NetFlow sangat lama. Bucket data sendiri 5 menit, snapshot
 // 15 detik, jadi cache 15 detik tidak membuat angka lebih basi dari sumbernya.
 func (r *Reader) Summary(ctx context.Context, rangeStr string, routerID string) (*SummaryData, error) {
-	key := rangeStr + "|" + routerID
-	r.summaryMu.Lock()
-	if e, ok := r.summaryCache[key]; ok && time.Since(e.at) < 15*time.Second {
-		r.summaryMu.Unlock()
-		return e.data, nil
-	}
-	r.summaryMu.Unlock()
-	data, err := r.summaryUncached(ctx, rangeStr, routerID)
-	if err != nil {
-		return nil, err
-	}
-	r.summaryMu.Lock()
-	if r.summaryCache == nil {
-		r.summaryCache = map[string]summaryCacheEntry{}
-	}
-	r.summaryCache[key] = summaryCacheEntry{at: time.Now(), data: data}
-	r.summaryMu.Unlock()
-	return data, nil
+	return cached(r, ctx, "summary|"+rangeStr+"|"+routerID, func(c context.Context) (*SummaryData,error){ return r.summaryUncached(c,rangeStr,routerID) })
 }
 
 // Summary menghitung total trafik masuk dan keluar langsung dari kolom direction di netflow_samples.
@@ -311,6 +319,9 @@ func (r *Reader) summaryUncached(ctx context.Context, rangeStr string, routerID 
 
 // TopTalkers mengelompokkan trafik per pelanggan/IP menggunakan join riil ke tabel customers.
 func (r *Reader) TopTalkers(ctx context.Context, rangeStr string, routerID string, limit int) ([]TopTalkerRecord, error) {
+	return cached(r, ctx, "top|"+rangeStr+"|"+routerID+"|"+fmt.Sprint(limit), func(c context.Context) ([]TopTalkerRecord,error){ return r.topTalkersUncached(c,rangeStr,routerID,limit) })
+}
+func (r *Reader) topTalkersUncached(ctx context.Context, rangeStr string, routerID string, limit int) ([]TopTalkerRecord, error) {
 	if limit <= 0 || limit > 100 {
 		limit = 10
 	}
@@ -401,6 +412,9 @@ func (r *Reader) TopTalkers(ctx context.Context, rangeStr string, routerID strin
 
 // CustomerUsage menghitung pemakaian bulanan riil tiap pelanggan untuk FUP.
 func (r *Reader) CustomerUsage(ctx context.Context, rangeStr string, limit int) ([]CustomerUsageRecord, error) {
+	return cached(r, ctx, "usage|"+rangeStr+"|"+fmt.Sprint(limit), func(c context.Context) ([]CustomerUsageRecord,error){ return r.customerUsageUncached(c,rangeStr,limit) })
+}
+func (r *Reader) customerUsageUncached(ctx context.Context, rangeStr string, limit int) ([]CustomerUsageRecord, error) {
 	if limit <= 0 || limit > 500 {
 		limit = 100
 	}
@@ -515,6 +529,9 @@ type SessionFilter struct {
 
 // Sessions membaca sesi percakapan riil dari tabel netflow_samples.
 func (r *Reader) Sessions(ctx context.Context, filter SessionFilter) ([]SessionRecord, error) {
+	return cached(r, ctx, fmt.Sprintf("sessions|%+v",filter), func(c context.Context) ([]SessionRecord,error){ return r.sessionsUncached(c,filter) })
+}
+func (r *Reader) sessionsUncached(ctx context.Context, filter SessionFilter) ([]SessionRecord, error) {
 	limit := filter.Limit
 	if limit <= 0 || limit > 5000 {
 		limit = 50

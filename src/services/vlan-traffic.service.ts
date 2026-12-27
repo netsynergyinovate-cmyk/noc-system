@@ -78,7 +78,9 @@ export const VLAN_RANGE_SPECS: Record<
   live: { seconds: 300, stepSeconds: 1 },
   "1h": { seconds: 3600, stepSeconds: 30 },
   "6h": { seconds: 6 * 3600, stepSeconds: 120 },
+  "12h": { seconds: 12 * 3600, stepSeconds: 180 },
   "24h": { seconds: 24 * 3600, stepSeconds: 300 },
+  "3d": { seconds: 3 * 24 * 3600, stepSeconds: 900 },
   "7d": { seconds: 7 * 24 * 3600, stepSeconds: 1800 },
 };
 

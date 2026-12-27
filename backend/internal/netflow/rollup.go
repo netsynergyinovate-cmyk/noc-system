@@ -123,10 +123,10 @@ type rollupQuerier interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }
 
-// refreshRollups mengagregat ulang jam-jam selesai yang mentahnya
-// masih utuh (48 jam terakhir, atau lebih pendek bila retensi
-// mentah dikonfigurasi lebih pendek) ke netflow_hourly_rollups.
-// Idempoten: jam dalam jendela dihapus lalu diisi ulang dari mentah.
+// refreshRollups inkremental: hanya jam selesai terakhir + jam yang
+// belum ada sesudah bucket rollup terakhir yang diagregat ulang.
+// Dulu 48 jam dihapus+diisi ulang tiap jam -> thrash disk ORI dan
+// query NetFlow timeout beruntun. Idempoten per jam.
 // Jam lebih lama tidak disentuh karena mentahnya sudah terpotong
 // retensi — kecuali pengisian pertama (rollup masih kosong, mis.
 // sesudah deploy fitur ini saat mentah lama 7 hari masih ada):
@@ -143,14 +143,22 @@ func refreshRollups(ctx context.Context, db Execer, now time.Time, retention tim
 	start := rawCutoffAt(now.Add(RawRetentionLocked - window))
 	end := now.UTC().Truncate(time.Hour)
 	if q, ok := db.(rollupQuerier); ok {
-		var backfillStart *time.Time
-		err := q.QueryRow(ctx, `SELECT CASE WHEN EXISTS (SELECT 1 FROM netflow_hourly_rollups)
-			THEN NULL
+		var next *time.Time
+		var hasRollup bool
+		err := q.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM netflow_hourly_rollups), CASE WHEN EXISTS (SELECT 1 FROM netflow_hourly_rollups)
+			THEN (SELECT max(bucket_hour) FROM netflow_hourly_rollups)
 			ELSE (SELECT date_trunc('hour', min(captured_at) AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' + interval '1 hour'
 				FROM netflow_samples)
-			END`).Scan(&backfillStart)
-		if err == nil && backfillStart != nil && backfillStart.Before(start) {
-			start = *backfillStart
+			END`).Scan(&hasRollup, &next)
+		if err == nil && next != nil {
+			// Ulangi 1 jam terakhir (data telat), lalu jam baru saja.
+			inc := next.Add(-time.Hour)
+			if inc.After(start) {
+				start = inc
+			} else if !hasRollup && next.Before(start) {
+				// Backfill pertama: mulai dari jam mentah tertua utuh.
+				start = *next
+			}
 		}
 	}
 	if !start.Before(end) {

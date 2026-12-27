@@ -311,7 +311,7 @@ const SENSITIVE_PORTS: Record<number, string> = {
   9200: "Elasticsearch", 11211: "Memcached", 27017: "MongoDB",
 };
 
-interface GenericDetail { title: string; rows: [string, string][] }
+interface GenericDetail { title: string; rows: [string, string][]; loading?: boolean }
 
 function SectionCard({ title, desc, icon: Icon, className = "", children }: { title: string; desc?: string; icon?: typeof Activity; className?: string; children: React.ReactNode }) {
   return (
@@ -931,10 +931,10 @@ export function NetflowBoard() {
     const req = ++detailReqRef.current;
     setDetail({
       title: `Situs Dibuka — ${name}`,
+      loading: true,
       rows: [
         ["Pelanggan", name],
         ...(sub ? [["PPPoE / IP", sub] as [string, string]] : []),
-        ["Memuat", `Mengambil semua situs pelanggan dari database (live + riwayat ${rangeLabel})…`],
       ],
     });
     const params: Record<string, string | number> = { range: filter.range };
@@ -1531,7 +1531,7 @@ export function NetflowBoard() {
               </Card>
 
               {/* Top aplikasi, pelanggan, protokol (nama utama) */}
-              <div className="grid min-h-0 flex-1 grid-cols-1 gap-1.5 min-[480px]:grid-cols-2 lg:grid-cols-3">
+              <div className="grid min-h-0 flex-1 auto-rows-[minmax(0,1fr)] grid-cols-1 gap-1.5 overflow-hidden min-[480px]:grid-cols-2 lg:grid-cols-3">
                 <SectionCard icon={Globe} title="Top Aplikasi/Situs" desc="Klik kategori untuk rincian situs/IP per pelanggan.">
                   <div className="flex h-full min-h-0 flex-col gap-1 overflow-y-auto overscroll-contain pr-0.5 [&>*]:shrink-0">
                     {extra.siteAgg.slice(0, 5).map((a) => (
@@ -2442,6 +2442,11 @@ export function NetflowBoard() {
             <DialogTitle>{detail?.title}</DialogTitle>
             <DialogDescription>Rincian dari data flow yang sudah dimuat.</DialogDescription>
           </DialogHeader>
+          {detail?.loading ? (
+            <div className="h-64" role="status" aria-busy="true" aria-label="Memuat situs pelanggan">
+              <NetflowTableSkeleton rows={8} />
+            </div>
+          ) : null}
           <dl className="max-h-[60vh] overflow-y-auto">
             {detail?.rows.map(([label, value], i) => (
               <div key={`${label}-${i}`} className="grid grid-cols-[7rem_minmax(0,1fr)] gap-2 border-t py-1.5 text-sm first:border-t-0 sm:grid-cols-[10rem_minmax(0,1fr)]">

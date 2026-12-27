@@ -1531,7 +1531,7 @@ export function NetflowBoard() {
               </Card>
 
               {/* Top aplikasi, pelanggan, protokol (nama utama) */}
-              <div className="grid min-h-[15rem] shrink-0 grid-cols-1 gap-1.5 min-[480px]:grid-cols-2 lg:min-h-[13rem] lg:grid-cols-3">
+              <div className="grid min-h-0 flex-1 grid-cols-1 gap-1.5 min-[480px]:grid-cols-2 lg:grid-cols-3">
                 <SectionCard icon={Globe} title="Top Aplikasi/Situs" desc="Klik kategori untuk rincian situs/IP per pelanggan.">
                   <div className="flex h-full min-h-0 flex-col gap-1 overflow-y-auto overscroll-contain pr-0.5 [&>*]:shrink-0">
                     {extra.siteAgg.slice(0, 5).map((a) => (

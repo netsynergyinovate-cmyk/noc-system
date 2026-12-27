@@ -3,6 +3,7 @@ package netflow
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"net"
 	"sort"
 	"strings"
@@ -619,10 +620,66 @@ func (r *Reader) Sites(ctx context.Context, rangeStr string, routerID string, cu
 	return call.data, call.err
 }
 
+func (r *Reader) seedSitesCache(key string, data *SitesData) {
+	r.sitesMu.Lock()
+	if r.sitesCache == nil {
+		r.sitesCache = map[string]*sitesCacheEntry{}
+		r.sitesInflight = map[string]*sitesCall{}
+	}
+	if _, ok := r.sitesCache[key]; !ok {
+		r.sitesCache[key] = &sitesCacheEntry{data: data, at: time.Now().Add(-time.Hour)}
+	}
+	r.sitesMu.Unlock()
+}
+
+// SitesWait seperti Sites tetapi menunggu refresh selesai (prewarm
+// berkala serial); entri segar <45 detik langsung kembali.
+func (r *Reader) SitesWait(ctx context.Context, rangeStr string, routerID string, customerID string, customerName string) (*SitesData, error) {
+	key := rangeStr + "|" + routerID + "|" + customerID + "|" + customerName
+	r.sitesMu.Lock()
+	if r.sitesCache == nil {
+		r.sitesCache = map[string]*sitesCacheEntry{}
+		r.sitesInflight = map[string]*sitesCall{}
+	}
+	if e, ok := r.sitesCache[key]; ok && time.Since(e.at) < 45*time.Second {
+		r.sitesMu.Unlock()
+		return e.data, nil
+	}
+	if call, busy := r.sitesInflight[key]; busy {
+		r.sitesMu.Unlock()
+		select {
+		case <-call.done:
+			return call.data, call.err
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	call := &sitesCall{done: make(chan struct{})}
+	r.sitesInflight[key] = call
+	r.sitesMu.Unlock()
+	go r.refreshSitesCache(key, call, rangeStr, routerID, customerID, customerName)
+	select {
+	case <-call.done:
+		return call.data, call.err
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
 func (r *Reader) refreshSitesCache(key string, call *sitesCall, rangeStr, routerID, customerID, customerName string) {
-	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Second)
 	defer cancel()
-	call.data, call.err = r.sitesCompute(ctx, rangeStr, routerID, customerID, customerName)
+	start := time.Now()
+	if err := r.acquireHeavy(ctx); err != nil {
+		call.err = err
+	} else {
+		call.data, call.err = r.sitesCompute(ctx, rangeStr, routerID, customerID, customerName)
+		r.releaseHeavy()
+	}
+	slog.Info("netflow refresh", "key", "sites|"+key, "duration", time.Since(start).String(), "err", call.err != nil)
+	if call.err == nil && call.data != nil {
+		r.persistSnapshot("sites|"+key, call.data)
+	}
 	r.sitesMu.Lock()
 	if call.err == nil && call.data != nil {
 		if r.sitesCache == nil {

@@ -36,6 +36,7 @@ import (
 	"noc-isp/backend/internal/netflow"
 	"noc-isp/backend/internal/olt"
 	"noc-isp/backend/internal/ontweb"
+	"noc-isp/backend/internal/optical"
 	"noc-isp/backend/internal/routerproxy"
 	"noc-isp/backend/internal/scanner"
 	"noc-isp/backend/internal/state"
@@ -188,6 +189,13 @@ func run() error {
 		}
 		apiOptions.History = archive.NewPGStore(pool)
 		apiOptions.DashboardPanels = store.NewDashboardPanelsStore(pool)
+		// Riwayat Redaman FTTH tahap 1 (backend Go penuh): collector
+		// snapshot Rx/Tx 5 menit dari olt_onus + rollup jam/hari +
+		// API /api/v1/optical/history. Satu penulis lewat advisory
+		// lock; BACKUP standby tidak menjalankan backend ini.
+		opticalStore := optical.NewStore(pool, logger)
+		apiOptions.OpticalHistory = opticalStore
+		go opticalStore.Run(ctx)
 		netflowReader := netflow.NewReader(pool)
 		apiOptions.NetflowQuery = netflowReader
 		go netflowReader.Warm(ctx)
@@ -830,26 +838,7 @@ func netflowResolver(sources map[netip.Addr]string, routers func() []state.Route
 				return r.ID, true
 			}
 		}
-		if isPrivateNetflowSource(addr) && len(list) > 0 {
-			// MikroTik mengirim dari src privat (192.168.0.1) yang
-			// tidak sama host router terdaftar (172.31.250.2).
-			// Dulu hanya diterima bila router tepat satu; router
-			// bawaan kedua membuat semua flow ditolak, sampel
-			// berhenti, filter 1 jam kosong dan rentang lain basi
-			// terlihat sama. Pilih router aktif terjangkau dengan
-			// pembacaan berhasil terbaru.
-			best := -1
-			for i, r := range list {
-				if !r.Active {
-					continue
-				}
-				if best < 0 || r.LastOKAt > list[best].LastOKAt {
-					best = i
-				}
-			}
-			if best >= 0 {
-				return list[best].ID, true
-			}
+		if len(list) == 1 && isPrivateNetflowSource(addr) {
 			return list[0].ID, true
 		}
 		return "", false

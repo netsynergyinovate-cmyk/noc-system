@@ -2,7 +2,9 @@ package netflow
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"log/slog"
 	"strings"
 	"sync"
 	"time"
@@ -26,10 +28,42 @@ type Reader struct {
 	cacheMu  sync.Mutex
 	cache    map[string]*readerCacheEntry
 	inflight map[string]*readerCall
+
+	// heavySem: hanya SATU query agregat NetFlow berat jalan pada satu
+	// waktu. Dulu refresh 6j/12j/1h/3h/7h x 5 endpoint jalan paralel
+	// memperebutkan HDD ORI: semua 49-60 detik, load 10-17, endpoint
+	// lain ikut 500. Serial: satu query selesai jauh lebih cepat,
+	// sisanya dilayani cache basi (stale-while-revalidate).
+	heavySem  chan struct{}
+	snapMu    sync.Mutex
+	snapReady bool
 }
 
 func NewReader(db ReaderDB) *Reader {
-	return &Reader{db: db}
+	return &Reader{db: db, heavySem: make(chan struct{}, 1)}
+}
+
+// acquireHeavy mengambil giliran query berat; batal bila ctx habis.
+func (r *Reader) acquireHeavy(ctx context.Context) error {
+	if r.heavySem == nil {
+		return nil
+	}
+	select {
+	case r.heavySem <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (r *Reader) releaseHeavy() {
+	if r.heavySem == nil {
+		return
+	}
+	select {
+	case <-r.heavySem:
+	default:
+	}
 }
 
 // SummaryData mewakili agregat trafik masuk/keluar.
@@ -217,9 +251,23 @@ func cached[T any](r *Reader, ctx context.Context, key string, fn func(context.C
 }
 
 func runCached[T any](r *Reader, key string, call *readerCall, fn func(context.Context) (T, error)) {
-	bg, cancel := context.WithTimeout(context.Background(), 180*time.Second)
+	bg, cancel := context.WithTimeout(context.Background(), 300*time.Second)
 	defer cancel()
+	start := time.Now()
+	if err := r.acquireHeavy(bg); err != nil {
+		call.err = err
+		r.cacheMu.Lock()
+		delete(r.inflight, key)
+		r.cacheMu.Unlock()
+		close(call.done)
+		return
+	}
 	d, err := fn(bg)
+	r.releaseHeavy()
+	slog.Info("netflow refresh", "key", key, "duration", time.Since(start).String(), "err", err != nil)
+	if err == nil {
+		r.persistSnapshot(key, d)
+	}
 	call.data, call.err = d, err
 	r.cacheMu.Lock()
 	if err == nil {
@@ -233,22 +281,173 @@ func runCached[T any](r *Reader, key string, call *readerCall, fn func(context.C
 	close(call.done)
 }
 
-// Warm mengisi cache semua rentang filter UI (1j/6j/12j/1h/3h/7h)
-// berurutan satu-satu di latar sesudah backend start, supaya
-// permintaan pertama pengguna tidak menunggu query cold-cache.
-// Berurutan, bukan paralel, agar load ORI tidak melonjak.
-func (r *Reader) Warm(ctx context.Context) {
-	for _, rng := range []string{"1h", "6h", "12h", "24h", "3d", "7d"} {
-		if ctx.Err() != nil {
-			return
+// cachedWait seperti cached tetapi MENUNGGU refresh selesai walau
+// ada entri basi. Dipakai prewarm berkala supaya siklusnya benar
+// serial (cached biasa kembali seketika saat basi dan memicu semua
+// rentang refresh paralel = thrash disk).
+func cachedWait[T any](r *Reader, ctx context.Context, key string, fn func(context.Context) (T, error)) (T, error) {
+	var zero T
+	r.cacheMu.Lock()
+	if r.cache == nil {
+		r.cache = map[string]*readerCacheEntry{}
+		r.inflight = map[string]*readerCall{}
+	}
+	if e, ok := r.cache[key]; ok && time.Since(e.at) < 45*time.Second {
+		r.cacheMu.Unlock()
+		return e.data.(T), nil
+	}
+	if call, busy := r.inflight[key]; busy {
+		r.cacheMu.Unlock()
+		select {
+		case <-call.done:
+			if call.err != nil {
+				return zero, call.err
+			}
+			return call.data.(T), nil
+		case <-ctx.Done():
+			return zero, ctx.Err()
 		}
-		wctx, cancel := context.WithTimeout(ctx, 180*time.Second)
-		_, _ = r.Summary(wctx, rng, "")
-		_, _ = r.TopTalkers(wctx, rng, "", 10)
-		_, _ = r.CustomerUsage(wctx, rng, 100)
-		_, _ = r.Sessions(wctx, SessionFilter{RangeStr: rng, Limit: 2000})
-		_, _ = r.Sites(wctx, rng, "", "", "")
-		cancel()
+	}
+	call := &readerCall{done: make(chan struct{})}
+	r.inflight[key] = call
+	r.cacheMu.Unlock()
+	go runCached(r, key, call, fn)
+	select {
+	case <-call.done:
+		if call.err != nil {
+			return zero, call.err
+		}
+		return call.data.(T), nil
+	case <-ctx.Done():
+		return zero, ctx.Err()
+	}
+}
+
+// Snapshot cache persisten: hasil refresh terakhir disimpan JSONB di
+// PostgreSQL, dimuat lagi saat backend start. Sesudah restart/deploy
+// permintaan pertama pengguna langsung dilayani snapshot (<2 detik)
+// sambil refresh latar memperbarui, bukan menunggu scan cold-cache.
+func (r *Reader) ensureSnapshotTable(ctx context.Context) bool {
+	r.snapMu.Lock()
+	defer r.snapMu.Unlock()
+	if r.snapReady {
+		return true
+	}
+	ex, ok := r.db.(peerDomainExecer)
+	if !ok {
+		return false
+	}
+	if _, err := ex.Exec(ctx, `CREATE TABLE IF NOT EXISTS netflow_cache_snapshots (
+		key text PRIMARY KEY,
+		payload jsonb NOT NULL,
+		updated_at timestamptz NOT NULL DEFAULT now()
+	)`); err != nil {
+		return false
+	}
+	r.snapReady = true
+	return true
+}
+
+func (r *Reader) persistSnapshot(key string, data any) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if !r.ensureSnapshotTable(ctx) {
+		return
+	}
+	raw, err := json.Marshal(data)
+	if err != nil {
+		return
+	}
+	ex := r.db.(peerDomainExecer)
+	_, _ = ex.Exec(ctx, `INSERT INTO netflow_cache_snapshots (key, payload, updated_at)
+		VALUES ($1, $2::jsonb, now())
+		ON CONFLICT (key) DO UPDATE SET payload = EXCLUDED.payload, updated_at = now()`, key, string(raw))
+}
+
+func (r *Reader) loadSnapshot(ctx context.Context, key string, dst any) bool {
+	if !r.ensureSnapshotTable(ctx) {
+		return false
+	}
+	var raw []byte
+	if err := r.db.QueryRow(ctx, `SELECT payload FROM netflow_cache_snapshots WHERE key = $1`, key).Scan(&raw); err != nil {
+		return false
+	}
+	return json.Unmarshal(raw, dst) == nil
+}
+
+func (r *Reader) seedCache(key string, data any) {
+	r.cacheMu.Lock()
+	if r.cache == nil {
+		r.cache = map[string]*readerCacheEntry{}
+		r.inflight = map[string]*readerCall{}
+	}
+	if _, ok := r.cache[key]; !ok {
+		// at jauh di masa lalu: langsung basi, refresh latar jalan,
+		// tetapi pengguna dilayani seketika dari snapshot.
+		r.cache[key] = &readerCacheEntry{at: time.Now().Add(-time.Hour), data: data}
+	}
+	r.cacheMu.Unlock()
+}
+
+// Warm: muat snapshot persisten, lalu prewarm BERKALA semua rentang
+// filter UI (1j/6j/12j/1h/3h/7h) dengan parameter persis frontend
+// (sessions limit 600, usage 100, top 10), serial satu-satu, siklus
+// diulang terus. Cache tidak pernah dingin: pengguna selalu kena
+// entri cache, refresh berat hanya di latar dan tidak paralel.
+func (r *Reader) Warm(ctx context.Context) {
+	ranges := []string{"1h", "6h", "12h", "24h", "3d", "7d"}
+	seedCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	for _, rng := range ranges {
+		var sum SummaryData
+		if r.loadSnapshot(seedCtx, "summary|"+rng+"|", &sum) {
+			r.seedCache("summary|"+rng+"|", &sum)
+		}
+		var top []TopTalkerRecord
+		if r.loadSnapshot(seedCtx, "top|"+rng+"||10", &top) {
+			r.seedCache("top|"+rng+"||10", top)
+		}
+		var usage []CustomerUsageRecord
+		if r.loadSnapshot(seedCtx, "usage|"+rng+"|100", &usage) {
+			r.seedCache("usage|"+rng+"|100", usage)
+		}
+		sessKey := fmt.Sprintf("sessions|%+v", SessionFilter{RangeStr: rng, Limit: 600})
+		var sess []SessionRecord
+		if r.loadSnapshot(seedCtx, sessKey, &sess) {
+			r.seedCache(sessKey, sess)
+		}
+		var sites SitesData
+		if r.loadSnapshot(seedCtx, "sites|"+rng+"|||", &sites) {
+			r.seedSitesCache(rng+"|||", &sites)
+		}
+	}
+	cancel()
+	for {
+		for _, rng := range ranges {
+			if ctx.Err() != nil {
+				return
+			}
+			wctx, wcancel := context.WithTimeout(ctx, 300*time.Second)
+			_, _ = cachedWait(r, wctx, "summary|"+rng+"|", func(c context.Context) (*SummaryData, error) {
+				return r.summaryUncached(c, rng, "")
+			})
+			_, _ = cachedWait(r, wctx, "usage|"+rng+"|100", func(c context.Context) ([]CustomerUsageRecord, error) {
+				return r.customerUsageUncached(c, rng, 100)
+			})
+			sessFilter := SessionFilter{RangeStr: rng, Limit: 600}
+			_, _ = cachedWait(r, wctx, fmt.Sprintf("sessions|%+v", sessFilter), func(c context.Context) ([]SessionRecord, error) {
+				return r.sessionsUncached(c, sessFilter)
+			})
+			_, _ = r.SitesWait(wctx, rng, "", "", "")
+			_, _ = cachedWait(r, wctx, "top|"+rng+"||10", func(c context.Context) ([]TopTalkerRecord, error) {
+				return r.topTalkersUncached(c, rng, "", 10)
+			})
+			wcancel()
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(45 * time.Second):
+		}
 	}
 }
 

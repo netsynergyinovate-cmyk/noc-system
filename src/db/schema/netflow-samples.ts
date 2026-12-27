@@ -4,6 +4,7 @@ import {
   index,
   integer,
   pgTable,
+  primaryKey,
   text,
   timestamp,
   uuid,
@@ -54,6 +55,55 @@ export const netflowSamples = pgTable(
     check(
       "netflow_direction_check",
       sql`${table.direction} is null or ${table.direction} in ('up', 'down')`,
+    ),
+  ],
+);
+
+// Agregat NetFlow per jam persisten (retensi 8 hari) untuk rentang
+// 3/7 hari; mentah netflow_samples terkunci 48 jam. Backend Go
+// (netflow/rollup.go) mengisi ulang jam-jam selesai tiap purge dan
+// membacanya UNION ALL dengan mentah sesudah cutoff 48 jam.
+// router_key/customer_key = '' bila id NULL supaya PK grain utuh;
+// direction '' berarti NULL di mentah.
+export const netflowHourlyRollups = pgTable(
+  "netflow_hourly_rollups",
+  {
+    bucketHour: timestamp("bucket_hour", { withTimezone: true }).notNull(),
+    routerId: uuid("router_id").references(() => routers.id, {
+      onDelete: "set null",
+    }),
+    customerId: uuid("customer_id").references(() => customers.id, {
+      onDelete: "set null",
+    }),
+    routerKey: text("router_key").default("").notNull(),
+    customerKey: text("customer_key").default("").notNull(),
+    direction: text("direction").default("").notNull(),
+    srcIp: text("src_ip").notNull(),
+    dstIp: text("dst_ip").notNull(),
+    srcPort: integer("src_port").notNull(),
+    dstPort: integer("dst_port").notNull(),
+    protocol: text("protocol").notNull(),
+    bytes: bigint("bytes", { mode: "number" }).notNull(),
+    packets: bigint("packets", { mode: "number" }).notNull(),
+    flows: bigint("flows", { mode: "number" }).notNull(),
+  },
+  (table) => [
+    primaryKey({
+      columns: [
+        table.bucketHour,
+        table.routerKey,
+        table.customerKey,
+        table.direction,
+        table.srcIp,
+        table.dstIp,
+        table.srcPort,
+        table.dstPort,
+        table.protocol,
+      ],
+    }),
+    index("netflow_hourly_rollups_customer_idx").on(
+      table.customerId,
+      table.bucketHour,
     ),
   ],
 );

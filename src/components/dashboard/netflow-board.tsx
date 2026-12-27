@@ -97,7 +97,9 @@ const REFRESH_MS = 4_000;
 const ranges: { value: FlowRange; label: string }[] = [
   { value: "1h", label: "1 Jam" },
   { value: "6h", label: "6 Jam" },
+  { value: "12h", label: "12 Jam" },
   { value: "24h", label: "1 Hari" },
+  { value: "3d", label: "3 Hari" },
   { value: "7d", label: "7 Hari" },
 ];
 const protocols: FlowProtocol[] = ["TCP", "UDP", "ICMP"];
@@ -859,7 +861,7 @@ export function NetflowBoard() {
     // Seri bucket backend (termasuk bucket berjalan) = grafik garis
     // rentang penuh; titik live 4 detik ditambah di ujung.
     if (goSummary?.series?.length && !selectedCustomer) {
-      const rangeSec0 = { "1h": 3600, "6h": 21600, "24h": 86400, "7d": 604800 }[filter.range];
+      const rangeSec0 = { "1h": 3600, "6h": 21600, "12h": 43200, "24h": 86400, "3d": 259200, "7d": 604800 }[filter.range];
       const pts = goSummary.series.filter((pt) => pt.at >= now - rangeSec0);
       const times = pts.map((pt) => pt.at);
       const rx = pts.map((pt) => pt.rxBps / 1e6);
@@ -869,7 +871,7 @@ export function NetflowBoard() {
       tx.push((goSummary.currentTxBps ?? goSummary.txBps) / 1e6);
       return { series: { times, rx, tx }, from: now - rangeSec0, to: now };
     }
-    const rangeSec = { "1h": 3600, "6h": 21600, "24h": 86400, "7d": 604800 }[filter.range];
+    const rangeSec = { "1h": 3600, "6h": 21600, "12h": 43200, "24h": 86400, "3d": 259200, "7d": 604800 }[filter.range];
     const step = Math.max(60, Math.floor(rangeSec / 72));
     const from = now - rangeSec;
     const buckets = new Map<number, { rx: number; tx: number }>();
@@ -913,7 +915,7 @@ export function NetflowBoard() {
       (c) => c.name === name || (sub !== undefined && c.pppoeUsername !== "" && sub.includes(c.pppoeUsername)),
     );
     const id = customerId || (selectedCustomer?.name === name ? selectedCustomer.id : undefined) || found?.id;
-    const rangeLabel = { "1h": "1 jam", "6h": "6 jam", "24h": "24 jam", "7d": "7 hari" }[filter.range];
+    const rangeLabel = { "1h": "1 jam", "6h": "6 jam", "12h": "12 jam", "24h": "24 jam", "3d": "3 hari", "7d": "7 hari" }[filter.range];
     const req = ++detailReqRef.current;
     setDetail({
       title: `Situs Dibuka — ${name}`,
@@ -1185,7 +1187,7 @@ export function NetflowBoard() {
             <div
               role="group"
               aria-label="Rentang Waktu"
-              className="col-span-2 grid h-8 min-w-0 grid-cols-4 overflow-hidden rounded-md border bg-muted/40 p-0.5 sm:col-auto sm:inline-flex sm:flex-none"
+              className="col-span-2 grid h-8 min-w-0 grid-cols-6 overflow-hidden rounded-md border bg-muted/40 p-0.5 sm:col-auto sm:inline-flex sm:flex-none"
             >
               {ranges.map((r) => (
                 <button
@@ -1193,7 +1195,7 @@ export function NetflowBoard() {
                   type="button"
                   aria-pressed={filter.range === r.value}
                   onClick={() => set({ range: r.value })}
-                  className="flex min-w-0 items-center justify-center whitespace-nowrap rounded-sm px-1 text-xs font-medium transition-colors sm:px-2.5 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring aria-pressed:bg-background aria-pressed:font-semibold aria-pressed:text-foreground aria-pressed:shadow-xs"
+                  className="flex min-w-0 items-center justify-center whitespace-nowrap rounded-sm px-0.5 text-[11px] font-medium transition-colors sm:px-2.5 sm:text-xs hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring aria-pressed:bg-background aria-pressed:font-semibold aria-pressed:text-foreground aria-pressed:shadow-xs"
                 >
                   {r.label}
                 </button>
@@ -1843,7 +1845,7 @@ export function NetflowBoard() {
                     </h3>
                     <p className="truncate text-[11px] leading-tight text-muted-foreground">
                       Akumulasi kuota trafik nyata per pelanggan sesuai jendela
-                      retensi (7 hari) dengan deteksi lonjakan puncak
+                      retensi (mentah 48 jam, agregat per jam 8 hari) dengan deteksi lonjakan puncak
                     </p>
                   </div>
                   <div className="flex items-center gap-2">

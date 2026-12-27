@@ -137,8 +137,12 @@ func parseRangeDuration(rangeStr string) time.Duration {
 		return time.Hour
 	case "6h":
 		return 6 * time.Hour
+	case "12h":
+		return 12 * time.Hour
 	case "24h":
 		return 24 * time.Hour
+	case "3d":
+		return 3 * 24 * time.Hour
 	case "7d":
 		return 7 * 24 * time.Hour
 	case "30d":
@@ -183,17 +187,19 @@ func (r *Reader) summaryUncached(ctx context.Context, rangeStr string, routerID 
 	d := parseRangeDuration(rangeStr)
 	from := time.Now().Add(-d)
 	secs := d.Seconds()
+	r.ensureRollupForRead(ctx, from)
+	src := sourceSQL(from)
 
-	query := `
+	query := fmt.Sprintf(`
 		SELECT
 			COALESCE(SUM(CASE WHEN direction = 'down' THEN bytes ELSE 0 END), 0)::bigint AS rx_bytes,
 			COALESCE(SUM(CASE WHEN direction = 'up' THEN bytes ELSE 0 END), 0)::bigint AS tx_bytes,
 			COALESCE(SUM(bytes), 0)::bigint AS total_bytes,
 			COALESCE(SUM(packets), 0)::bigint AS total_packets,
 			COALESCE(SUM(flows), 0)::bigint AS total_flows
-		FROM netflow_samples
+		FROM %s
 		WHERE captured_at >= $1
-	`
+	`, src)
 	args := []any{from}
 	if routerID != "" {
 		query += " AND router_id = $2"
@@ -219,12 +225,12 @@ func (r *Reader) summaryUncached(ctx context.Context, rangeStr string, routerID 
 
 	res.AvgBps = res.TotalBps
 	// Bucket 5 menit: laju terakhir + puncak pada rentang terpilih.
-	bucketQuery := `
+	bucketQuery := fmt.Sprintf(`
 		SELECT EXTRACT(EPOCH FROM captured_at)::bigint,
 			COALESCE(SUM(CASE WHEN direction = 'down' THEN bytes ELSE 0 END), 0)::bigint,
 			COALESCE(SUM(CASE WHEN direction = 'up' THEN bytes ELSE 0 END), 0)::bigint
-		FROM netflow_samples
-		WHERE captured_at >= $1`
+		FROM %s
+		WHERE captured_at >= $1`, src)
 	bucketArgs := []any{from}
 	if routerID != "" {
 		bucketQuery += " AND router_id = $2"
@@ -241,14 +247,20 @@ func (r *Reader) summaryUncached(ctx context.Context, rangeStr string, routerID 
 			// lajunya dibagi waktu berlalu bucket ini supaya angka
 			// sekarang bergerak tiap polling, bukan beku 5 menit.
 			div := BucketSize.Seconds()
-			if elapsed := float64(time.Now().Unix() - at); elapsed >= 0 && elapsed < div {
+			if at < rawCutoffAt(time.Now()).Unix() {
+				// Titik rollup per jam, bukan bucket 5 menit.
+				div = time.Hour.Seconds()
+			} else if elapsed := float64(time.Now().Unix() - at); elapsed >= 0 && elapsed < div {
 				div = max(elapsed, 15)
 			}
 			res.CurrentRxBps = float64(rx*8) / div
 			res.CurrentTxBps = float64(tx*8) / div
 			res.CurrentAt = at
 			res.Series = append(res.Series, SummaryPoint{At: at, RxBps: res.CurrentRxBps, TxBps: res.CurrentTxBps})
-			if bps := float64((rx+tx)*8) / BucketSize.Seconds(); bps > res.PeakBps {
+			// Puncak bucket berjalan tetap dibagi 300 detik penuh
+			// (bukan waktu berlalu) supaya tidak melonjak di awal bucket.
+			peakDiv := max(div, BucketSize.Seconds())
+			if bps := float64((rx+tx)*8) / peakDiv; bps > res.PeakBps {
 				res.PeakBps = bps
 				res.PeakAt = at
 			}
@@ -276,15 +288,15 @@ func (r *Reader) summaryUncached(ctx context.Context, rangeStr string, routerID 
 		&res.TodayRxBytes, &res.TodayTxBytes, &res.TodayTotalBytes, &res.MappedCustomers)
 
 	// Cari antarmuka tersibuk dari router dengan sampel terbanyak
-	busyQuery := `
+	busyQuery := fmt.Sprintf(`
 		SELECT r.name, COALESCE(SUM(ns.bytes), 0)::bigint
-		FROM netflow_samples ns
+		FROM %s ns
 		JOIN routers r ON r.id = ns.router_id
 		WHERE ns.captured_at >= $1
 		GROUP BY r.name
 		ORDER BY 2 DESC
 		LIMIT 1
-	`
+	`, src)
 	var rName string
 	var rBytes int64
 	if err := r.db.QueryRow(ctx, busyQuery, from).Scan(&rName, &rBytes); err == nil && rName != "" {
@@ -305,8 +317,9 @@ func (r *Reader) TopTalkers(ctx context.Context, rangeStr string, routerID strin
 	d := parseRangeDuration(rangeStr)
 	from := time.Now().Add(-d)
 	secs := d.Seconds()
+	r.ensureRollupForRead(ctx, from)
 
-	query := `
+	query := fmt.Sprintf(`
 		SELECT
 			CASE WHEN ns.direction = 'up' THEN ns.src_ip ELSE ns.dst_ip END AS client_ip,
 			ns.customer_id::text,
@@ -319,10 +332,10 @@ func (r *Reader) TopTalkers(ctx context.Context, rangeStr string, routerID strin
 			COALESCE(SUM(ns.packets), 0)::bigint AS total_packets,
 			COALESCE(SUM(ns.flows), 0)::bigint AS total_flows,
 			MODE() WITHIN GROUP (ORDER BY ns.protocol) AS top_proto
-		FROM netflow_samples ns
+		FROM %s ns
 		LEFT JOIN customers c ON c.id = ns.customer_id
 		WHERE ns.captured_at >= $1
-	`
+	`, sourceSQL(from))
 	args := []any{from}
 	if routerID != "" {
 		query += " AND ns.router_id = $2"
@@ -396,6 +409,9 @@ func (r *Reader) CustomerUsage(ctx context.Context, rangeStr string, limit int) 
 		d = 30 * 24 * time.Hour
 	}
 	from := time.Now().Add(-d)
+	r.ensureRollupForRead(ctx, from)
+	src := sourceSQL(from)
+	cutoff := rawCutoffAt(time.Now()).Format(time.RFC3339)
 
 	query := fmt.Sprintf(`
 		WITH customer_buckets AS (
@@ -403,14 +419,14 @@ func (r *Reader) CustomerUsage(ctx context.Context, rangeStr string, limit int) 
 				customer_id,
 				captured_at,
 				SUM(bytes) AS bucket_bytes
-			FROM netflow_samples
+			FROM %s
 			WHERE captured_at >= $1 AND customer_id IS NOT NULL
 			GROUP BY customer_id, captured_at
 		),
 		customer_peaks AS (
 			SELECT
 				customer_id,
-				MAX(bucket_bytes * 8.0 / 300.0) AS peak_bps,
+				MAX(bucket_bytes * 8.0 / CASE WHEN captured_at < '%s'::timestamptz THEN 3600.0 ELSE 300.0 END) AS peak_bps,
 				(ARRAY_AGG(EXTRACT(EPOCH FROM captured_at)::bigint ORDER BY bucket_bytes DESC))[1] AS peak_epoch
 			FROM customer_buckets
 			GROUP BY customer_id
@@ -428,13 +444,13 @@ func (r *Reader) CustomerUsage(ctx context.Context, rangeStr string, limit int) 
 			cp.peak_bps,
 			cp.peak_epoch
 		FROM customers c
-		JOIN netflow_samples ns ON ns.customer_id = c.id
+		JOIN %s ns ON ns.customer_id = c.id
 		LEFT JOIN customer_peaks cp ON cp.customer_id = c.id
 		WHERE ns.captured_at >= $1
 		GROUP BY c.id, c.name, c.pppoe_username, c.odp_name, cp.peak_bps, cp.peak_epoch
 		ORDER BY total_bytes DESC
 		LIMIT %d
-	`, limit)
+	`, src, cutoff, src, limit)
 
 	rows, err := r.db.Query(ctx, query, from)
 	if err != nil {
@@ -505,12 +521,13 @@ func (r *Reader) Sessions(ctx context.Context, filter SessionFilter) ([]SessionR
 	}
 	d := parseRangeDuration(filter.RangeStr)
 	from := time.Now().Add(-d)
+	r.ensureRollupForRead(ctx, from)
 
 	// Agregat per pelanggan/arah/lawan di SQL: baris bucket 5 menit mentah
 	// 5.000 terpotong hanya menutup ~15 menit terakhir dan payload 2,3 MB
 	// membuat muat awal/polling beku. Hasil agregat menutup seluruh
 	// rentang dengan baris jauh lebih sedikit, terbesar dulu.
-	query := `
+	query := fmt.Sprintf(`
 		SELECT
 			md5(COALESCE(ns.router_id::text,'') || COALESCE(ns.customer_id::text,'') ||
 				COALESCE(ns.direction,'') || ns.src_ip || ns.dst_ip ||
@@ -531,12 +548,12 @@ func (r *Reader) Sessions(ctx context.Context, filter SessionFilter) ([]SessionR
 			SUM(ns.flows)::bigint,
 			EXTRACT(EPOCH FROM MAX(ns.captured_at))::bigint,
 			CASE WHEN onu.pon_index IS NOT NULL THEN 'PON-' || onu.pon_index::text ELSE NULL END AS pon_port
-		FROM netflow_samples ns
+		FROM %s ns
 		LEFT JOIN routers r ON r.id = ns.router_id
 		LEFT JOIN customers c ON c.id = ns.customer_id
 		LEFT JOIN olt_onus onu ON onu.customer_id = c.id
 		WHERE ns.captured_at >= $1
-	`
+	`, sourceSQL(from))
 	args := []any{from}
 	paramIdx := 2
 

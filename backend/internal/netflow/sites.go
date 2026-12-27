@@ -438,7 +438,14 @@ func lookupDomain(ctx context.Context, ip string) string {
 // untuk filter yang sama: "sedang dibuka saat scan terakhir".
 // Tanpa LIMIT: semua baris peer hasil GROUP BY dikembalikan.
 func (r *Reader) sitesRows(ctx context.Context, from time.Time, routerID, customerID, customerName string, liveOnly bool) ([]CustomerSiteRecord, error) {
-	query := `
+	// Riwayat >48 jam dari rollup per jam + mentah; liveOnly tetap
+	// mentah saja (bucket 5 menit terakhir).
+	src := "netflow_samples"
+	if !liveOnly {
+		r.ensureRollupForRead(ctx, from)
+		src = sourceSQL(from)
+	}
+	query := fmt.Sprintf(`
 		SELECT
 			COALESCE(ns.customer_id::text, ''),
 			COALESCE(c.name, 'Belum terpetakan'),
@@ -452,9 +459,9 @@ func (r *Reader) sitesRows(ctx context.Context, from time.Time, routerID, custom
 			COALESCE(SUM(ns.flows), 0)::bigint,
 			COALESCE(SUM(ns.packets), 0)::bigint,
 			EXTRACT(EPOCH FROM MAX(ns.captured_at))::bigint
-		FROM netflow_samples ns
+		FROM %s ns
 		LEFT JOIN customers c ON c.id = ns.customer_id
-		WHERE ns.captured_at >= $1`
+		WHERE ns.captured_at >= $1`, src)
 	args := []any{from}
 	add := func(cond string, val any) {
 		args = append(args, val)
@@ -546,8 +553,8 @@ func siteCustKey(rec CustomerSiteRecord) string {
 }
 
 // Sites mengagregat seluruh sampel rentang terpilih di SQL
-// (netflow_samples PostgreSQL persisten; retensi bawaan 7 hari,
-// jadi riwayat 24 jam tidak hilang saat restart/deploy).
+// (PostgreSQL persisten; mentah 48 jam + rollup per jam 8 hari,
+// jadi riwayat 7 hari tidak hilang saat restart/deploy).
 // Tanpa filter pelanggan payload diringkas per pelanggan x kategori
 // + Lainnya per IP lawan. Dengan customerID/customerName payload
 // lengkap per pelanggan itu: semua situs/kategori/domain riwayat
@@ -572,7 +579,7 @@ const sitesCacheTTL = 90 * time.Second
 
 func (r *Reader) Sites(ctx context.Context, rangeStr string, routerID string, customerID string, customerName string) (*SitesData, error) {
 	switch rangeStr {
-	case "1h", "6h", "24h", "7d", "30d":
+	case "1h", "6h", "12h", "24h", "3d", "7d", "30d":
 	default:
 		rangeStr = "1h"
 	}

@@ -2,7 +2,8 @@
 // tiap detik dari memori; sisanya adalah arsip histori (traffic_samples) yang
 // diringkas ke resolusi yang cukup agar tiap rentang berisi paling banyak
 // sekitar 400 titik.
-export type TrafficRangeId = "live" | "1h" | "6h" | "24h" | "7d";
+// "12h"/"3d" hanya dipakai grafik NetFlow, bukan picker dashboard.
+export type TrafficRangeId = "live" | "1h" | "6h" | "12h" | "24h" | "3d" | "7d";
 
 export interface TrafficRange {
   id: TrafficRangeId;
@@ -23,6 +24,15 @@ export const TRAFFIC_RANGES: readonly TrafficRange[] = [
 
 export const DEFAULT_RANGE: TrafficRangeId = "live";
 
+const EXTRA_RANGES: Partial<Record<TrafficRangeId, TrafficRange>> = {
+  "12h": { id: "12h", label: "12 jam", seconds: 12 * 3600, stepSeconds: 300 },
+  "3d": { id: "3d", label: "3 hari", seconds: 3 * 24 * 3600, stepSeconds: 900 },
+};
+
 export function getRange(id: TrafficRangeId): TrafficRange {
-  return TRAFFIC_RANGES.find((range) => range.id === id) ?? TRAFFIC_RANGES[0];
+  return (
+    TRAFFIC_RANGES.find((range) => range.id === id) ??
+    EXTRA_RANGES[id] ??
+    TRAFFIC_RANGES[0]
+  );
 }

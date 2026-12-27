@@ -13,7 +13,7 @@ const PAD = { top: 12, right: 12, bottom: 26, left: 78 };
 function formatTick(epoch: number, range: FlowRange): string {
   const d = new Date(epoch * 1000);
   const p = (n: number) => String(n).padStart(2, "0");
-  return range === "7d"
+  return range === "3d" || range === "7d"
     ? `${p(d.getDate())}/${p(d.getMonth() + 1)}`
     : `${p(d.getHours())}:${p(d.getMinutes())}`;
 }

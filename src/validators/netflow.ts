@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 export const netflowQuerySchema = z.object({
-  range: z.enum(["1h", "6h", "24h", "7d"]).default("1h"),
+  range: z.enum(["1h", "6h", "12h", "24h", "3d", "7d"]).default("1h"),
   routerId: z.string().uuid().optional(),
   protocol: z.enum(["TCP", "UDP", "ICMP", "ALL"]).optional(),
   app: z.string().trim().max(100).optional(),

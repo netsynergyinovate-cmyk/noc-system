@@ -13,11 +13,11 @@ import (
 // dipertahankan apa adanya (keputusan produk terpisah, rencana §3.4).
 
 var flowRangeSeconds = map[string]int64{
-	"1h": 3600, "6h": 21600, "24h": 86400, "7d": 604800,
+	"1h": 3600, "6h": 21600, "12h": 43200, "24h": 86400, "3d": 259200, "7d": 604800,
 }
 
 var flowHistoryStepSeconds = map[string]int64{
-	"1h": 60, "6h": 300, "24h": 900, "7d": 7200,
+	"1h": 60, "6h": 300, "12h": 600, "24h": 900, "3d": 3600, "7d": 7200,
 }
 
 type mockApp struct {

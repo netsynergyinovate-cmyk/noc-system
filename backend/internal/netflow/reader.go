@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -64,6 +66,38 @@ func (r *Reader) releaseHeavy() {
 	case <-r.heavySem:
 	default:
 	}
+}
+
+
+// cacheTTL: rentang panjang tidak perlu refresh 60 detik. Prewarm
+// PR128 me-refresh 30 kunci tiap siklus >45 detik = scan mentah
+// tanpa henti, load ORI 31, halaman pengguna ikut lama. TTL:
+// 1j 60dtk, 6j 5mnt, 12j/1h 15mnt, 3h/7h 30mnt. Pengguna tetap
+// dilayani cache seketika; angka rentang panjang memang agregat lama.
+func cacheTTL(key string) time.Duration {
+	switch {
+	case strings.Contains(key, "|7d"), strings.Contains(key, "RangeStr:7d"), strings.Contains(key, "|3d"), strings.Contains(key, "RangeStr:3d"):
+		return 30 * time.Minute
+	case strings.Contains(key, "|24h"), strings.Contains(key, "RangeStr:24h"), strings.Contains(key, "|12h"), strings.Contains(key, "RangeStr:12h"):
+		return 15 * time.Minute
+	case strings.Contains(key, "|6h"), strings.Contains(key, "RangeStr:6h"):
+		return 5 * time.Minute
+	default:
+		return 60 * time.Second
+	}
+}
+
+func loadAvg1() float64 {
+	raw, err := os.ReadFile("/proc/loadavg")
+	if err != nil {
+		return 0
+	}
+	f := strings.Fields(string(raw))
+	if len(f) == 0 {
+		return 0
+	}
+	v, _ := strconv.ParseFloat(f[0], 64)
+	return v
 }
 
 // SummaryData mewakili agregat trafik masuk/keluar.
@@ -208,7 +242,7 @@ func cached[T any](r *Reader, ctx context.Context, key string, fn func(context.C
 		r.inflight = map[string]*readerCall{}
 	}
 	if e, ok := r.cache[key]; ok {
-		if time.Since(e.at) >= 60*time.Second {
+		if time.Since(e.at) >= cacheTTL(key) {
 			if _, busy := r.inflight[key]; !busy {
 				call := &readerCall{done: make(chan struct{})}
 				r.inflight[key] = call
@@ -292,7 +326,7 @@ func cachedWait[T any](r *Reader, ctx context.Context, key string, fn func(conte
 		r.cache = map[string]*readerCacheEntry{}
 		r.inflight = map[string]*readerCall{}
 	}
-	if e, ok := r.cache[key]; ok && time.Since(e.at) < 45*time.Second {
+	if e, ok := r.cache[key]; ok && time.Since(e.at) < cacheTTL(key) {
 		r.cacheMu.Unlock()
 		return e.data.(T), nil
 	}
@@ -426,6 +460,16 @@ func (r *Reader) Warm(ctx context.Context) {
 			if ctx.Err() != nil {
 				return
 			}
+			// Load ORI tinggi: tunda prewarm, jangan tambah thrash.
+			// Pengguna dilayani snapshot/cache; refresh menyusul
+			// saat disk lega.
+			for loadAvg1() > 6 {
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(20 * time.Second):
+				}
+			}
 			wctx, wcancel := context.WithTimeout(ctx, 300*time.Second)
 			_, _ = cachedWait(r, wctx, "summary|"+rng+"|", func(c context.Context) (*SummaryData, error) {
 				return r.summaryUncached(c, rng, "")
@@ -442,11 +486,16 @@ func (r *Reader) Warm(ctx context.Context) {
 				return r.topTalkersUncached(c, rng, "", 10)
 			})
 			wcancel()
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(10 * time.Second):
+			}
 		}
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(45 * time.Second):
+		case <-time.After(60 * time.Second):
 		}
 	}
 }

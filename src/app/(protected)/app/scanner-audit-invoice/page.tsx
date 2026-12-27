@@ -19,6 +19,9 @@ import {
   TrendingDown,
   TrendingUp,
   Trophy,
+  Plus,
+  Trash2,
+  Wrench,
   TriangleAlert,
   Upload,
   Users,
@@ -51,6 +54,9 @@ type Row = {
   status?: string;
   terkumpul?: number;
   sisa?: number;
+  kasirTagihan?: number;
+  selisih?: number;
+  diSistem?: boolean;
 };
 type Audit = {
   month: string;
@@ -71,9 +77,25 @@ type Audit = {
   activeUnbilled: string[];
   kasirGross: number;
   kasirDiff: number;
+  activeTotal?: number;
+  invoiceNoActive?: string[];
+  nominalDiffCount?: number;
+  nominalDiffTotal?: number;
+  systemGross?: number;
+  systemCount?: number;
   fileName?: string;
   fileSize?: number;
 };
+type Expense = { id: number; month: string; category: string; name: string; amount: number; recurring: boolean; note: string; active: boolean; source: string };
+type ExpenseSummary = { month: string; items: Expense[]; autoItems: Expense[]; pajak: number; bhp: number; uso: number; alat: number; lainnya: number; total: number; extraDeduct: number; netFixed: number; gross: number; netMitra: number; marginFixed: number };
+const EXP_CATS: { key: string; label: string; cls: string }[] = [
+  { key: "pajak", label: "Pajak", cls: "bg-warning" },
+  { key: "bhp", label: "BHP", cls: "bg-primary" },
+  { key: "uso", label: "USO", cls: "bg-chart-2" },
+  { key: "alat", label: "Alat", cls: "bg-destructive" },
+  { key: "lainnya", label: "Lainnya", cls: "bg-muted-foreground" },
+];
+const catLabel = (k: string) => EXP_CATS.find((c) => c.key === k)?.label || k;
 type ImportStage = "mengunggah" | "membaca" | "mencocokkan" | "menyimpan" | "selesai" | "gagal";
 type ImportJob = {
   jobId?: string;
@@ -144,6 +166,7 @@ const TABS: { label: string; short: string; icon: LucideIcon; active: string; id
   { label: "Perbandingan", short: "Banding", icon: ArrowLeftRight, active: "data-[state=active]:bg-chart-2 data-[state=active]:text-background", idleIcon: "text-chart-2" },
   { label: "Selisih & Potongan", short: "Selisih", icon: Scale, active: "data-[state=active]:bg-warning data-[state=active]:text-background", idleIcon: "text-warning" },
   { label: "Pendapatan", short: "Pendapatan", icon: TrendingUp, active: "data-[state=active]:bg-success data-[state=active]:text-background", idleIcon: "text-success" },
+  { label: "Pengeluaran Tetap", short: "Pengeluaran", icon: Wallet, active: "data-[state=active]:bg-destructive data-[state=active]:text-background", idleIcon: "text-destructive" },
   { label: "Revisi CS", short: "Revisi", icon: History, active: "data-[state=active]:bg-destructive data-[state=active]:text-background", idleIcon: "text-destructive" },
 ];
 
@@ -229,6 +252,9 @@ export default function ScannerAuditInvoicePage() {
   const [audit, setAudit] = useState<Audit | null>(null);
   const [history, setHistory] = useState<Audit[]>([]);
   const [acc, setAcc] = useState<Acc[]>([]);
+  const [exp, setExp] = useState<ExpenseSummary | null>(null);
+  const [expForm, setExpForm] = useState<{ id: number; category: string; name: string; amount: string; recurring: boolean; note: string }>({ id: 0, category: "alat", name: "", amount: "", recurring: true, note: "" });
+  const [expBusy, setExpBusy] = useState(false);
   const [popup, setPopup] = useState<{ title: string; body: string } | null>(null);
   const [msg, setMsg] = useState<{ text: string; ok: boolean } | null>(null);
   const [loading, setLoading] = useState(false);
@@ -242,14 +268,16 @@ export default function ScannerAuditInvoicePage() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [a, h, ac] = await Promise.all([
+      const [a, h, ac, ex] = await Promise.all([
         backendGet<Audit | null>("/api/v1/scanner", { month }),
         backendGet<Audit[] | null>("/api/v1/scanner/history", { month }),
         backendGet<Acc[] | null>("/api/v1/scanner/accumulation"),
+        backendGet<ExpenseSummary | null>("/api/v1/scanner/expenses", { month }).catch(() => null),
       ]);
       setAudit(a);
       setHistory(h || []);
       setAcc(ac || []);
+      setExp(ex);
     } catch (e) {
       setMsg({ text: e instanceof Error ? e.message : "Gagal memuat", ok: false });
     } finally {
@@ -259,6 +287,58 @@ export default function ScannerAuditInvoicePage() {
   useEffect(() => {
     load();
   }, [load]);
+
+  async function expenseMutate(method: string, path: string, body?: unknown) {
+    const attempt = async () => {
+      const t = await fetch("/api/realtime/ticket", { method: "POST" });
+      const tj = await t.json().catch(() => ({}));
+      const ticket = tj?.data as { token?: string; apiUrl?: string } | undefined;
+      if (!t.ok || !ticket?.token || !ticket?.apiUrl) throw new Error("Tiket backend tidak bisa diterbitkan. Masuk ulang lalu coba lagi.");
+      return fetch(`${ticket.apiUrl}${path}`, {
+        method,
+        headers: { Authorization: `Bearer ${ticket.token}`, "Content-Type": "application/json" },
+        body: body ? JSON.stringify(body) : undefined,
+      });
+    };
+    let res = await attempt();
+    if (res.status === 401) res = await attempt();
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(json?.error || `Server menjawab HTTP ${res.status}.`);
+    return json?.data;
+  }
+  async function saveExpense() {
+    const amount = Number(expForm.amount.replace(/[^0-9]/g, ""));
+    if (!expForm.name.trim() || !(amount > 0)) {
+      setMsg({ text: "Isi nama pengeluaran dan nominal lebih dari Rp0 dulu.", ok: false });
+      return;
+    }
+    setExpBusy(true);
+    try {
+      const body = { month, category: expForm.category, name: expForm.name.trim(), amount, recurring: expForm.recurring, note: expForm.note.trim(), active: true };
+      if (expForm.id) await expenseMutate("PUT", `/api/v1/scanner/expenses/${expForm.id}`, body);
+      else await expenseMutate("POST", "/api/v1/scanner/expenses", body);
+      setExpForm({ id: 0, category: "alat", name: "", amount: "", recurring: true, note: "" });
+      setMsg({ text: "Pengeluaran tersimpan di database.", ok: true });
+      load();
+    } catch (e) {
+      setMsg({ text: e instanceof Error ? e.message : "Gagal menyimpan pengeluaran", ok: false });
+    } finally {
+      setExpBusy(false);
+    }
+  }
+  async function deleteExpense(e: Expense) {
+    if (!window.confirm(`Hapus pengeluaran "${e.name}" ${rp(e.amount)}?`)) return;
+    setExpBusy(true);
+    try {
+      await expenseMutate("DELETE", `/api/v1/scanner/expenses/${e.id}`);
+      setMsg({ text: "Pengeluaran dihapus dari database.", ok: true });
+      load();
+    } catch (err) {
+      setMsg({ text: err instanceof Error ? err.message : "Gagal menghapus", ok: false });
+    } finally {
+      setExpBusy(false);
+    }
+  }
 
   async function importPdf(file: File, note: string) {
     const failLocal = (text: string) => {
@@ -358,6 +438,17 @@ export default function ScannerAuditInvoicePage() {
   const deltaNet = prevAcc ? a.netMitra - prevAcc.net : 0;
   const deltaNetPct = prevAcc?.net ? (deltaNet / prevAcc.net) * 100 : 0;
   const pusatLain = Math.max(0, a.gross - a.ppn - a.bhpUso - a.otherTax - a.netMitra);
+  const expTotal = exp?.total ?? a.ppn + a.bhpUso;
+  const netFixed = exp?.netFixed ?? a.netMitra;
+  const marginFixed = exp?.marginFixed ?? margin;
+  const expParts: [string, number, string][] = [
+    ["Pajak", exp?.pajak ?? a.ppn, "bg-warning"],
+    ["BHP", exp?.bhp ?? a.bhpUso, "bg-primary"],
+    ["USO", exp?.uso ?? 0, "bg-chart-2"],
+    ["Alat", exp?.alat ?? 0, "bg-destructive"],
+    ["Lainnya", exp?.lainnya ?? 0, "bg-muted-foreground"],
+  ];
+  const diffRows = a.rows.filter((r) => (r.selisih ?? 0) !== 0);
   const topRows = [...a.rows].sort((x, y) => y.tagihan - x.tagihan).slice(0, 5);
   const maxTop = Math.max(1, ...topRows.map((r) => r.tagihan));
   let cumGross = 0;
@@ -406,7 +497,7 @@ export default function ScannerAuditInvoicePage() {
       </div>
 
       <Tabs value={String(tab)} onValueChange={(v) => setTab(Number(v))}>
-        <TabsList className="grid w-full grid-cols-3 gap-1 max-sm:group-data-[orientation=horizontal]/tabs:h-auto sm:flex sm:justify-start">
+        <TabsList className="grid w-full grid-cols-4 gap-1 max-sm:group-data-[orientation=horizontal]/tabs:h-auto sm:flex sm:justify-start">
           {TABS.map((t, i) => {
             const Icon = t.icon;
             return (
@@ -694,7 +785,8 @@ export default function ScannerAuditInvoicePage() {
             <StatCard label="CS/Admin" value={rp(a.gross)} sub={`${a.rowCount} invoice`} icon={FileText} tone="neutral" />
             <StatCard label="Kasir Netsi" value={rp(a.kasirGross)} sub="disamakan" icon={Receipt} tone="success" />
             <StatCard label="Selisih" value={rp(a.kasirDiff)} sub={a.kasirDiff === 0 ? "cocok" : "perlu dicek"} icon={Scale} tone={a.kasirDiff === 0 ? "success" : "warning"} />
-            <StatCard label="Aktif terinvoice" value={String(a.activeMatched)} sub={`${a.activeUnbilled?.length || 0} aktif belum invoice`} icon={Users} tone="neutral" onClick={() => showPopup("Aktif belum terinvoice", (a.activeUnbilled || []).join("\n") || "Tidak ada")} />
+            <StatCard label="Sistem (RunsNet)" value={rp(a.systemGross || 0)} sub={`${a.systemCount || 0} invoice periode ini`} icon={Database} tone="neutral" onClick={() => showPopup("Sistem vs CS/Admin", `CS/Admin ${rp(a.gross)} (${a.rowCount} baris)\nKasir kode sama ${rp(a.kasirGross)}\nSistem semua invoice periode ${rp(a.systemGross || 0)} (${a.systemCount || 0} invoice)\nSelisih CS-Kasir ${rp(a.kasirDiff)}`)} />
+            <StatCard label="Aktif terinvoice" value={`${a.activeMatched}/${a.activeTotal || a.activeMatched}`} sub={`${a.activeUnbilled?.length || 0} aktif belum invoice`} icon={Users} tone="neutral" onClick={() => showPopup("Aktif belum terinvoice", (a.activeUnbilled || []).join("\n") || "Tidak ada")} />
           </div>
           <div className="flex flex-wrap items-center gap-3 rounded-lg border bg-card p-3 text-card-foreground shadow-xs">
             <div className="rounded-lg bg-primary/10 p-4">
@@ -712,7 +804,39 @@ export default function ScannerAuditInvoicePage() {
               selisih {rp(a.kasirDiff)}
             </span>
           </div>
-          <ChartCard className="flex-1" title="Akumulasi pendapatan" info="Akumulasi kotor vs bersih mitra per bulan dari hasil scanner versi terakhir tiap bulan." onInfo={showPopup}>
+          <div className="grid shrink-0 grid-cols-2 gap-2 text-sm sm:grid-cols-4 sm:gap-3">
+            <button type="button" onClick={() => showPopup("Aktif belum invoice", (a.activeUnbilled || []).join("\n") || "Tidak ada")} className="rounded-lg border bg-card p-3 text-left shadow-xs">
+              <span className="text-xs text-muted-foreground">Aktif belum invoice</span>
+              <b className="block text-lg tabular-nums text-warning">{a.activeUnbilled?.length || 0} pelanggan</b>
+            </button>
+            <button type="button" onClick={() => showPopup("Invoice tanpa pelanggan aktif", (a.invoiceNoActive || []).join("\n") || "Tidak ada")} className="rounded-lg border bg-card p-3 text-left shadow-xs">
+              <span className="text-xs text-muted-foreground">Invoice tanpa aktif</span>
+              <b className="block text-lg tabular-nums text-destructive">{a.invoiceNoActive?.length || 0} baris</b>
+            </button>
+            <button type="button" onClick={() => showPopup("Nominal beda CS vs Kasir", diffRows.slice(0, 30).map((r) => `${r.nama}: CS ${rp(r.tagihan)} vs Kasir ${rp(r.kasirTagihan || 0)} (selisih ${rp(r.selisih || 0)})`).join("\n") || "Tidak ada nominal beda")} className="rounded-lg border bg-card p-3 text-left shadow-xs">
+              <span className="text-xs text-muted-foreground">Nominal beda</span>
+              <b className="block text-lg tabular-nums text-warning">{a.nominalDiffCount || 0} baris · {rpShort(a.nominalDiffTotal || 0)}</b>
+            </button>
+            <button type="button" onClick={() => setTab(5)} className="rounded-lg border bg-card p-3 text-left shadow-xs">
+              <span className="text-xs text-muted-foreground">Bersih sesudah pengeluaran</span>
+              <b className="block text-lg tabular-nums text-success">{rpShort(netFixed)}</b>
+              <span className="text-xs text-muted-foreground">potongan {rpShort(expTotal)} · margin {pct1(marginFixed)}</span>
+            </button>
+          </div>
+          <div className="grid min-h-0 flex-1 gap-3 lg:grid-cols-2">
+          <ChartCard title="Batang CS vs Kasir vs Sistem" info="Tiga sumber dibandingkan: total PDF CS/Admin, total Kasir berkode invoice sama, dan total semua invoice sistem periode ini. Selisih per kategori ada di kartu atas." onInfo={showPopup}>
+            <div className="mt-2 flex min-h-0 flex-1 items-end gap-4">
+              {([["CS/Admin", a.gross, "bg-primary"], ["Kasir", a.kasirGross, "bg-success"], ["Sistem", a.systemGross || 0, "bg-chart-2"]] as [string, number, string][]).map(([n, v, c]) => (
+                <div key={n} className="flex h-full min-w-0 flex-1 flex-col justify-end text-center">
+                  <div className="truncate text-xs tabular-nums text-muted-foreground">{rpShort(v)}</div>
+                  <div className="flex min-h-0 flex-1 items-end justify-center"><div style={{ height: `${Math.max(3, (v / Math.max(1, a.gross, a.kasirGross, a.systemGross || 0)) * 100)}%` }} className={`w-full max-w-16 rounded-t-lg transition-all duration-500 motion-reduce:transition-none ${c}`} /></div>
+                  <div className="mt-1 text-xs font-bold">{n}</div>
+                </div>
+              ))}
+            </div>
+            <div className="mt-1 text-xs text-muted-foreground">Terkumpul {rp(a.collected)} ({pct}%) · belum {rp(a.uncollected)} · klik pelanggan di daftar Hasil untuk detail.</div>
+          </ChartCard>
+          <ChartCard title="Akumulasi pendapatan" info="Akumulasi kotor vs bersih mitra per bulan dari hasil scanner versi terakhir tiap bulan." onInfo={showPopup}>
             {acc.length ? (
               <>
                 <div className="mt-2 flex min-h-0 flex-1 items-end gap-3 sm:gap-6">
@@ -740,6 +864,7 @@ export default function ScannerAuditInvoicePage() {
               </p>
             )}
           </ChartCard>
+          </div>
         </div>
       )}
 
@@ -750,9 +875,20 @@ export default function ScannerAuditInvoicePage() {
             <StatCard label="Kotor" value={rp(a.gross)} sub={a.month} icon={Wallet} tone="neutral" />
             <StatCard label="PPN 11%" value={"−" + rp(a.ppn)} sub="dari DPP" icon={Receipt} tone="warning" onClick={() => showPopup("PPN 11%", `Pajak pertambahan nilai 11% dari DPP: ${rp(a.ppn)}`)} />
             <StatCard label="BHP/USO 1,75%" value={"−" + rp(a.bhpUso)} sub="pungutan negara" icon={Scale} tone="neutral" onClick={() => showPopup("BHP/USO", `BHP = Biaya Hak Penyelenggaraan telekomunikasi. USO = Universal Service Obligation (layanan universal). Gabungan 1,75% dari kotor: ${rp(a.bhpUso)}, dipotong sebelum bersih mitra.`)} />
-            <StatCard label="Bersih Mitra Jefri" value={rp(a.netMitra)} sub="hak mitra" icon={TrendingUp} tone="success" />
+            <StatCard label="Bersih tetap" value={rp(netFixed)} sub="sesudah semua pengeluaran" icon={TrendingUp} tone="success" onClick={() => setTab(5)} />
           </div>
-          <ChartCard className="flex-1" title="Kotor → potongan → bersih" info="Alur pendapatan: kotor dikurangi PPN, BHP/USO, dan pajak lain menjadi bersih hak Mitra Jefri." onInfo={showPopup}>
+          <div className="grid shrink-0 grid-cols-3 gap-2 text-sm sm:gap-3">
+            <button type="button" onClick={() => setTab(5)} className="rounded-lg border bg-card p-3 text-left shadow-xs"><span className="text-xs text-muted-foreground">Alat</span><b className="block tabular-nums text-destructive">−{rp(exp?.alat ?? 0)}</b></button>
+            <button type="button" onClick={() => setTab(5)} className="rounded-lg border bg-card p-3 text-left shadow-xs"><span className="text-xs text-muted-foreground">Lainnya</span><b className="block tabular-nums">−{rp(exp?.lainnya ?? 0)}</b></button>
+            <button type="button" onClick={() => showPopup("Penyebab selisih", [
+              a.kasirDiff === 0 ? "CS/Admin dan Kasir cocok, tidak ada selisih total." : `Total CS/Admin beda ${rp(a.kasirDiff)} dari Kasir: biasanya ada invoice di PDF yang belum masuk Kasir, atau nominalnya beda.`,
+              (a.activeUnbilled?.length || 0) > 0 ? `${a.activeUnbilled?.length} pelanggan aktif belum ada invoice-nya di PDF: CS belum menerbitkan atau PDF belum lengkap.` : "Semua pelanggan aktif sudah terinvoice.",
+              (a.invoiceNoActive?.length || 0) > 0 ? `${a.invoiceNoActive?.length} baris invoice tidak cocok pelanggan aktif: bisa pelanggan berhenti/cuti atau ID salah ketik.` : "Tidak ada invoice tanpa pelanggan aktif.",
+              (a.nominalDiffCount || 0) > 0 ? `${a.nominalDiffCount} baris nominalnya beda antara PDF dan Kasir, total selisih ${rp(a.nominalDiffTotal || 0)}.` : "Nominal per baris cocok dengan Kasir.",
+            ].join("\n"))} className="rounded-lg border bg-card p-3 text-left shadow-xs"><span className="text-xs text-muted-foreground">Penyebab selisih</span><b className="block text-warning">Klik penjelasan awam</b></button>
+          </div>
+          <div className="grid min-h-0 flex-1 gap-3 lg:grid-cols-2">
+          <ChartCard title="Kotor → potongan → bersih tetap" info="Alur pendapatan: kotor dikurangi PPN, BHP/USO, dan pajak lain menjadi bersih hak Mitra Jefri." onInfo={showPopup}>
             <div className="mt-2 flex min-h-0 flex-1 items-end gap-3 sm:gap-5">
               {(
                 [
@@ -776,9 +912,21 @@ export default function ScannerAuditInvoicePage() {
               ))}
             </div>
             <p className="mt-3 text-sm text-muted-foreground">
-              BHP/USO: pungutan negara penyelenggaraan telekomunikasi + layanan universal. Pajak lainnya: {rp(a.otherTax)} (belum ada di invoice; kalau CS menambah, otomatis masuk rincian + akumulasi).
+              Potongan dari tab Pengeluaran Tetap ikut dihitung. Pajak/BHP/USO otomatis dari invoice, manual mengganti otomatis supaya tidak dobel.
             </p>
           </ChartCard>
+          <ChartCard title="Selisih per baris CS vs Kasir" info="Baris yang nominal PDF-nya beda dari Kasir, atau belum ada di Kasir. Klik baris untuk detail pelanggan." onInfo={showPopup}>
+            <div className="min-h-0 flex-1 overflow-auto">
+              {diffRows.map((r) => (
+                <button key={r.kodeInvoice} type="button" onClick={() => showPopup(r.nama, `${r.kodeInvoice} · ID ${r.idPelanggan}\nCS/Admin ${rp(r.tagihan)}\nKasir ${rp(r.kasirTagihan || 0)}\nSelisih ${rp(r.selisih || 0)}\n${r.diSistem ? "Ada di sistem, nominal beda." : "Belum ada di Kasir/sistem."}\nStatus ${r.status || "belum"} · terkumpul ${rp(r.terkumpul || 0)} · sisa ${rp(r.sisa ?? r.tagihan)}`)} className="block w-full border-b py-2 text-left text-sm last:border-0">
+                  <span className="flex justify-between gap-2"><b className="min-w-0 truncate">{r.nama}</b><span className="shrink-0 tabular-nums text-warning">{rp(r.selisih || 0)}</span></span>
+                  <span className="text-xs text-muted-foreground">CS {rp(r.tagihan)} vs Kasir {rp(r.kasirTagihan || 0)}{r.diSistem ? "" : " · belum di Kasir"}</span>
+                </button>
+              ))}
+              {!diffRows.length && <p className="mt-2 text-sm text-success">Tidak ada selisih per baris. CS/Admin cocok Kasir.</p>}
+            </div>
+          </ChartCard>
+          </div>
         </div>
       )}
 
@@ -786,11 +934,18 @@ export default function ScannerAuditInvoicePage() {
         <div key="tab-pendapatan" className="flex min-h-0 flex-1 flex-col gap-3 animate-in fade-in-50 duration-200 motion-reduce:animate-none">
           {emptyNote}
           <div className="grid shrink-0 grid-cols-2 gap-2 sm:gap-3 lg:grid-cols-4">
-            <StatCard label="Laba bersih Mitra" value={rp(a.netMitra)} sub={`dari kotor ${rpShort(a.gross)}`} icon={TrendingUp} tone="success" onClick={() => showPopup("Laba bersih Mitra", `Kotor ${rp(a.gross)}\n− PPN ${rp(a.ppn)}\n− BHP/USO ${rp(a.bhpUso)}\n− Bagian pusat & potongan lain ${rp(pusatLain)}\n= Bersih ${rp(a.netMitra)}`)} />
-            <StatCard label="Margin laba bersih" value={pct1(margin)} sub="bersih ÷ kotor" icon={Target} tone="neutral" onClick={() => showPopup("Margin laba bersih", `${rp(a.netMitra)} ÷ ${rp(a.gross)} = ${pct1(margin)}`)} />
+            <StatCard label="Bersih tetap" value={rp(netFixed)} sub={`sesudah pengeluaran · kotor ${rpShort(a.gross)}`} icon={TrendingUp} tone="success" onClick={() => showPopup("Laba bersih Mitra", `Kotor ${rp(a.gross)}\n− PPN ${rp(a.ppn)}\n− BHP/USO ${rp(a.bhpUso)}\n− Bagian pusat & potongan lain ${rp(pusatLain)}\n= Bersih ${rp(a.netMitra)}`)} />
+            <StatCard label="Margin bersih tetap" value={pct1(marginFixed)} sub="bersih tetap ÷ kotor" icon={Target} tone="neutral" onClick={() => showPopup("Margin laba bersih", `${rp(a.netMitra)} ÷ ${rp(a.gross)} = ${pct1(margin)}`)} />
             <StatCard label={prevAcc ? `Untung/rugi vs ${monthShort(prevAcc.month)}` : "Untung/rugi vs bulan lalu"} value={prevAcc ? `${deltaNet >= 0 ? "+" : "−"}${rpShort(Math.abs(deltaNet))}` : "Belum ada"} sub={prevAcc ? `${deltaNet >= 0 ? "naik" : "turun"} ${pct1(Math.abs(deltaNetPct))} dari bersih ${rpShort(prevAcc.net)}` : "bulan lama belum ada di database"} icon={deltaNet >= 0 ? TrendingUp : TrendingDown} tone={!prevAcc ? "neutral" : deltaNet >= 0 ? "success" : "danger"} onClick={() => showPopup("Untung/rugi vs bulan lalu", prevAcc ? `Bersih ${a.month}: ${rp(a.netMitra)}\nBersih ${prevAcc.month}: ${rp(prevAcc.net)}\nSelisih: ${deltaNet >= 0 ? "+" : "−"}${rp(Math.abs(deltaNet))} (${pct1(deltaNetPct)})` : "Belum ada hasil scanner bulan sebelumnya di database, jadi perbandingan belum bisa dihitung. Impor PDF bulan lalu untuk mengisinya — angka tidak dikarang.")} />
             <StatCard label="Target terkumpul" value={`${pct}%`} sub={`sisa ${rpShort(a.uncollected)} dari ${rpShort(a.gross)}`} icon={Wallet} tone={pct >= 100 ? "success" : "warning"} onClick={() => showPopup("Target terkumpul", `Target 100% invoice: ${rp(a.gross)}\nTerkumpul real Kasir: ${rp(a.collected)} (${pct}%)\nBelum terkumpul: ${rp(a.uncollected)}`)} />
           </div>
+          <button type="button" onClick={() => setTab(5)} className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border bg-card p-3 text-left text-sm shadow-xs">
+            <b>Analisis bersih tetap:</b>
+            <span className="tabular-nums">Kotor {rpShort(a.gross)}</span>
+            {expParts.map(([n, v]) => <span key={n} className="tabular-nums text-muted-foreground">− {n} {rpShort(v)}</span>)}
+            <span className="tabular-nums font-bold text-success">= Bersih tetap {rp(netFixed)}</span>
+            <span className="text-xs text-muted-foreground">atur di tab Pengeluaran Tetap</span>
+          </button>
           <div className="grid min-h-0 flex-1 grid-cols-2 gap-2 overflow-y-auto pr-0.5 sm:gap-3 lg:grid-cols-4 lg:grid-rows-2 lg:overflow-visible lg:pr-0">
             <ChartCard className="h-48 lg:h-auto" title="Tren kotor vs bersih" info="Garis kotor dan bersih Mitra per bulan dari versi terakhir scanner tiap bulan di database. Satu bulan = satu titik; bulan lama yang belum diimpor tidak dikarang." onInfo={showPopup}>
               {sortedAcc.length ? (
@@ -926,6 +1081,72 @@ export default function ScannerAuditInvoicePage() {
       )}
 
       {tab === 5 && (
+        <div key="tab-pengeluaran" className="flex min-h-0 flex-1 flex-col gap-3 animate-in fade-in-50 duration-200 motion-reduce:animate-none">
+          <div className="grid shrink-0 grid-cols-2 gap-2 sm:gap-3 lg:grid-cols-4">
+            <StatCard label="Total potongan" value={rp(expTotal)} sub="pajak+BHP+USO+alat+lainnya" icon={Scale} tone="warning" />
+            <StatCard label="Alat" value={rp(exp?.alat ?? 0)} sub="input manual" icon={Wrench} tone="danger" />
+            <StatCard label="Lainnya" value={rp(exp?.lainnya ?? 0)} sub="input manual" icon={Receipt} tone="neutral" />
+            <StatCard label="Bersih tetap" value={rp(netFixed)} sub={`margin ${pct1(marginFixed)}`} icon={TrendingUp} tone="success" onClick={() => setTab(4)} />
+          </div>
+          <div className="grid min-h-0 flex-1 gap-3 lg:grid-cols-2">
+            <ChartCard title="Komposisi pengeluaran" info="Donat komposisi potongan efektif bulan ini. Pajak/BHP/USO otomatis dari invoice scanner; input manual kategori sama mengganti otomatis, tidak dobel." onInfo={showPopup}>
+              <div className="mt-2 flex items-center gap-5">
+                <svg viewBox="0 0 42 42" role="img" aria-label="Komposisi pengeluaran" className="size-24 shrink-0 sm:size-32">
+                  {(() => { let off = 25; return expParts.filter(([, v]) => v > 0).map(([n, v, c]) => { const f = expTotal ? (v / expTotal) * 100 : 0; const el = <circle key={n} cx="21" cy="21" r="15.9" fill="none" strokeWidth="7" strokeDasharray={`${f} ${100 - f}`} strokeDashoffset={off} className={c.replace("bg-", "stroke-")} />; off -= f; return el; }); })()}
+                  <text x="21" y="23.5" textAnchor="middle" fontSize="6.5" fontWeight="800" fill="currentColor">{rpShort(expTotal)}</text>
+                </svg>
+                <div className="min-w-0 space-y-1.5 text-sm">
+                  {expParts.map(([n, v, c]) => (
+                    <div key={n} className="flex items-center gap-2"><span className={`size-3 shrink-0 rounded-full ${c}`} aria-hidden /><span className="w-16">{n}</span><b className="tabular-nums">{rp(v)}</b></div>
+                  ))}
+                </div>
+              </div>
+              <div className="mt-3 border-t pt-3 text-sm">
+                <b className="text-xs text-muted-foreground">OTOMATIS DARI INVOICE SCANNER</b>
+                {(exp?.autoItems || []).map((e) => (
+                  <div key={e.category} className="flex justify-between gap-2 py-1"><span className="min-w-0 truncate">{e.name}</span><span className="shrink-0 tabular-nums">{rp(e.amount)}</span></div>
+                ))}
+                <p className="text-xs text-muted-foreground">Input manual pajak/BHP/USO mengganti angka otomatis di atas, tidak ditambah dobel.</p>
+              </div>
+            </ChartCard>
+            <div className="flex min-h-0 flex-col gap-3">
+              <div className="shrink-0 rounded-lg border bg-card p-3 shadow-xs sm:p-4">
+                <b className="text-sm">{expForm.id ? "Edit pengeluaran" : "Tambah pengeluaran tetap"}</b>
+                <div className="mt-2 grid grid-cols-2 gap-2">
+                  <select aria-label="Kategori" value={expForm.category} onChange={(e) => setExpForm({ ...expForm, category: e.target.value })} className="rounded-md border bg-card px-2.5 py-2 text-sm">
+                    {EXP_CATS.map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}
+                  </select>
+                  <input aria-label="Nominal" inputMode="numeric" placeholder="Nominal Rp" value={expForm.amount} onChange={(e) => setExpForm({ ...expForm, amount: e.target.value })} className="rounded-md border bg-card px-2.5 py-2 text-sm" />
+                  <input aria-label="Nama pengeluaran" placeholder="Nama, contoh: Beli ONT" value={expForm.name} onChange={(e) => setExpForm({ ...expForm, name: e.target.value })} className="col-span-2 rounded-md border bg-card px-2.5 py-2 text-sm" />
+                  <input aria-label="Catatan" placeholder="Catatan (boleh kosong)" value={expForm.note} onChange={(e) => setExpForm({ ...expForm, note: e.target.value })} className="rounded-md border bg-card px-2.5 py-2 text-sm" />
+                  <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={expForm.recurring} onChange={(e) => setExpForm({ ...expForm, recurring: e.target.checked })} /> Berulang tiap bulan</label>
+                </div>
+                <div className="mt-3 flex gap-2">
+                  <Button type="button" disabled={expBusy} onClick={saveExpense}><Plus className="size-4" aria-hidden /> {expForm.id ? "Simpan edit" : "Simpan ke database"}</Button>
+                  {expForm.id > 0 && <Button type="button" variant="outline" onClick={() => setExpForm({ id: 0, category: "alat", name: "", amount: "", recurring: true, note: "" })}>Batal</Button>}
+                </div>
+              </div>
+              <ChartCard className="flex-1" title="Pengeluaran manual tersimpan" info="Daftar pengeluaran input pengguna yang berlaku bulan ini, tersimpan di database. Berulang berlaku tiap bulan sejak bulan mulai; sekali hanya bulan itu." onInfo={showPopup}>
+                <div className="min-h-0 flex-1 overflow-auto">
+                  {(exp?.items || []).map((e) => (
+                    <div key={e.id} className="flex items-center gap-2 border-b py-2 text-sm last:border-0">
+                      <Badge className="shrink-0">{catLabel(e.category)}</Badge>
+                      <span className="min-w-0 flex-1"><b className="block truncate">{e.name}</b><span className="text-xs text-muted-foreground">manual · {e.recurring ? "berulang" : "sekali"} · sejak {e.month}{e.note ? ` · ${e.note}` : ""}</span></span>
+                      <b className="shrink-0 tabular-nums">{rp(e.amount)}</b>
+                      <button type="button" aria-label={`Edit ${e.name}`} onClick={() => setExpForm({ id: e.id, category: e.category, name: e.name, amount: String(e.amount), recurring: e.recurring, note: e.note })} className="rounded-full p-1.5 text-muted-foreground hover:bg-muted"><Pencil className="size-4" aria-hidden /></button>
+                      <button type="button" aria-label={`Hapus ${e.name}`} onClick={() => deleteExpense(e)} className="rounded-full p-1.5 text-destructive hover:bg-muted"><Trash2 className="size-4" aria-hidden /></button>
+                    </div>
+                  ))}
+                  {!(exp?.items || []).length && <p className="mt-2 text-sm text-muted-foreground">Belum ada pengeluaran manual. Pajak/BHP/USO otomatis dari invoice tetap terhitung Rp{expTotal.toLocaleString("id-ID")}.</p>}
+                </div>
+              </ChartCard>
+            </div>
+          </div>
+        </div>
+      )}
+
+
+      {tab === 6 && (
         <div className="min-h-0 flex-1 overflow-auto rounded-lg border bg-card p-4 text-card-foreground shadow-xs">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <b className="flex items-center gap-2 text-sm">

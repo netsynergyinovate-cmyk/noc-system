@@ -936,7 +936,7 @@ func NewHandler(opts Options) http.Handler {
 					writeJSON(w, http.StatusInternalServerError, errorResponse{Error: "internal_error"})
 					return
 				}
-				writeJSON(w, http.StatusOK, dataResponse[*netflow.SummaryData]{Data: res})
+				writeJSONGzip(w, r, http.StatusOK, dataResponse[*netflow.SummaryData]{Data: res})
 			}))
 			api.Handle("/api/v1/netflow/top-talkers", readOnly(func(w http.ResponseWriter, r *http.Request) {
 				q, err := parseQuery(r, "range", "router_id", "limit")
@@ -956,7 +956,7 @@ func NewHandler(opts Options) http.Handler {
 					writeJSON(w, http.StatusInternalServerError, errorResponse{Error: "internal_error"})
 					return
 				}
-				writeJSON(w, http.StatusOK, dataResponse[[]netflow.TopTalkerRecord]{Data: res})
+				writeJSONGzip(w, r, http.StatusOK, dataResponse[[]netflow.TopTalkerRecord]{Data: res})
 			}))
 			api.Handle("/api/v1/netflow/customers/usage", readOnly(func(w http.ResponseWriter, r *http.Request) {
 				q, err := parseQuery(r, "range", "limit")
@@ -975,7 +975,7 @@ func NewHandler(opts Options) http.Handler {
 					writeJSON(w, http.StatusInternalServerError, errorResponse{Error: "internal_error"})
 					return
 				}
-				writeJSON(w, http.StatusOK, dataResponse[[]netflow.CustomerUsageRecord]{Data: res})
+				writeJSONGzip(w, r, http.StatusOK, dataResponse[[]netflow.CustomerUsageRecord]{Data: res})
 			}))
 			api.Handle("/api/v1/netflow/sessions", readOnly(func(w http.ResponseWriter, r *http.Request) {
 				q, err := parseQuery(r, "range", "router_id", "customer_id", "pon_port", "protocol", "q", "limit", "offset")
@@ -1012,7 +1012,7 @@ func NewHandler(opts Options) http.Handler {
 					writeJSON(w, http.StatusInternalServerError, errorResponse{Error: "internal_error"})
 					return
 				}
-				writeJSON(w, http.StatusOK, dataResponse[[]netflow.SessionRecord]{Data: res})
+				writeJSONGzip(w, r, http.StatusOK, dataResponse[[]netflow.SessionRecord]{Data: res})
 			}))
 			api.Handle("/api/v1/netflow/sites", readOnly(func(w http.ResponseWriter, r *http.Request) {
 				q, err := parseQuery(r, "range", "router_id", "customer_id", "customer_name")

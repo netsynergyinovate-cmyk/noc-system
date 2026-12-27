@@ -153,8 +153,15 @@ func parseRangeDuration(rangeStr string) time.Duration {
 	}
 }
 
-type readerCacheEntry struct { at time.Time; data any }
-type readerCall struct { done chan struct{}; data any; err error }
+type readerCacheEntry struct {
+	at   time.Time
+	data any
+}
+type readerCall struct {
+	done chan struct{}
+	data any
+	err  error
+}
 
 // cached: cache 60 detik + stale-while-revalidate + singleflight untuk
 // semua query NetFlow berat. Polling duplikat tidak menumpuk scan DB;
@@ -162,24 +169,87 @@ type readerCall struct { done chan struct{}; data any; err error }
 func cached[T any](r *Reader, ctx context.Context, key string, fn func(context.Context) (T, error)) (T, error) {
 	var zero T
 	r.cacheMu.Lock()
-	if r.cache == nil { r.cache = map[string]*readerCacheEntry{}; r.inflight = map[string]*readerCall{} }
+	if r.cache == nil {
+		r.cache = map[string]*readerCacheEntry{}
+		r.inflight = map[string]*readerCall{}
+	}
 	if e, ok := r.cache[key]; ok {
 		if time.Since(e.at) >= 60*time.Second {
 			if _, busy := r.inflight[key]; !busy {
-				call := &readerCall{done: make(chan struct{})}; r.inflight[key]=call
-				go func(){ bg,cancel:=context.WithTimeout(context.Background(),90*time.Second); defer cancel(); d,err:=fn(bg); call.data,call.err=d,err; r.cacheMu.Lock(); if err==nil { r.cache[key]=&readerCacheEntry{at:time.Now(),data:d} }; delete(r.inflight,key); r.cacheMu.Unlock(); close(call.done) }()
+				call := &readerCall{done: make(chan struct{})}
+				r.inflight[key] = call
+				go runCached(r, key, call, fn)
 			}
 		}
-		r.cacheMu.Unlock(); return e.data.(T), nil
+		r.cacheMu.Unlock()
+		return e.data.(T), nil
 	}
 	if call, busy := r.inflight[key]; busy {
 		r.cacheMu.Unlock()
-		select { case <-call.done: if call.err!=nil {return zero,call.err}; return call.data.(T),nil; case <-ctx.Done(): return zero,ctx.Err() }
+		select {
+		case <-call.done:
+			if call.err != nil {
+				return zero, call.err
+			}
+			return call.data.(T), nil
+		case <-ctx.Done():
+			return zero, ctx.Err()
+		}
 	}
-	call := &readerCall{done: make(chan struct{})}; r.inflight[key]=call; r.cacheMu.Unlock()
-	d,err:=fn(ctx); call.data,call.err=d,err
-	r.cacheMu.Lock(); if err==nil { r.cache[key]=&readerCacheEntry{at:time.Now(),data:d} }; delete(r.inflight,key); r.cacheMu.Unlock(); close(call.done)
-	return d,err
+	call := &readerCall{done: make(chan struct{})}
+	r.inflight[key] = call
+	r.cacheMu.Unlock()
+	// Query cold-cache jalan di konteks latar terlepas dari permintaan:
+	// timeout frontend 10 detik tidak membatalkan query, jadi cache
+	// tetap terisi dan polling berikutnya langsung <2 detik. Dulu
+	// query memakai ctx permintaan, tiap timeout membatalkannya dan
+	// cache tidak pernah terisi (500/timeout beruntun).
+	go runCached(r, key, call, fn)
+	select {
+	case <-call.done:
+		if call.err != nil {
+			return zero, call.err
+		}
+		return call.data.(T), nil
+	case <-ctx.Done():
+		return zero, ctx.Err()
+	}
+}
+
+func runCached[T any](r *Reader, key string, call *readerCall, fn func(context.Context) (T, error)) {
+	bg, cancel := context.WithTimeout(context.Background(), 180*time.Second)
+	defer cancel()
+	d, err := fn(bg)
+	call.data, call.err = d, err
+	r.cacheMu.Lock()
+	if err == nil {
+		if r.cache == nil {
+			r.cache = map[string]*readerCacheEntry{}
+		}
+		r.cache[key] = &readerCacheEntry{at: time.Now(), data: d}
+	}
+	delete(r.inflight, key)
+	r.cacheMu.Unlock()
+	close(call.done)
+}
+
+// Warm mengisi cache semua rentang filter UI (1j/6j/12j/1h/3h/7h)
+// berurutan satu-satu di latar sesudah backend start, supaya
+// permintaan pertama pengguna tidak menunggu query cold-cache.
+// Berurutan, bukan paralel, agar load ORI tidak melonjak.
+func (r *Reader) Warm(ctx context.Context) {
+	for _, rng := range []string{"1h", "6h", "12h", "24h", "3d", "7d"} {
+		if ctx.Err() != nil {
+			return
+		}
+		wctx, cancel := context.WithTimeout(ctx, 180*time.Second)
+		_, _ = r.Summary(wctx, rng, "")
+		_, _ = r.TopTalkers(wctx, rng, "", 10)
+		_, _ = r.CustomerUsage(wctx, rng, 100)
+		_, _ = r.Sessions(wctx, SessionFilter{RangeStr: rng, Limit: 2000})
+		_, _ = r.Sites(wctx, rng, "", "", "")
+		cancel()
+	}
 }
 
 // Summary dengan cache 15 detik: query aslinya 4x scan rentang penuh
@@ -187,7 +257,7 @@ func cached[T any](r *Reader, ctx context.Context, key string, fn func(context.C
 // halaman NetFlow sangat lama. Bucket data sendiri 5 menit, snapshot
 // 15 detik, jadi cache 15 detik tidak membuat angka lebih basi dari sumbernya.
 func (r *Reader) Summary(ctx context.Context, rangeStr string, routerID string) (*SummaryData, error) {
-	return cached(r, ctx, "summary|"+rangeStr+"|"+routerID, func(c context.Context) (*SummaryData,error){ return r.summaryUncached(c,rangeStr,routerID) })
+	return cached(r, ctx, "summary|"+rangeStr+"|"+routerID, func(c context.Context) (*SummaryData, error) { return r.summaryUncached(c, rangeStr, routerID) })
 }
 
 // Summary menghitung total trafik masuk dan keluar langsung dari kolom direction di netflow_samples.
@@ -198,45 +268,15 @@ func (r *Reader) summaryUncached(ctx context.Context, rangeStr string, routerID 
 	r.ensureRollupForRead(ctx, from)
 	src := sourceSQL(from)
 
-	query := fmt.Sprintf(`
-		SELECT
-			COALESCE(SUM(CASE WHEN direction = 'down' THEN bytes ELSE 0 END), 0)::bigint AS rx_bytes,
-			COALESCE(SUM(CASE WHEN direction = 'up' THEN bytes ELSE 0 END), 0)::bigint AS tx_bytes,
-			COALESCE(SUM(bytes), 0)::bigint AS total_bytes,
-			COALESCE(SUM(packets), 0)::bigint AS total_packets,
-			COALESCE(SUM(flows), 0)::bigint AS total_flows
-		FROM %s
-		WHERE captured_at >= $1
-	`, src)
-	args := []any{from}
-	if routerID != "" {
-		query += " AND router_id = $2"
-		args = append(args, routerID)
-	}
-
-	var rxBytes, txBytes, totalBytes, totalPkts, totalFlows int64
-	err := r.db.QueryRow(ctx, query, args...).Scan(&rxBytes, &txBytes, &totalBytes, &totalPkts, &totalFlows)
-	if err != nil {
-		return nil, fmt.Errorf("summary query: %w", err)
-	}
-
-	res := &SummaryData{
-		RxBytes:    rxBytes,
-		TxBytes:    txBytes,
-		TotalBytes: totalBytes,
-		RxBps:      float64(rxBytes*8) / secs,
-		TxBps:      float64(txBytes*8) / secs,
-		TotalBps:   float64(totalBytes*8) / secs,
-		Packets:    totalPkts,
-		Flows:      totalFlows,
-	}
-
-	res.AvgBps = res.TotalBps
+	// Total diturunkan dari seri bucket di bawah (satu scan, bukan
+	// scan total terpisah + scan bucket + scan router tersibuk).
+	res := &SummaryData{}
 	// Bucket 5 menit: laju terakhir + puncak pada rentang terpilih.
 	bucketQuery := fmt.Sprintf(`
 		SELECT EXTRACT(EPOCH FROM captured_at)::bigint,
 			COALESCE(SUM(CASE WHEN direction = 'down' THEN bytes ELSE 0 END), 0)::bigint,
-			COALESCE(SUM(CASE WHEN direction = 'up' THEN bytes ELSE 0 END), 0)::bigint
+			COALESCE(SUM(CASE WHEN direction = 'up' THEN bytes ELSE 0 END), 0)::bigint,
+			COALESCE(SUM(bytes), 0)::bigint, COALESCE(SUM(packets), 0)::bigint, COALESCE(SUM(flows), 0)::bigint
 		FROM %s
 		WHERE captured_at >= $1`, src)
 	bucketArgs := []any{from}
@@ -247,8 +287,8 @@ func (r *Reader) summaryUncached(ctx context.Context, rangeStr string, routerID 
 	bucketQuery += " GROUP BY captured_at ORDER BY captured_at"
 	if rows, err := r.db.Query(ctx, bucketQuery, bucketArgs...); err == nil {
 		for rows.Next() {
-			var at, rx, tx int64
-			if err := rows.Scan(&at, &rx, &tx); err != nil {
+			var at, rx, tx, tot, pkts, flws int64
+			if err := rows.Scan(&at, &rx, &tx, &tot, &pkts, &flws); err != nil {
 				break
 			}
 			// Bucket berjalan disimpan berkala (snapshot 15 detik):
@@ -264,6 +304,11 @@ func (r *Reader) summaryUncached(ctx context.Context, rangeStr string, routerID 
 			res.CurrentRxBps = float64(rx*8) / div
 			res.CurrentTxBps = float64(tx*8) / div
 			res.CurrentAt = at
+			res.RxBytes += rx
+			res.TxBytes += tx
+			res.TotalBytes += tot
+			res.Packets += pkts
+			res.Flows += flws
 			res.Series = append(res.Series, SummaryPoint{At: at, RxBps: res.CurrentRxBps, TxBps: res.CurrentTxBps})
 			// Puncak bucket berjalan tetap dibagi 300 detik penuh
 			// (bukan waktu berlalu) supaya tidak melonjak di awal bucket.
@@ -275,6 +320,10 @@ func (r *Reader) summaryUncached(ctx context.Context, rangeStr string, routerID 
 		}
 		rows.Close()
 	}
+	res.RxBps = float64(res.RxBytes*8) / secs
+	res.TxBps = float64(res.TxBytes*8) / secs
+	res.TotalBps = float64(res.TotalBytes*8) / secs
+	res.AvgBps = res.TotalBps
 	// Total hari ini menurut WIB (zona operasi), terlepas rentang terpilih.
 	wib := time.FixedZone("WIB", 7*60*60)
 	nowWib := time.Now().In(wib)
@@ -297,13 +346,10 @@ func (r *Reader) summaryUncached(ctx context.Context, rangeStr string, routerID 
 
 	// Cari antarmuka tersibuk dari router dengan sampel terbanyak
 	busyQuery := fmt.Sprintf(`
-		SELECT r.name, COALESCE(SUM(ns.bytes), 0)::bigint
-		FROM %s ns
-		JOIN routers r ON r.id = ns.router_id
-		WHERE ns.captured_at >= $1
-		GROUP BY r.name
-		ORDER BY 2 DESC
-		LIMIT 1
+		SELECT r.name, a.total FROM (
+			SELECT router_id, SUM(bytes)::bigint AS total FROM %s
+			WHERE captured_at >= $1 GROUP BY router_id ORDER BY total DESC LIMIT 1
+		) a JOIN routers r ON r.id = a.router_id
 	`, src)
 	var rName string
 	var rBytes int64
@@ -319,7 +365,9 @@ func (r *Reader) summaryUncached(ctx context.Context, rangeStr string, routerID 
 
 // TopTalkers mengelompokkan trafik per pelanggan/IP menggunakan join riil ke tabel customers.
 func (r *Reader) TopTalkers(ctx context.Context, rangeStr string, routerID string, limit int) ([]TopTalkerRecord, error) {
-	return cached(r, ctx, "top|"+rangeStr+"|"+routerID+"|"+fmt.Sprint(limit), func(c context.Context) ([]TopTalkerRecord,error){ return r.topTalkersUncached(c,rangeStr,routerID,limit) })
+	return cached(r, ctx, "top|"+rangeStr+"|"+routerID+"|"+fmt.Sprint(limit), func(c context.Context) ([]TopTalkerRecord, error) {
+		return r.topTalkersUncached(c, rangeStr, routerID, limit)
+	})
 }
 func (r *Reader) topTalkersUncached(ctx context.Context, rangeStr string, routerID string, limit int) ([]TopTalkerRecord, error) {
 	if limit <= 0 || limit > 100 {
@@ -330,55 +378,46 @@ func (r *Reader) topTalkersUncached(ctx context.Context, rangeStr string, router
 	secs := d.Seconds()
 	r.ensureRollupForRead(ctx, from)
 
-	query := fmt.Sprintf(`
-		SELECT
-			CASE WHEN ns.direction = 'up' THEN ns.src_ip ELSE ns.dst_ip END AS client_ip,
-			ns.customer_id::text,
-			c.name,
-			c.pppoe_username,
-			c.odp_name,
-			COALESCE(SUM(CASE WHEN ns.direction = 'down' THEN ns.bytes ELSE 0 END), 0)::bigint AS rx_bytes,
-			COALESCE(SUM(CASE WHEN ns.direction = 'up' THEN ns.bytes ELSE 0 END), 0)::bigint AS tx_bytes,
-			COALESCE(SUM(ns.bytes), 0)::bigint AS total_bytes,
-			COALESCE(SUM(ns.packets), 0)::bigint AS total_packets,
-			COALESCE(SUM(ns.flows), 0)::bigint AS total_flows,
-			MODE() WITHIN GROUP (ORDER BY ns.protocol) AS top_proto
-		FROM %s ns
-		LEFT JOIN customers c ON c.id = ns.customer_id
-		WHERE ns.captured_at >= $1
+	// Agregat per IP/pelanggan/protokol tanpa join + tanpa MODE()
+	// atas jutaan baris; join nama hanya hasil LIMIT.
+	inner := fmt.Sprintf(`
+		SELECT CASE WHEN direction = 'up' THEN src_ip ELSE dst_ip END AS client_ip,
+			customer_id, protocol,
+			SUM(CASE WHEN direction = 'down' THEN bytes ELSE 0 END)::bigint AS rx,
+			SUM(CASE WHEN direction = 'up' THEN bytes ELSE 0 END)::bigint AS tx,
+			SUM(bytes)::bigint AS total, SUM(packets)::bigint AS packets, SUM(flows)::bigint AS flows
+		FROM %s WHERE captured_at >= $1
 	`, sourceSQL(from))
 	args := []any{from}
 	if routerID != "" {
-		query += " AND ns.router_id = $2"
+		inner += " AND router_id = $2"
 		args = append(args, routerID)
 	}
-
-	query += fmt.Sprintf(`
-		GROUP BY 1, 2, 3, 4, 5
-		ORDER BY total_bytes DESC
-		LIMIT %d
-	`, limit)
+	inner += ` GROUP BY 1, 2, 3`
+	query := fmt.Sprintf(`
+		SELECT a.client_ip, a.customer_id::text, c.name, c.pppoe_username, c.odp_name,
+			a.rx, a.tx, a.total, a.packets, a.flows, a.top_proto
+		FROM (
+			SELECT client_ip, customer_id, SUM(rx)::bigint AS rx, SUM(tx)::bigint AS tx,
+				SUM(total)::bigint AS total, SUM(packets)::bigint AS packets, SUM(flows)::bigint AS flows,
+				(ARRAY_AGG(protocol ORDER BY total DESC))[1] AS top_proto
+			FROM (%s) g GROUP BY client_ip, customer_id
+			ORDER BY total DESC LIMIT %d
+		) a LEFT JOIN customers c ON c.id = a.customer_id
+		ORDER BY a.total DESC
+	`, inner, limit)
 
 	rows, err := r.db.Query(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("toptalkers query: %w", err)
 	}
 	defer rows.Close()
-
 	results := []TopTalkerRecord{}
 	for rows.Next() {
 		var (
-			ip        string
-			custID    *string
-			custName  *string
-			pppoeUser *string
-			odpName   *string
-			rx        int64
-			tx        int64
-			tot       int64
-			pkts      int64
-			flows     int64
-			topProto  *string
+			ip                                             string
+			custID, custName, pppoeUser, odpName, topProto *string
+			rx, tx, tot, pkts, flows                       int64
 		)
 		if err := rows.Scan(&ip, &custID, &custName, &pppoeUser, &odpName, &rx, &tx, &tot, &pkts, &flows, &topProto); err != nil {
 			return nil, err
@@ -388,20 +427,9 @@ func (r *Reader) topTalkersUncached(ctx context.Context, rangeStr string, router
 			proto = *topProto
 		}
 		results = append(results, TopTalkerRecord{
-			IP:            ip,
-			CustomerID:    custID,
-			CustomerName:  custName,
-			PppoeUsername: pppoeUser,
-			PlanMbps:      nil,
-			OdpName:       odpName,
-			RxBytes:       rx,
-			TxBytes:       tx,
-			TotalBytes:    tot,
-			Packets:       pkts,
-			Flows:         flows,
-			ThroughputBps: float64(tot*8) / secs,
-			TopProtocol:   proto,
-			IsMapped:      custID != nil,
+			IP: ip, CustomerID: custID, CustomerName: custName, PppoeUsername: pppoeUser,
+			OdpName: odpName, RxBytes: rx, TxBytes: tx, TotalBytes: tot, Packets: pkts,
+			Flows: flows, ThroughputBps: float64(tot*8) / secs, TopProtocol: proto, IsMapped: custID != nil,
 		})
 	}
 	if err := rows.Err(); err != nil {
@@ -412,7 +440,9 @@ func (r *Reader) topTalkersUncached(ctx context.Context, rangeStr string, router
 
 // CustomerUsage menghitung pemakaian bulanan riil tiap pelanggan untuk FUP.
 func (r *Reader) CustomerUsage(ctx context.Context, rangeStr string, limit int) ([]CustomerUsageRecord, error) {
-	return cached(r, ctx, "usage|"+rangeStr+"|"+fmt.Sprint(limit), func(c context.Context) ([]CustomerUsageRecord,error){ return r.customerUsageUncached(c,rangeStr,limit) })
+	return cached(r, ctx, "usage|"+rangeStr+"|"+fmt.Sprint(limit), func(c context.Context) ([]CustomerUsageRecord, error) {
+		return r.customerUsageUncached(c, rangeStr, limit)
+	})
 }
 func (r *Reader) customerUsageUncached(ctx context.Context, rangeStr string, limit int) ([]CustomerUsageRecord, error) {
 	if limit <= 0 || limit > 500 {
@@ -427,86 +457,60 @@ func (r *Reader) customerUsageUncached(ctx context.Context, rangeStr string, lim
 	src := sourceSQL(from)
 	cutoff := rawCutoffAt(time.Now()).Format(time.RFC3339)
 
+	// Satu scan: agregat per pelanggan x bucket dulu (baris kecil),
+	// total + puncak diturunkan dari hasil itu. Dulu sumber discan
+	// dua kali (CTE bucket + join utama) plus ARRAY_AGG sort per
+	// pelanggan -> timeout 60 detik di ORI.
 	query := fmt.Sprintf(`
-		WITH customer_buckets AS (
-			SELECT
-				customer_id,
-				captured_at,
-				SUM(bytes) AS bucket_bytes
+		WITH buckets AS (
+			SELECT customer_id, captured_at,
+				SUM(CASE WHEN direction = 'down' THEN bytes ELSE 0 END)::bigint AS rx,
+				SUM(CASE WHEN direction = 'up' THEN bytes ELSE 0 END)::bigint AS tx,
+				SUM(bytes)::bigint AS total, SUM(packets)::bigint AS packets, SUM(flows)::bigint AS flows
 			FROM %s
 			WHERE captured_at >= $1 AND customer_id IS NOT NULL
 			GROUP BY customer_id, captured_at
-		),
-		customer_peaks AS (
-			SELECT
-				customer_id,
-				MAX(bucket_bytes * 8.0 / CASE WHEN captured_at < '%s'::timestamptz THEN 3600.0 ELSE 300.0 END) AS peak_bps,
-				(ARRAY_AGG(EXTRACT(EPOCH FROM captured_at)::bigint ORDER BY bucket_bytes DESC))[1] AS peak_epoch
-			FROM customer_buckets
-			GROUP BY customer_id
+		), totals AS (
+			SELECT customer_id, SUM(rx)::bigint AS rx, SUM(tx)::bigint AS tx,
+				SUM(total)::bigint AS total, SUM(packets)::bigint AS packets, SUM(flows)::bigint AS flows
+			FROM buckets GROUP BY customer_id
+		), peaks AS (
+			SELECT DISTINCT ON (customer_id) customer_id,
+				total * 8.0 / CASE WHEN captured_at < '%s'::timestamptz THEN 3600.0 ELSE 300.0 END AS peak_bps,
+				EXTRACT(EPOCH FROM captured_at)::bigint AS peak_epoch
+			FROM buckets
+			ORDER BY customer_id, total DESC
 		)
-		SELECT
-			c.id::text,
-			c.name,
-			COALESCE(c.pppoe_username, ''),
-			c.odp_name,
-			COALESCE(SUM(CASE WHEN ns.direction = 'down' THEN ns.bytes ELSE 0 END), 0)::bigint AS rx_bytes,
-			COALESCE(SUM(CASE WHEN ns.direction = 'up' THEN ns.bytes ELSE 0 END), 0)::bigint AS tx_bytes,
-			COALESCE(SUM(ns.bytes), 0)::bigint AS total_bytes,
-			COALESCE(SUM(ns.packets), 0)::bigint AS total_packets,
-			COALESCE(SUM(ns.flows), 0)::bigint AS total_flows,
-			cp.peak_bps,
-			cp.peak_epoch
-		FROM customers c
-		JOIN %s ns ON ns.customer_id = c.id
-		LEFT JOIN customer_peaks cp ON cp.customer_id = c.id
-		WHERE ns.captured_at >= $1
-		GROUP BY c.id, c.name, c.pppoe_username, c.odp_name, cp.peak_bps, cp.peak_epoch
-		ORDER BY total_bytes DESC
+		SELECT c.id::text, c.name, COALESCE(c.pppoe_username, ''), c.odp_name,
+			t.rx, t.tx, t.total, t.packets, t.flows, pk.peak_bps, pk.peak_epoch
+		FROM totals t
+		JOIN customers c ON c.id = t.customer_id
+		LEFT JOIN peaks pk ON pk.customer_id = t.customer_id
+		ORDER BY t.total DESC
 		LIMIT %d
-	`, src, cutoff, src, limit)
+	`, src, cutoff, limit)
 
 	rows, err := r.db.Query(ctx, query, from)
 	if err != nil {
 		return nil, fmt.Errorf("customer usage query: %w", err)
 	}
 	defer rows.Close()
-
 	records := []CustomerUsageRecord{}
 	for rows.Next() {
 		var (
-			cid      string
-			name     string
-			pppoe    string
-			odp      *string
-			rx       int64
-			tx       int64
-			tot      int64
-			pkts     int64
-			flows    int64
-			peakBps  *float64
-			lastSeen *int64
+			cid, name, pppoe         string
+			odp                      *string
+			rx, tx, tot, pkts, flows int64
+			peakBps                  *float64
+			peakAt                   *int64
 		)
-		if err := rows.Scan(&cid, &name, &pppoe, &odp, &rx, &tx, &tot, &pkts, &flows, &peakBps, &lastSeen); err != nil {
+		if err := rows.Scan(&cid, &name, &pppoe, &odp, &rx, &tx, &tot, &pkts, &flows, &peakBps, &peakAt); err != nil {
 			return nil, err
 		}
-
 		records = append(records, CustomerUsageRecord{
-			CustomerID:        cid,
-			CustomerName:      name,
-			PppoeUsername:     pppoe,
-			PlanMbps:          0,
-			OdpName:           odp,
-			RxBytes:           rx,
-			TxBytes:           tx,
-			TotalBytes:        tot,
-			Packets:           pkts,
-			Flows:             flows,
-			PeakThroughputBps: peakBps,
-			PeakTime:          lastSeen,
-			FupLimitBytes:     nil,
-			FupUsagePercent:   nil,
-			Status:            "untracked",
+			CustomerID: cid, CustomerName: name, PppoeUsername: pppoe, OdpName: odp,
+			RxBytes: rx, TxBytes: tx, TotalBytes: tot, Packets: pkts, Flows: flows,
+			PeakThroughputBps: peakBps, PeakTime: peakAt, Status: "untracked",
 		})
 	}
 	if err := rows.Err(); err != nil {
@@ -529,7 +533,7 @@ type SessionFilter struct {
 
 // Sessions membaca sesi percakapan riil dari tabel netflow_samples.
 func (r *Reader) Sessions(ctx context.Context, filter SessionFilter) ([]SessionRecord, error) {
-	return cached(r, ctx, fmt.Sprintf("sessions|%+v",filter), func(c context.Context) ([]SessionRecord,error){ return r.sessionsUncached(c,filter) })
+	return cached(r, ctx, fmt.Sprintf("sessions|%+v", filter), func(c context.Context) ([]SessionRecord, error) { return r.sessionsUncached(c, filter) })
 }
 func (r *Reader) sessionsUncached(ctx context.Context, filter SessionFilter) ([]SessionRecord, error) {
 	limit := filter.Limit
@@ -540,115 +544,80 @@ func (r *Reader) sessionsUncached(ctx context.Context, filter SessionFilter) ([]
 	from := time.Now().Add(-d)
 	r.ensureRollupForRead(ctx, from)
 
-	// Agregat per pelanggan/arah/lawan di SQL: baris bucket 5 menit mentah
-	// 5.000 terpotong hanya menutup ~15 menit terakhir dan payload 2,3 MB
-	// membuat muat awal/polling beku. Hasil agregat menutup seluruh
-	// rentang dengan baris jauh lebih sedikit, terbesar dulu.
-	query := fmt.Sprintf(`
-		SELECT
-			md5(COALESCE(ns.router_id::text,'') || COALESCE(ns.customer_id::text,'') ||
-				COALESCE(ns.direction,'') || ns.src_ip || ns.dst_ip ||
-				ns.src_port::text || ns.dst_port::text || ns.protocol),
-			COALESCE(ns.router_id::text, ''),
-			COALESCE(r.name, 'Router tidak dikenal'),
-			ns.customer_id::text,
-			c.name,
-			c.pppoe_username,
-			COALESCE(ns.direction, ''),
-			ns.src_ip,
-			ns.src_port,
-			ns.dst_ip,
-			ns.dst_port,
-			ns.protocol,
-			SUM(ns.bytes)::bigint,
-			SUM(ns.packets)::bigint,
-			SUM(ns.flows)::bigint,
-			EXTRACT(EPOCH FROM MAX(ns.captured_at))::bigint,
-			CASE WHEN onu.pon_index IS NOT NULL THEN 'PON-' || onu.pon_index::text ELSE NULL END AS pon_port
-		FROM %s ns
-		LEFT JOIN routers r ON r.id = ns.router_id
-		LEFT JOIN customers c ON c.id = ns.customer_id
-		LEFT JOIN olt_onus onu ON onu.customer_id = c.id
-		WHERE ns.captured_at >= $1
+	// Agregat dulu tanpa join, join nama router/pelanggan/PON hanya
+	// pada hasil LIMIT. Dulu join customers/routers/olt_onus menempel
+	// pada jutaan baris mentah sebelum GROUP BY (olt_onus bisa >1
+	// baris per pelanggan sehingga baris ikut berlipat) -> timeout.
+	inner := fmt.Sprintf(`
+		SELECT router_id, customer_id, direction, src_ip, src_port, dst_ip, dst_port, protocol,
+			SUM(bytes)::bigint AS bytes, SUM(packets)::bigint AS packets,
+			SUM(flows)::bigint AS flows, MAX(captured_at) AS captured_at
+		FROM %s
+		WHERE captured_at >= $1
 	`, sourceSQL(from))
 	args := []any{from}
 	paramIdx := 2
-
 	if filter.RouterID != "" {
-		query += fmt.Sprintf(" AND ns.router_id = $%d", paramIdx)
+		inner += fmt.Sprintf(" AND router_id = $%d", paramIdx)
 		args = append(args, filter.RouterID)
 		paramIdx++
 	}
 	if filter.CustomerID != "" {
-		query += fmt.Sprintf(" AND ns.customer_id = $%d", paramIdx)
+		inner += fmt.Sprintf(" AND customer_id = $%d", paramIdx)
 		args = append(args, filter.CustomerID)
 		paramIdx++
 	}
 	if filter.PonPort != "" {
-		query += fmt.Sprintf(" AND ('PON-' || onu.pon_index::text = $%d OR onu.pon_index::text = $%d)", paramIdx, paramIdx)
+		inner += fmt.Sprintf(" AND customer_id IN (SELECT customer_id FROM olt_onus WHERE 'PON-' || pon_index::text = $%d OR pon_index::text = $%d)", paramIdx, paramIdx)
 		args = append(args, filter.PonPort)
 		paramIdx++
 	}
 	if filter.Protocol != "" && filter.Protocol != "ALL" {
-		query += fmt.Sprintf(" AND ns.protocol = $%d", paramIdx)
+		inner += fmt.Sprintf(" AND protocol = $%d", paramIdx)
 		args = append(args, filter.Protocol)
 		paramIdx++
 	}
 	if filter.Query != "" {
 		clean := strings.ReplaceAll(strings.ReplaceAll(strings.TrimSpace(filter.Query), "%", "\\%"), "_", "\\_")
-		q := "%" + clean + "%"
-		query += fmt.Sprintf(" AND (ns.src_ip ILIKE $%d OR ns.dst_ip ILIKE $%d)", paramIdx, paramIdx)
-		args = append(args, q)
+		inner += fmt.Sprintf(" AND (src_ip ILIKE $%d OR dst_ip ILIKE $%d)", paramIdx, paramIdx)
+		args = append(args, "%"+clean+"%")
 		paramIdx++
 	}
+	inner += fmt.Sprintf(` GROUP BY router_id, customer_id, direction, src_ip, src_port, dst_ip, dst_port, protocol
+		ORDER BY bytes DESC LIMIT %d OFFSET %d`, limit, filter.Offset)
 
-	query += fmt.Sprintf(` GROUP BY ns.router_id, r.name, ns.customer_id, c.name,
-		c.pppoe_username, ns.direction, ns.src_ip, ns.src_port, ns.dst_ip,
-		ns.dst_port, ns.protocol, onu.pon_index
-		ORDER BY SUM(ns.bytes) DESC LIMIT %d OFFSET %d`, limit, filter.Offset)
+	query := `
+		SELECT md5(COALESCE(a.router_id::text,'') || COALESCE(a.customer_id::text,'') ||
+				COALESCE(a.direction,'') || a.src_ip || a.dst_ip ||
+				a.src_port::text || a.dst_port::text || a.protocol),
+			COALESCE(a.router_id::text, ''), COALESCE(r.name, 'Router tidak dikenal'),
+			a.customer_id::text, c.name, c.pppoe_username, COALESCE(a.direction, ''),
+			a.src_ip, a.src_port, a.dst_ip, a.dst_port, a.protocol,
+			a.bytes, a.packets, a.flows, EXTRACT(EPOCH FROM a.captured_at)::bigint,
+			pon.pon_port
+		FROM (` + inner + `) a
+		LEFT JOIN routers r ON r.id = a.router_id
+		LEFT JOIN customers c ON c.id = a.customer_id
+		LEFT JOIN LATERAL (SELECT 'PON-' || pon_index::text AS pon_port FROM olt_onus
+			WHERE customer_id = a.customer_id AND pon_index IS NOT NULL LIMIT 1) pon ON true
+		ORDER BY a.bytes DESC`
 
 	rows, err := r.db.Query(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("sessions query: %w", err)
 	}
 	defer rows.Close()
-
 	sessions := []SessionRecord{}
 	for rows.Next() {
 		var (
-			s        SessionRecord
-			custID   *string
-			custName *string
-			pppoe    *string
-			pon      *string
+			s                            SessionRecord
+			custID, custName, pppoe, pon *string
 		)
-		if err := rows.Scan(
-			&s.ID,
-			&s.RouterID,
-			&s.RouterName,
-			&custID,
-			&custName,
-			&pppoe,
-			&s.Direction,
-			&s.SrcIP,
-			&s.SrcPort,
-			&s.DstIP,
-			&s.DstPort,
-			&s.Protocol,
-			&s.Bytes,
-			&s.Packets,
-			&s.Flows,
-			&s.CapturedAt,
-			&pon,
-		); err != nil {
+		if err := rows.Scan(&s.ID, &s.RouterID, &s.RouterName, &custID, &custName, &pppoe, &s.Direction, &s.SrcIP, &s.SrcPort, &s.DstIP, &s.DstPort, &s.Protocol, &s.Bytes, &s.Packets, &s.Flows, &s.CapturedAt, &pon); err != nil {
 			return nil, err
 		}
-		s.CustomerID = custID
-		s.CustomerName = custName
-		s.PppoeUsername = pppoe
+		s.CustomerID, s.CustomerName, s.PppoeUsername, s.PonPort = custID, custName, pppoe, pon
 		s.App = AppForFlow(s.Protocol, s.Direction, s.SrcPort, s.DstPort)
-		s.Domain = ""
-		s.PonPort = pon
 		sessions = append(sessions, s)
 	}
 	if err := rows.Err(); err != nil {

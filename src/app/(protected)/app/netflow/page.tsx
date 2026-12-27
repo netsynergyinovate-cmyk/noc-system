@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
 import { NetflowBoard } from "@/components/dashboard/netflow-board";
+import { NetflowBoardSkeleton } from "@/components/dashboard/netflow-skeleton";
 import { requireSession } from "@/lib/session";
 
 export const metadata: Metadata = { title: "Analisis Trafik NetFlow" };
@@ -19,11 +20,7 @@ export default async function NetflowPage() {
           Inspeksi aliran trafik IP per router, protokol, dan aplikasi teratas.
         </p>
       </div>
-      <Suspense
-        fallback={
-          <p className="text-sm text-muted-foreground">Memuat NetFlow…</p>
-        }
-      >
+      <Suspense fallback={<NetflowBoardSkeleton />}>
         <NetflowBoard />
       </Suspense>
     </div>

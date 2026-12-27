@@ -61,7 +61,8 @@ type Config struct {
 	// (NETFLOW_SOURCE_MAP, format sama dengan SYSLOG_SOURCE_MAP). Kosong =
 	// hanya alamat Host router terdaftar.
 	NetflowSources map[netip.Addr]string
-	// NetflowRetention adalah umur agregat NetFlow (NETFLOW_RETENTION_DAYS, bawaan 7).
+	// NetflowRetention adalah umur mentah NetFlow (NETFLOW_RETENTION_DAYS, bawaan 2 = 48 jam terkunci;
+	// rentang 3/7 hari dibaca dari rollup per jam persisten, bukan mentah).
 	NetflowRetention time.Duration
 
 	// DeviceSecret adalah kunci yang sama dengan DEVICE_SECRET aplikasi Next.js
@@ -184,7 +185,7 @@ func Load(getenv func(string) string) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
-	netflowRetention, err := parseDays("NETFLOW_RETENTION_DAYS", getenv("NETFLOW_RETENTION_DAYS"), 7)
+	netflowRetention, err := parseDays("NETFLOW_RETENTION_DAYS", getenv("NETFLOW_RETENTION_DAYS"), 2)
 	if err != nil {
 		return Config{}, err
 	}

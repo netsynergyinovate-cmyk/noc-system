@@ -94,15 +94,15 @@ type reverseEntry struct {
 }
 
 type Aggregator struct {
-	index     CustomerIndex
-	db        Execer
-	logger    *slog.Logger
-	retention time.Duration
-	seen      map[dedupKey]int64 // dedupKey -> unix terima pertama
-	deduped   atomic.Uint64
-	reverse   map[reverseKey]reverseEntry
+	index      CustomerIndex
+	db         Execer
+	logger     *slog.Logger
+	retention  time.Duration
+	seen       map[dedupKey]int64 // dedupKey -> unix terima pertama
+	deduped    atomic.Uint64
+	reverse    map[reverseKey]reverseEntry
 	downMapped atomic.Uint64
-	now       func() time.Time
+	now        func() time.Time
 
 	mu        sync.Mutex
 	acc       map[flowKey]*flowAcc
@@ -364,6 +364,20 @@ func (a *Aggregator) store(ctx context.Context, rows []Row) {
 }
 
 func (a *Aggregator) purge(ctx context.Context) {
+	// Rollup per jam diperbarui SEBELUM mentah dihapus: jam yang
+	// mentahnya akan terpotong retensi 48 jam harus sudah tersimpan
+	// sebagai agregat persisten untuk rentang 3/7 hari. Bila refresh
+	// gagal, penghapusan mentah ditunda ke purge berikutnya supaya
+	// tidak ada jam yang hilang tanpa agregat.
+	if err := refreshRollups(ctx, a.db, a.now(), a.retention); err != nil {
+		if ctx.Err() == nil {
+			a.logger.Warn("refresh rollup NetFlow gagal, hapus mentah ditunda", "error", err)
+		}
+		return
+	}
+	if err := purgeRollups(ctx, a.db, a.now()); err != nil && ctx.Err() == nil {
+		a.logger.Warn("hapus rollup NetFlow lama gagal", "error", err)
+	}
 	tag, err := a.db.Exec(ctx, `DELETE FROM netflow_samples WHERE captured_at < $1`, a.now().Add(-a.retention))
 	if err != nil {
 		if ctx.Err() == nil {

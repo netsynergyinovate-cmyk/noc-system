@@ -377,10 +377,10 @@ func parseNetflowQuery(raw string) (fase1.NetflowQuery, []validationDetail) {
 
 	if v, ok := rawMap["range"]; ok {
 		switch v {
-		case "1h", "6h", "24h", "7d":
+		case "1h", "6h", "12h", "24h", "3d", "7d":
 			q.Range = v
 		default:
-			details = append(details, validationDetail{"range", "Pilih rentang 1h, 6h, 24h, atau 7d."})
+			details = append(details, validationDetail{"range", "Pilih rentang 1h, 6h, 12h, 24h, 3d, atau 7d."})
 		}
 	}
 	if v, ok := rawMap["routerId"]; ok {

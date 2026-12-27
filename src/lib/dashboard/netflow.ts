@@ -1,7 +1,7 @@
 import { backendGet } from "./backend-api.ts";
 import type { DashboardCustomer } from "./types.ts";
 
-// Kontrak GET /api/v1/netflow/flows?range=1h|6h|24h&router=&protocol=&app= (belum ada).
+// Kontrak GET /api/v1/netflow/flows?range=1h|6h|12h|24h|3d|7d&router=&protocol=&app= (belum ada).
 // Semua murni dan fungsi waktu saja: `now` yang sama selalu memberi daftar yang sama.
 
 // Entri registry sumber data tiruan. TIRUAN SEMENTARA: wajib dihapus saat go-live (Fase 5).
@@ -18,12 +18,14 @@ export const NETFLOW_DATA_MOCK_ENTRY = {
 };
 
 export type FlowProtocol = "TCP" | "UDP" | "ICMP";
-export type FlowRange = "1h" | "6h" | "24h" | "7d";
+export type FlowRange = "1h" | "6h" | "12h" | "24h" | "3d" | "7d";
 
 export const flowRangeSeconds: Record<FlowRange, number> = {
   "1h": 3600,
   "6h": 21_600,
+  "12h": 43_200,
   "24h": 86_400,
+  "3d": 259_200,
   "7d": 604_800,
 };
 
@@ -275,7 +277,9 @@ export function buildNetflowTimeSeries(
 export const flowHistoryStepSeconds: Record<FlowRange, number> = {
   "1h": 60,
   "6h": 300,
+  "12h": 600,
   "24h": 900,
+  "3d": 3600,
   "7d": 7200,
 };
 

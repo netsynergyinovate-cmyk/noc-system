@@ -91,6 +91,7 @@ import {
   type FlowSortOption,
 } from "@/lib/dashboard/netflow-filter-sort";
 import { NetflowDetailDialog } from "@/components/dashboard/netflow-detail-dialog";
+import { NetflowSkeleton } from "@/components/dashboard/netflow-skeleton";
 import { usePolled } from "@/lib/dashboard/use-polled";
 
 const REFRESH_MS = 4_000;
@@ -399,76 +400,6 @@ function sitePeerLabel(c: GoCustomerSite): string {
   if (c.category === "Lainnya") return `Belum terbaca · ${c.peerIp}:${c.peerPort} · ${c.app}`;
   if (c.category === "CDN Cache") return `CDN belum terbaca · ${c.peerIp}:${c.peerPort}`;
   return `${c.peerIp}:${c.peerPort}`;
-}
-
-// Placeholder muat NetFlow: ukuran mengikuti card asli (KPI 4, grafik,
-// tabel) supaya layout tidak melompat saat data masuk. Memakai kelas
-// .skeleton-glossy existing (token --muted, reduced-motion aman).
-function NetflowTableSkeleton({ rows = 6 }: { rows?: number }) {
-  return (
-    <div
-      className="grid h-full min-h-0 overflow-hidden py-1"
-      style={{ gridTemplateRows: `repeat(${rows}, minmax(0, 1fr))` }}
-      aria-hidden="true"
-    >
-      {Array.from({ length: rows }, (_, i) => (
-        <div key={i} className="flex min-h-0 items-center gap-2 border-b border-border/60 last:border-b-0">
-          <span className="skeleton-glossy h-3.5 w-[26%] shrink-0 rounded" />
-          <span className="skeleton-glossy h-3.5 min-w-0 flex-1 rounded" />
-          <span className="skeleton-glossy h-3.5 w-[13%] shrink-0 rounded max-sm:hidden" />
-          <span className="skeleton-glossy h-3.5 w-[13%] shrink-0 rounded" />
-          <span className="skeleton-glossy h-3.5 w-[13%] shrink-0 rounded" />
-        </div>
-      ))}
-    </div>
-  );
-}
-
-function NetflowSkeleton() {
-  return (
-    <div
-      data-testid="netflow-skeleton"
-      role="status"
-      aria-busy="true"
-      aria-label="Memuat aliran NetFlow"
-      className="flex min-h-0 min-w-0 max-w-full flex-1 flex-col gap-1.5 overflow-hidden"
-    >
-      <span className="sr-only">Memuat aliran NetFlow…</span>
-      {/* Baris KPI: sama seperti grid KPI Ringkasan */}
-      <div className="grid shrink-0 grid-cols-2 gap-1.5 lg:grid-cols-4" aria-hidden="true">
-        {Array.from({ length: 4 }, (_, i) => (
-          <Card key={i} className="gap-0 rounded-lg py-1 shadow-xs">
-            <CardHeader className="gap-0 px-2 pb-0">
-              <span className="skeleton-glossy block h-3 w-2/3 rounded" />
-            </CardHeader>
-            <CardContent className="space-y-1 px-2 pt-1">
-              <span className="skeleton-glossy block h-4 w-1/2 rounded" />
-              <span className="skeleton-glossy block h-2.5 w-full rounded" />
-            </CardContent>
-          </Card>
-        ))}
-      </div>
-      {/* Card grafik: tinggi sama area TrafficChart (h-28 / sm:h-32) */}
-      <Card className="shrink-0 gap-0 rounded-lg py-1.5" aria-hidden="true">
-        <CardHeader className="flex flex-row items-center justify-between gap-2 px-2.5 pb-1">
-          <span className="skeleton-glossy block h-3.5 w-32 max-w-[45%] rounded" />
-          <span className="skeleton-glossy block h-3.5 w-44 max-w-[50%] rounded" />
-        </CardHeader>
-        <CardContent className="px-2.5">
-          <span className="skeleton-glossy block h-28 rounded-md sm:h-32" />
-        </CardContent>
-      </Card>
-      {/* Card tabel: mengisi sisa tinggi, baris tidak keluar card */}
-      <Card className="flex min-h-0 flex-1 flex-col gap-0 rounded-lg py-1.5" aria-hidden="true">
-        <CardHeader className="shrink-0 px-2.5 pb-1">
-          <span className="skeleton-glossy block h-3.5 w-48 max-w-[70%] rounded" />
-        </CardHeader>
-        <CardContent className="min-h-0 flex-1 overflow-hidden px-2.5">
-          <NetflowTableSkeleton rows={8} />
-        </CardContent>
-      </Card>
-    </div>
-  );
 }
 
 export function NetflowBoard() {

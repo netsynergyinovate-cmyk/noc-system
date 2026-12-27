@@ -55,7 +55,7 @@ export interface CentralOnu {
   serialNumber: string | null;
   customerId: string | null;
   rxPower: number | null;
-  status: "online" | "offline";
+  status: "online" | "offline" | "los";
 }
 
 export interface CentralOlt {
@@ -193,13 +193,19 @@ export function mapCentralData(
       customerNumber: c.pppoeUsername,
       address: c.address ?? "",
       region: "", // shortcut: pusat belum punya wilayah pelanggan; isi saat kolomnya ada
-      // "loss" butuh status LOS ONU, belum tersedia di dataset customers
+      // Status real: isolir > loss (ONU LOS) > offline (PPPoE
+      // putus) > lemah (online Rx <= -26) > terhubung normal.
       status:
         effectiveBillingStatus(c.isolirRouter, c.billingStatus) === "isolir"
           ? "isolir"
-          : c.isOnline
-            ? "terhubung"
-            : "offline",
+          : onu?.status === "los"
+            ? "loss"
+            : !c.isOnline
+              ? "offline"
+              : (c.opticalPower ?? onu?.rxPower ?? 0) <= -26 &&
+                  (c.opticalPower ?? onu?.rxPower) != null
+                ? "lemah"
+                : "terhubung",
       billingStatus: c.billingStatus,
       latitude: c.latitude,
       longitude: c.longitude,
@@ -267,7 +273,11 @@ export function mapCentralData(
       snapToleranceM: 0,
       snappedAt: null,
       connectionStatus:
-        status === "terhubung" || status === "isolir" || status === "loss"
+        status === "terhubung" ||
+        status === "isolir" ||
+        status === "loss" ||
+        status === "lemah" ||
+        status === "offline"
           ? status
           : toCustomer
             ? "unknown"
@@ -310,7 +320,11 @@ type MapParts = {
 const toConnection = (
   status: MapCustomer["status"] | undefined,
 ): CableSegment["connectionStatus"] =>
-  status === "terhubung" || status === "isolir" || status === "loss"
+  status === "terhubung" ||
+  status === "isolir" ||
+  status === "loss" ||
+  status === "lemah" ||
+  status === "offline"
     ? status
     : "unknown";
 

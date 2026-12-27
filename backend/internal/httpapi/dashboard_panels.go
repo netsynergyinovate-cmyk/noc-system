@@ -2,8 +2,11 @@ package httpapi
 
 import (
 	"context"
+	"crypto/subtle"
+	"encoding/json"
 	"net"
 	"net/http"
+	"os"
 	"sync"
 	"time"
 
@@ -20,6 +23,12 @@ import (
 
 type DashboardPanelsSource interface {
 	DashboardPanels(ctx context.Context, now time.Time) (store.DashboardPanelsData, error)
+}
+
+// DashboardIngestSource: tulis log VPS (perintah operator, Telegram,
+// dibaca WA, heartbeat gateway) ke ORI. Opsional.
+type DashboardIngestSource interface {
+	IngestDashboard(ctx context.Context, events []store.IngestEvent) (int, error)
 }
 
 type PlatformPing struct {
@@ -41,8 +50,11 @@ type dashboardPanelsResponse struct {
 	Aktivitas    store.AktivitasPanel    `json:"aktivitas"`
 	PingPlatform []PlatformPing          `json:"pingPlatform"`
 	PingLabel    string                  `json:"pingLabel"`
-	// Telegram operator: belum ada sumber log di ORI (Hermes di VPS).
-	TelegramTerhubung bool `json:"telegramTerhubung"`
+	// Telegram operator dari telegram_logs (ingest VPS); null =
+	// belum ada log masuk, frontend — + alasan, bukan 0/100%.
+	Telegram          *store.TelegramPanel `json:"telegram"`
+	TelegramTerhubung bool                 `json:"telegramTerhubung"`
+	SectionErrors     map[string]string    `json:"sectionErrors,omitempty"`
 }
 
 var platformTargets = []struct{ id, name, host string }{
@@ -127,7 +139,9 @@ func (a *dashboardPanelsAPI) panels(w http.ResponseWriter, r *http.Request) {
 		Aktivitas:         data.Aktivitas,
 		PingPlatform:      a.platform,
 		PingLabel:         "TCP 443",
-		TelegramTerhubung: false,
+		Telegram:          data.Telegram,
+		TelegramTerhubung: data.Telegram != nil && data.Telegram.Terhubung,
+		SectionErrors:     data.SectionErrors,
 	}
 	a.cached, a.cachedAt = resp, now
 	writeJSON(w, http.StatusOK, dataResponse[*dashboardPanelsResponse]{Data: resp})
@@ -163,4 +177,41 @@ func (a *dashboardPanelsAPI) probePlatforms(ctx context.Context) []PlatformPing 
 	}
 	wg.Wait()
 	return out
+}
+
+// RegisterDashboardIngest: POST /api/v1/dashboard/ingest untuk VPS
+// (Hermes/gateway) lewat WireGuard -> app proxy. Wajib header
+// X-Ingest-Token = DASHBOARD_INGEST_TOKEN (konstan-waktu); env
+// kosong = rute tidak terdaftar. Backend hanya loopback, jadi
+// jalur masuknya proxy Next /api/dashboard/ingest.
+func RegisterDashboardIngest(mux *http.ServeMux, source DashboardPanelsSource) {
+	ingest, ok := source.(DashboardIngestSource)
+	token := os.Getenv("DASHBOARD_INGEST_TOKEN")
+	if !ok || token == "" {
+		return
+	}
+	mux.HandleFunc("POST /api/v1/dashboard/ingest", func(w http.ResponseWriter, r *http.Request) {
+		got := r.Header.Get("X-Ingest-Token")
+		if subtle.ConstantTimeCompare([]byte(got), []byte(token)) != 1 {
+			writeJSON(w, http.StatusUnauthorized, errorResponse{Error: "unauthorized"})
+			return
+		}
+		var body struct {
+			Events []store.IngestEvent `json:"events"`
+		}
+		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 256<<10))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&body); err != nil {
+			badRequest(w, err)
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+		defer cancel()
+		n, err := ingest.IngestDashboard(ctx, body.Events)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, errorResponse{Error: "ingest_failed", Message: err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, dataResponse[map[string]int]{Data: map[string]int{"accepted": n}})
+	})
 }

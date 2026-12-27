@@ -68,6 +68,8 @@ export const CONNECTION_STYLE = {
   terhubung: { color: "#22c55e", label: "Terhubung", flow: "map-flow" },
   isolir: { color: "#eab308", label: "Isolir", flow: "map-flow map-flow-slow" },
   loss: { color: "#ef4444", label: "Loss / Terputus", flow: "map-flow-off" },
+  lemah: { color: "#f59e0b", label: "Sinyal lemah", flow: "map-flow" },
+  offline: { color: "#71717a", label: "Offline / Putus", flow: "map-flow-off" },
   unknown: {
     color: "#94a3b8",
     label: "Status belum tersedia",

@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -30,14 +31,16 @@ type PanelBucket struct {
 }
 
 type BotPelangganPanel struct {
-	MasukHariIni        int           `json:"masukHariIni"`
-	DibalasHariIni      int           `json:"dibalasHariIni"`
-	DibalasAdminHariIni int           `json:"dibalasAdminHariIni"`
-	MenungguBalasan     int           `json:"menungguBalasan"`
-	ChatAktif15Menit    int           `json:"chatAktif15Menit"`
-	RataResponsDetik    *float64      `json:"rataResponsDetik"`
-	BalasanTerakhirAt   *int64        `json:"balasanTerakhirAt"`
-	Buckets24Jam        []PanelBucket `json:"buckets24Jam"`
+	MasukHariIni        int      `json:"masukHariIni"`
+	DibalasHariIni      int      `json:"dibalasHariIni"`
+	DibalasAdminHariIni int      `json:"dibalasAdminHariIni"`
+	MenungguBalasan     int      `json:"menungguBalasan"`
+	ChatAktif15Menit    int      `json:"chatAktif15Menit"`
+	RataResponsDetik    *float64 `json:"rataResponsDetik"`
+	BalasanTerakhirAt   *int64   `json:"balasanTerakhirAt"`
+	// GangguanHariIni: alert jaringan hari ini (tabel alerts nyata).
+	GangguanHariIni *int          `json:"gangguanHariIni"`
+	Buckets24Jam    []PanelBucket `json:"buckets24Jam"`
 	// Buckets24Menit: 24 bucket 1 menit terakhir dari bot_sessions yang
 	// sama, untuk Grafik Chat per Menit (sama demo, bukan wave palsu).
 	Buckets24Menit []PanelBucket `json:"buckets24Menit"`
@@ -46,15 +49,17 @@ type BotPelangganPanel struct {
 type BotOperatorPanel struct {
 	// Perintah masuk/dijawab: sumbernya Hermes/gateway di VPS, belum
 	// terhubung ke backend ORI ini. Null = tampil —, bukan nol.
-	PerintahMasukHariIni   *int          `json:"perintahMasukHariIni"`
-	SudahDijawabHariIni    *int          `json:"sudahDijawabHariIni"`
-	RataResponsDetik       *float64      `json:"rataResponsDetik"`
-	AlertDiteruskanHariIni int           `json:"alertDiteruskanHariIni"`
-	AlertGagalHariIni      int           `json:"alertGagalHariIni"`
-	AlertAntre             int           `json:"alertAntre"`
-	OperatorAktif          int           `json:"operatorAktif"`
-	AlertTerakhirAt        *int64        `json:"alertTerakhirAt"`
-	Buckets12Jam           []PanelBucket `json:"buckets12Jam"`
+	PerintahMasukHariIni   *int     `json:"perintahMasukHariIni"`
+	SudahDijawabHariIni    *int     `json:"sudahDijawabHariIni"`
+	RataResponsDetik       *float64 `json:"rataResponsDetik"`
+	AlertDiteruskanHariIni int      `json:"alertDiteruskanHariIni"`
+	AlertGagalHariIni      int      `json:"alertGagalHariIni"`
+	AlertAntre             int      `json:"alertAntre"`
+	OperatorAktif          int      `json:"operatorAktif"`
+	AlertTerakhirAt        *int64   `json:"alertTerakhirAt"`
+	// SumberTerhubung: log perintah Hermes/gateway sudah masuk ingest.
+	SumberTerhubung bool          `json:"sumberTerhubung"`
+	Buckets12Jam    []PanelBucket `json:"buckets12Jam"`
 }
 
 type WhatsappPanel struct {
@@ -68,6 +73,12 @@ type WhatsappPanel struct {
 	AlertOperatorAntre        int      `json:"alertOperatorAntre"`
 	KirimTerakhirAt           *int64   `json:"kirimTerakhirAt"`
 	RataKirimDetik            *float64 `json:"rataKirimDetik"`
+	// DibacaHariIni dari wa_read_receipts (ingest gateway); null =
+	// belum ada sumber baca, tampil — bukan 0.
+	DibacaHariIni     *int   `json:"dibacaHariIni"`
+	GatewayTerhubung  bool   `json:"gatewayTerhubung"`
+	GatewayTerakhirAt *int64 `json:"gatewayTerakhirAt"`
+	GatewayRttMs      *int   `json:"gatewayRttMs"`
 }
 
 type AktivitasTerbaru struct {
@@ -95,9 +106,17 @@ type DashboardPanelsData struct {
 	BotOperator  BotOperatorPanel  `json:"botOperator"`
 	Whatsapp     WhatsappPanel     `json:"whatsapp"`
 	Aktivitas    AktivitasPanel    `json:"aktivitas"`
+	// Telegram null sampai log Telegram operator pertama masuk ingest.
+	Telegram *TelegramPanel `json:"telegram"`
+	// SectionErrors: bagian yang gagal dibaca (panel lain tetap
+	// dikirim); frontend menampilkan — + alasan per bagian.
+	SectionErrors map[string]string `json:"sectionErrors,omitempty"`
 }
 
-type DashboardPanelsStore struct{ pool *pgxpool.Pool }
+type DashboardPanelsStore struct {
+	pool      *pgxpool.Pool
+	purgeOnce sync.Once
+}
 
 func NewDashboardPanelsStore(pool *pgxpool.Pool) *DashboardPanelsStore {
 	return &DashboardPanelsStore{pool: pool}
@@ -121,7 +140,11 @@ func (s *DashboardPanelsStore) DashboardPanels(ctx context.Context, now time.Tim
 	bucket24 := hourStart.Add(-23 * time.Hour)
 
 	var balasanTerakhir, alertTerakhir, kirimTerakhir *time.Time
-	err := s.pool.QueryRow(ctx, `
+	out.SectionErrors = map[string]string{}
+	okSections := 0
+	// Query dipisah per bagian (27 Des 2026): satu bagian gagal
+	// tidak lagi menjatuhkan seluruh panels tiap poll.
+	errBot := s.pool.QueryRow(ctx, `
 		WITH ev AS (`+historyEvents+`),
 		last_msg AS (
 			SELECT DISTINCT ON (phone) phone, role, at FROM ev
@@ -142,7 +165,20 @@ func (s *DashboardPanelsStore) DashboardPanels(ctx context.Context, now time.Tim
 			(SELECT avg(extract(epoch FROM at - prev_at)) FROM pairs
 				WHERE role IN ('b','a') AND prev_role = 'u'
 				  AND at - prev_at BETWEEN interval '0' AND interval '1 hour'),
-			(SELECT max(at) FROM ev WHERE role IN ('b','a')),
+			(SELECT max(at) FROM ev WHERE role IN ('b','a'))
+	`, dayStart, now).Scan(
+		&out.BotPelanggan.MasukHariIni, &out.BotPelanggan.DibalasHariIni,
+		&out.BotPelanggan.DibalasAdminHariIni, &out.BotPelanggan.MenungguBalasan,
+		&out.BotPelanggan.ChatAktif15Menit, &out.BotPelanggan.RataResponsDetik,
+		&balasanTerakhir,
+	)
+	if errBot != nil {
+		out.SectionErrors["botPelanggan"] = "riwayat bot pelanggan gagal dibaca"
+	} else {
+		okSections++
+	}
+	err := s.pool.QueryRow(ctx, `
+		SELECT
 			(SELECT count(*) FROM whatsapp_logs WHERE status = 'sent' AND sent_at >= $1),
 			(SELECT count(*) FROM whatsapp_logs WHERE status = 'failed' AND created_at >= $1),
 			(SELECT count(*) FROM whatsapp_logs WHERE status = 'pending'),
@@ -162,11 +198,7 @@ func (s *DashboardPanelsStore) DashboardPanels(ctx context.Context, now time.Tim
 			(SELECT count(*) FROM alerts WHERE detected_at >= $1),
 			(SELECT count(*) FROM alerts WHERE status = 'active'),
 			(SELECT count(*) FROM alerts WHERE detected_at >= $1 AND severity = 'critical')
-	`, dayStart, now).Scan(
-		&out.BotPelanggan.MasukHariIni, &out.BotPelanggan.DibalasHariIni,
-		&out.BotPelanggan.DibalasAdminHariIni, &out.BotPelanggan.MenungguBalasan,
-		&out.BotPelanggan.ChatAktif15Menit, &out.BotPelanggan.RataResponsDetik,
-		&balasanTerakhir,
+	`, dayStart).Scan(
 		&out.BotOperator.AlertDiteruskanHariIni, &out.BotOperator.AlertGagalHariIni,
 		&out.BotOperator.AlertAntre, &out.BotOperator.OperatorAktif, &alertTerakhir,
 		&out.Whatsapp.OutboxTerkirimHariIni, &out.Whatsapp.OutboxAntre,
@@ -177,7 +209,13 @@ func (s *DashboardPanelsStore) DashboardPanels(ctx context.Context, now time.Tim
 		&out.Aktivitas.AlertKritisHariIni,
 	)
 	if err != nil {
-		return out, err
+		out.SectionErrors["whatsapp"] = "log WhatsApp/alert gagal dibaca"
+	} else {
+		okSections++
+		out.BotPelanggan.GangguanHariIni = &out.Aktivitas.AlertHariIni
+	}
+	if okSections == 0 {
+		return out, errBot
 	}
 	out.BotPelanggan.BalasanTerakhirAt = epochPtr(balasanTerakhir)
 	out.BotOperator.AlertTerakhirAt = epochPtr(alertTerakhir)
@@ -192,19 +230,29 @@ func (s *DashboardPanelsStore) DashboardPanels(ctx context.Context, now time.Tim
 	out.Aktivitas.TerkirimHariIni = out.Whatsapp.OutboxTerkirimHariIni + out.Whatsapp.AlertOperatorHariIni
 
 	if out.BotPelanggan.Buckets24Jam, err = s.botBuckets(ctx, bucket24, 24, "1 hour"); err != nil {
-		return out, err
+		out.SectionErrors["botBuckets"] = "grafik chat gagal dibaca"
+		out.BotPelanggan.Buckets24Jam = []PanelBucket{}
 	}
 	minuteStart := now.Truncate(time.Minute).Add(-23 * time.Minute)
 	if out.BotPelanggan.Buckets24Menit, err = s.botBuckets(ctx, minuteStart, 24, "1 minute"); err != nil {
-		return out, err
+		out.SectionErrors["botBucketsMenit"] = "grafik chat per menit gagal dibaca"
+		out.BotPelanggan.Buckets24Menit = []PanelBucket{}
 	}
 	if out.Aktivitas.Buckets12Jam, err = s.aktivitasBuckets(ctx, bucket12); err != nil {
-		return out, err
+		out.SectionErrors["aktivitasBuckets"] = "grafik aktivitas gagal dibaca"
+		out.Aktivitas.Buckets12Jam = []PanelBucket{}
 	}
 	// Grafik batang BOT Operator memakai bucket alert yang sama (whatsapp_logs).
 	out.BotOperator.Buckets12Jam = out.Aktivitas.Buckets12Jam
 	if out.Aktivitas.Terbaru, err = s.terbaru(ctx); err != nil {
-		return out, err
+		out.SectionErrors["terbaru"] = "aktivitas terbaru gagal dibaca"
+		out.Aktivitas.Terbaru = []AktivitasTerbaru{}
+	}
+	if err := s.fillIngestPanels(ctx, &out, dayStart, now); err != nil {
+		out.SectionErrors["ingest"] = "log perintah/Telegram/dibaca gagal dibaca"
+	}
+	if len(out.SectionErrors) == 0 {
+		out.SectionErrors = nil
 	}
 	return out, nil
 }

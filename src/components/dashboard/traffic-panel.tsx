@@ -189,9 +189,11 @@ export function useTrafficHistory(
     if (range === DEFAULT_RANGE) return;
     let cancelled = false;
 
+    let loaded = false;
     const fetchHistory = () => {
       (demo ? loadTrafficHistory(range) : loadLiveTrafficHistory(range))
         .then((data) => {
+          loaded = true;
           if (!cancelled) setState({ range, status: "ready", data });
         })
         .catch(() => {
@@ -203,9 +205,14 @@ export function useTrafficHistory(
 
     // `poll` false: histori dimuat sekali per rentang; ujung grafik digerakkan titik
     // live dari WebSocket (TrafficChart followLive), bukan permintaan berulang.
+    // Gagal muat tetap dicoba lagi berkala sampai masuk (27 Des 2026).
     if (!poll) {
+      const retryTimer = setInterval(() => {
+        if (!cancelled && !loaded) fetchHistory();
+      }, 15_000);
       return () => {
         cancelled = true;
+        clearInterval(retryTimer);
       };
     }
 

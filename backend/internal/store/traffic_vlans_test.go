@@ -13,6 +13,7 @@ import (
 // gerbang collector (flag mati tidak jalan, tick tumpang-tindih
 // dilewati). PG sungguhan di traffic_vlans_pg_test.go.
 
+// 27 Des 2026: mode demo tidak lagi mengarang angka PON.
 func TestBatch14DemoSummary(t *testing.T) {
 	t.Setenv("DASHBOARD_DATA", "demo")
 	t.Setenv("DATA_MODE", "")
@@ -27,29 +28,16 @@ func TestBatch14DemoSummary(t *testing.T) {
 	body := string(raw)
 	for _, want := range []string{
 		`"polledAt":"2027-01-15T08:00:00.000Z"`, `"mode":"demo"`,
-		`"range":"1h"`, `"totalActivePon":5`, `"totalOnuOnline":69`,
-		`"totalDownloadMbps":118.3`, `"totalUploadMbps":11.5`,
-		`"ponName":"PON 1"`, `"vlanName":"vlan1101"`, `"vlanId":1101`,
-		`"oltName":"HSGQ CORE 8 PON"`, `"running":true`,
-		`"onuCount":20`, `"rxPowerDbm":-20.37`,
-		`"ponName":"PON 6"`, `"running":false`, `"rxPowerDbm":null`,
-		`"timeLabel":`,
+		`"range":"1h"`, `"totalActivePon":0`, `"totalOnuOnline":0`,
+		`"totalDownloadMbps":null`, `"totalUploadMbps":null`,
+		`"items":[]`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("demo tidak memuat %s\n%s", want, body)
 		}
 	}
-	// Urutan kunci summary + item persis legacy.
-	if !strings.HasPrefix(body, `{"polledAt":`) ||
-		strings.Index(body, `"mode"`) > strings.Index(body, `"range"`) ||
-		strings.Index(body, `"items"`) < strings.Index(body, `"totalUploadMbps"`) {
-		t.Errorf("urutan kunci summary salah: %.200s", body)
-	}
-	// Live demo 20 titik, non-live maks 60.
-	live, _ := s.TrafficVlans(context.Background(), "live")
-	liveRaw, _ := json.Marshal(live)
-	if n := strings.Count(string(liveRaw), `"timestamp"`); n != 120 {
-		t.Errorf("titik live = %d, want 120 (6x20)", n)
+	if strings.Contains(body, "118.3") || strings.Contains(body, "HSGQ CORE") {
+		t.Errorf("demo masih mengarang angka: %s", body)
 	}
 }
 

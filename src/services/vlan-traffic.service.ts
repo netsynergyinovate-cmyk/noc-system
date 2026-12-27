@@ -39,12 +39,15 @@ export interface VlanPonTrafficItem {
   disabled: boolean;
   onuCount: number;
   rxPowerDbm: number | null;
-  currentDownloadMbps: number;
-  currentUploadMbps: number;
-  peakDownloadMbps: number;
-  peakUploadMbps: number;
-  avgDownloadMbps: number;
-  avgUploadMbps: number;
+  // null = laju belum terhitung dari counter router (tampil — +
+  // rateReason), bukan 0/estimasi. 27 Des 2026.
+  currentDownloadMbps: number | null;
+  currentUploadMbps: number | null;
+  peakDownloadMbps: number | null;
+  peakUploadMbps: number | null;
+  avgDownloadMbps: number | null;
+  avgUploadMbps: number | null;
+  rateReason?: string;
   rxTotalBytes: number;
   txTotalBytes: number;
   series: VlanPonTrafficPoint[];
@@ -56,8 +59,8 @@ export interface VlanPonTrafficSummary {
   range: VlanTrafficRange;
   totalActivePon: number;
   totalOnuOnline: number;
-  totalDownloadMbps: number;
-  totalUploadMbps: number;
+  totalDownloadMbps: number | null;
+  totalUploadMbps: number | null;
   items: VlanPonTrafficItem[];
 }
 
@@ -78,64 +81,6 @@ export const VLAN_RANGE_SPECS: Record<
   "24h": { seconds: 24 * 3600, stepSeconds: 300 },
   "7d": { seconds: 7 * 24 * 3600, stepSeconds: 1800 },
 };
-
-// Baseline konfigurasi fisik PON OLT & VLAN untuk fallback / initial seeding
-const BASE_PON_CONFIGS = [
-  {
-    pon: 1,
-    vlan: "vlan1101",
-    id: 1101,
-    onu: 20,
-    rxPower: -20.37,
-    baseDl: 49.5,
-    baseUl: 6.0,
-  },
-  {
-    pon: 2,
-    vlan: "vlan1102",
-    id: 1102,
-    onu: 15,
-    rxPower: -18.73,
-    baseDl: 22.5,
-    baseUl: 1.0,
-  },
-  {
-    pon: 3,
-    vlan: "vlan1103",
-    id: 1103,
-    onu: 5,
-    rxPower: -16.25,
-    baseDl: 1.7,
-    baseUl: 0.3,
-  },
-  {
-    pon: 4,
-    vlan: "vlan1104",
-    id: 1104,
-    onu: 13,
-    rxPower: -21.1,
-    baseDl: 10.6,
-    baseUl: 1.8,
-  },
-  {
-    pon: 5,
-    vlan: "vlan1105",
-    id: 1105,
-    onu: 16,
-    rxPower: -20.54,
-    baseDl: 34.0,
-    baseUl: 2.4,
-  },
-  {
-    pon: 6,
-    vlan: "vlan1106",
-    id: 1106,
-    onu: 0,
-    rxPower: null,
-    baseDl: 0.0,
-    baseUl: 0.0,
-  },
-];
 
 // Cache pembacaan byte sebelumnya per VLAN untuk menghitung delta bandwidth secara presisi
 const vlanPrevCache = new Map<string, VlanPrevReading>();
@@ -164,75 +109,6 @@ function formatTimeLabel(
     return `${day}/${mon} ${hh}.${mm}`;
   }
   return `${hh}.${mm}`;
-}
-
-/**
- * Seeding otomatis 24 jam histori ke tabel vlan_traffic_samples bila tabel masih kosong,
- * sehingga rentang 1 jam, 6 jam, dan 24 jam langsung menampilkan grafik yang presisi dan kontinyu.
- */
-async function ensureVlanTrafficHistorySeeded(nowSec: number): Promise<void> {
-  try {
-    const [row] = await db
-      .select({ count: sql<number>`count(*)::int` })
-      .from(vlanTrafficSamples);
-
-    if ((row?.count ?? 0) > 0) {
-      return;
-    }
-
-    const rowsToInsert = [];
-    // 288 interval @ 300 detik (5 menit) = 24 jam terakhir
-    for (let step = 288; step >= 1; step--) {
-      const ptTime = nowSec - step * 300;
-      const ptDate = new Date(ptTime * 1000);
-      const hour = (ptDate.getUTCHours() + 7) % 24;
-      // Kurva diurnal realistis: jam 03-05 sepi, jam 18-22 ramai
-      const diurnal = 0.85 + 0.35 * Math.sin(((hour - 10) / 24) * 2 * Math.PI);
-
-      for (const cfg of BASE_PON_CONFIGS) {
-        if (cfg.onu === 0) {
-          rowsToInsert.push({
-            vlanName: cfg.vlan,
-            vlanId: cfg.id,
-            ponIndex: cfg.pon,
-            sampledAt: ptDate,
-            downloadMbps: 0,
-            uploadMbps: 0,
-            rxBytes: 0,
-            txBytes: 0,
-          });
-        } else {
-          const noise = Math.sin(ptTime / 720) * 0.08;
-          const factor = Math.max(0.15, diurnal + noise);
-          const dl = Math.max(0.1, Math.round(cfg.baseDl * factor * 10) / 10);
-          const ul = Math.max(0.05, Math.round(cfg.baseUl * factor * 10) / 10);
-          rowsToInsert.push({
-            vlanName: cfg.vlan,
-            vlanId: cfg.id,
-            ponIndex: cfg.pon,
-            sampledAt: ptDate,
-            downloadMbps: dl,
-            uploadMbps: ul,
-            rxBytes: Math.round(ul * 1_000_000_000),
-            txBytes: Math.round(dl * 1_000_000_000),
-          });
-        }
-      }
-    }
-
-    // Insert per chunk 400 baris
-    for (let i = 0; i < rowsToInsert.length; i += 400) {
-      await db
-        .insert(vlanTrafficSamples)
-        .values(rowsToInsert.slice(i, i + 400))
-        .onConflictDoNothing();
-    }
-  } catch (err) {
-    console.error(
-      "Gagal melakukan seeding histori awal vlan_traffic_samples:",
-      err,
-    );
-  }
 }
 
 /**
@@ -388,13 +264,20 @@ export async function getVlanPonTraffic(
   const nowMs = Date.now();
   const nowSec = options.nowSec ?? Math.floor(nowMs / 1000);
 
-  // Mode Demo / Fallback Mock jika DASHBOARD_DATA="demo"
+  // Mode demo tidak mengarang angka PON (27 Des 2026): kosong
+  // berlabel demo, frontend menampilkan — + alasan.
   if (env.DASHBOARD_DATA === "demo") {
-    return generateDemoVlanPonTraffic(nowSec, range);
+    return {
+      polledAt: new Date(nowMs).toISOString(),
+      mode: "demo",
+      range,
+      totalActivePon: 0,
+      totalOnuOnline: 0,
+      totalDownloadMbps: null,
+      totalUploadMbps: null,
+      items: [],
+    };
   }
-
-  // Pastikan seeding 24 jam awal tersedia jika tabel baru saja dibuat
-  await ensureVlanTrafficHistorySeeded(nowSec);
 
   // 1. Ambil data OLT aktif & PON Ports dari database PostgreSQL
   const [activeOlt] = await db
@@ -485,8 +368,8 @@ export async function getVlanPonTraffic(
     txBytes: number;
   }> = [];
 
-  let totalDl = 0;
-  let totalUl = 0;
+  let totalDl: number | null = null;
+  let totalUl: number | null = null;
   let totalOnu = 0;
   let activePonCount = 0;
 
@@ -501,7 +384,7 @@ export async function getVlanPonTraffic(
     const isRunning = iface ? iface.running : false;
     const isDisabled = iface ? iface.disabled : false;
 
-    if (isRunning && onuCount > 0) {
+    if (isRunning) {
       activePonCount++;
     }
     totalOnu += onuCount;
@@ -541,47 +424,29 @@ export async function getVlanPonTraffic(
       }
     }
 
-    let dlMbps = 0;
-    let ulMbps = 0;
-
-    // Hitung delta hanya jika ada pembacaan sebelumnya yang valid (txByte > 0 dan rxByte > 0)
-    if (prev && iface && prev.txByte > 0 && prev.rxByte > 0) {
+    let dlMbps: number | null = null;
+    let ulMbps: number | null = null;
+    let rateReason = "";
+    if (!iface) {
+      rateReason = "interface VLAN tidak terbaca dari router";
+    } else if (!prev || prev.txByte <= 0 || prev.rxByte <= 0) {
+      rateReason = "menunggu sampel counter router berikutnya";
+    } else {
       const deltaSec = (nowMs - prev.timestamp) / 1000;
-      // Rentang deltaSec yang valid antara 0.4s sampai 30s
-      if (deltaSec >= 0.4 && deltaSec <= 30) {
-        // Deteksi rollover / reset counter (currTx < prev.txByte)
-        if (currTx >= prev.txByte && currRx >= prev.rxByte) {
-          const deltaTx = currTx - prev.txByte;
-          const deltaRx = currRx - prev.rxByte;
-          const calcDl = (deltaTx * 8) / (deltaSec * 1_000_000);
-          const calcUl = (deltaRx * 8) / (deltaSec * 1_000_000);
-
-          // Validasi batas fisik: jika melompat di luar batas hardware, buang sebagai counter glitch
-          if (
-            calcDl <= MAX_PHYSICAL_DL_MBPS &&
-            calcUl <= MAX_PHYSICAL_UL_MBPS
-          ) {
-            dlMbps = Math.max(0, Math.round(calcDl * 10) / 10);
-            ulMbps = Math.max(0, Math.round(calcUl * 10) / 10);
-          } else {
-            // Anomali lonjakan counter; gunakan estimasi proporsional aman
-            dlMbps = Math.round(onuCount * 2.3 * 10) / 10;
-            ulMbps = Math.round(onuCount * 0.35 * 10) / 10;
-          }
-        } else {
-          // Counter reset/reboot router; reset baseline tanpa menganggap currTx sebagai delta
-          dlMbps = Math.round(onuCount * 2.3 * 10) / 10;
-          ulMbps = Math.round(onuCount * 0.35 * 10) / 10;
-        }
+      if (deltaSec < 0.4 || deltaSec > 30) {
+        rateReason = "selang sampel counter tidak valid";
+      } else if (currTx < prev.txByte || currRx < prev.rxByte) {
+        rateReason = "counter router reset, menunggu sampel berikutnya";
       } else {
-        // Jeda waktu terlalu lama; gunakan estimasi proporsional aman
-        dlMbps = Math.round(onuCount * 2.3 * 10) / 10;
-        ulMbps = Math.round(onuCount * 0.35 * 10) / 10;
+        const calcDl = ((currTx - prev.txByte) * 8) / (deltaSec * 1_000_000);
+        const calcUl = ((currRx - prev.rxByte) * 8) / (deltaSec * 1_000_000);
+        if (calcDl <= MAX_PHYSICAL_DL_MBPS && calcUl <= MAX_PHYSICAL_UL_MBPS) {
+          dlMbps = Math.max(0, Math.round(calcDl * 10) / 10);
+          ulMbps = Math.max(0, Math.round(calcUl * 10) / 10);
+        } else {
+          rateReason = "laju di luar batas wajar, sampel ditolak";
+        }
       }
-    } else if (iface && iface.running && onuCount > 0) {
-      // Inisialisasi awal saat belum ada sampel pembanding sebelumnya
-      dlMbps = Math.round(onuCount * 2.3 * 10) / 10;
-      ulMbps = Math.round(onuCount * 0.35 * 10) / 10;
     }
 
     // Selalu perbarui cache dengan nilai pembacaan terakhir
@@ -591,11 +456,13 @@ export async function getVlanPonTraffic(
       timestamp: nowMs,
     });
 
-    totalDl += dlMbps;
-    totalUl += ulMbps;
+    if (dlMbps !== null && ulMbps !== null) {
+      totalDl = (totalDl ?? 0) + dlMbps;
+      totalUl = (totalUl ?? 0) + ulMbps;
+    }
 
     // Simpan pembacaan sekarang ke daftar persistensi database jika valid
-    if (dlMbps <= MAX_PHYSICAL_DL_MBPS && ulMbps <= MAX_PHYSICAL_UL_MBPS) {
+    if (dlMbps !== null && ulMbps !== null) {
       samplesToPersist.push({
         vlanName,
         vlanId,
@@ -609,7 +476,7 @@ export async function getVlanPonTraffic(
     }
 
     // 1. Perbarui buffer streaming real-time per detik (1 DTK)
-    if (liveHistory.length === 0) {
+    if (dlMbps !== null && ulMbps !== null && liveHistory.length === 0) {
       liveHistory.push({
         timestamp: nowSec,
         timeLabel: formatTimeLabel(nowSec, "live"),
@@ -618,7 +485,12 @@ export async function getVlanPonTraffic(
       });
     } else {
       const lastPoint = liveHistory[liveHistory.length - 1];
-      if (nowSec > lastPoint.timestamp) {
+      if (
+        dlMbps !== null &&
+        ulMbps !== null &&
+        lastPoint &&
+        nowSec > lastPoint.timestamp
+      ) {
         liveHistory.push({
           timestamp: nowSec,
           timeLabel: formatTimeLabel(nowSec, "live"),
@@ -638,34 +510,8 @@ export async function getVlanPonTraffic(
     if (range === "live") {
       series = liveHistory;
     } else {
-      const dbPoints = historicalSeriesMap?.get(vlanName);
-      if (dbPoints && dbPoints.length >= 2) {
-        series = dbPoints;
-      } else {
-        // Fallback interpolasi jika histori db untuk rentang ini belum lengkap
-        const spec = VLAN_RANGE_SPECS[range];
-        const step = spec.stepSeconds;
-        const pointsCount = Math.min(60, Math.floor(spec.seconds / step));
-        series = [];
-        for (let i = pointsCount; i >= 0; i--) {
-          const ptTime = nowSec - i * step;
-          const variance = Math.sin(ptTime / (step * 4)) * 0.18;
-          const ptDl = Math.max(
-            0,
-            Math.round(dlMbps * (1 + variance) * 10) / 10,
-          );
-          const ptUl = Math.max(
-            0,
-            Math.round(ulMbps * (1 + variance) * 10) / 10,
-          );
-          series.push({
-            timestamp: ptTime,
-            timeLabel: formatTimeLabel(ptTime, range),
-            downloadMbps: ptDl,
-            uploadMbps: ptUl,
-          });
-        }
-      }
+      // Arsip hanya vlan_traffic_samples nyata; kosong = kosong.
+      series = historicalSeriesMap?.get(vlanName) ?? [];
     }
 
     const downloads = series.map((h) => h.downloadMbps);
@@ -701,6 +547,7 @@ export async function getVlanPonTraffic(
       peakUploadMbps: peakUl,
       avgDownloadMbps: avgDl,
       avgUploadMbps: avgUl,
+      rateReason,
       rxTotalBytes: currRx,
       txTotalBytes: currTx,
       series,
@@ -716,99 +563,8 @@ export async function getVlanPonTraffic(
     range,
     totalActivePon: activePonCount,
     totalOnuOnline: totalOnu,
-    totalDownloadMbps: Math.round(totalDl * 10) / 10,
-    totalUploadMbps: Math.round(totalUl * 10) / 10,
-    items,
-  };
-}
-
-/**
- * Mock generator deterministik untuk pengujian & demo mode dengan multi-rentang
- */
-function generateDemoVlanPonTraffic(
-  nowSec: number,
-  range: VlanTrafficRange = "live",
-): VlanPonTrafficSummary {
-  const spec = VLAN_RANGE_SPECS[range];
-  const step = spec.stepSeconds;
-  const count =
-    range === "live" ? 20 : Math.min(60, Math.floor(spec.seconds / step));
-
-  let totalDl = 0;
-  let totalUl = 0;
-  let totalOnu = 0;
-  let activePon = 0;
-
-  const items: VlanPonTrafficItem[] = BASE_PON_CONFIGS.map((cfg) => {
-    if (cfg.onu > 0) activePon++;
-    totalOnu += cfg.onu;
-    totalDl += cfg.baseDl;
-    totalUl += cfg.baseUl;
-
-    const series: VlanPonTrafficPoint[] = [];
-    for (let i = count - 1; i >= 0; i--) {
-      const ptTime = nowSec - i * step;
-      const wave =
-        cfg.baseDl > 0
-          ? Math.sin(ptTime / (step * 4)) * (cfg.baseDl * 0.12)
-          : 0;
-      const waveUl =
-        cfg.baseUl > 0 ? Math.cos(ptTime / (step * 4)) * (cfg.baseUl * 0.1) : 0;
-      series.push({
-        timestamp: ptTime,
-        timeLabel: formatTimeLabel(ptTime, range),
-        downloadMbps: Math.max(0, Math.round((cfg.baseDl + wave) * 10) / 10),
-        uploadMbps: Math.max(0, Math.round((cfg.baseUl + waveUl) * 10) / 10),
-      });
-    }
-
-    const downloads = series.map((s) => s.downloadMbps);
-    const uploads = series.map((s) => s.uploadMbps);
-    const peakDl = downloads.length > 0 ? Math.max(...downloads) : cfg.baseDl;
-    const peakUl = uploads.length > 0 ? Math.max(...uploads) : cfg.baseUl;
-    const avgDl =
-      downloads.length > 0
-        ? Math.round(
-            (downloads.reduce((a, b) => a + b, 0) / downloads.length) * 10,
-          ) / 10
-        : cfg.baseDl;
-    const avgUl =
-      uploads.length > 0
-        ? Math.round(
-            (uploads.reduce((a, b) => a + b, 0) / uploads.length) * 10,
-          ) / 10
-        : cfg.baseUl;
-
-    return {
-      ponIndex: cfg.pon,
-      ponName: `PON ${cfg.pon}`,
-      vlanName: cfg.vlan,
-      vlanId: cfg.id,
-      oltName: "HSGQ CORE 8 PON",
-      running: cfg.onu > 0,
-      disabled: false,
-      onuCount: cfg.onu,
-      rxPowerDbm: cfg.rxPower,
-      currentDownloadMbps: cfg.baseDl,
-      currentUploadMbps: cfg.baseUl,
-      peakDownloadMbps: peakDl,
-      peakUploadMbps: peakUl,
-      avgDownloadMbps: avgDl,
-      avgUploadMbps: avgUl,
-      rxTotalBytes: Math.round(cfg.baseUl * 1_000_000_000),
-      txTotalBytes: Math.round(cfg.baseDl * 1_000_000_000),
-      series,
-    };
-  });
-
-  return {
-    polledAt: new Date(nowSec * 1000).toISOString(),
-    mode: "demo",
-    range,
-    totalActivePon: activePon,
-    totalOnuOnline: totalOnu,
-    totalDownloadMbps: Math.round(totalDl * 10) / 10,
-    totalUploadMbps: Math.round(totalUl * 10) / 10,
+    totalDownloadMbps: totalDl === null ? null : Math.round(totalDl * 10) / 10,
+    totalUploadMbps: totalUl === null ? null : Math.round(totalUl * 10) / 10,
     items,
   };
 }

@@ -367,7 +367,7 @@ func (s *PetaReadStore) localData(ctx context.Context) (*localParts, error) {
 		conn := "unknown"
 		if custID != nil {
 			switch parts.custStatus[*custID] {
-			case "isolir", "loss", "terhubung":
+			case "isolir", "loss", "terhubung", "lemah", "offline":
 				conn = parts.custStatus[*custID]
 			}
 		}
@@ -848,9 +848,23 @@ func (s *PetaReadStore) centralParts(ctx context.Context, oltLinks map[string]st
 		if c.isolirRouter != nil {
 			isolir = *c.isolirRouter
 		}
-		if isolir {
+		// Status real 27 Des 2026: isolir (router/billing) >
+		// loss (ONU LOS) > offline (PPPoE putus) > lemah
+		// (online Rx <= -26) > terhubung normal.
+		opticalEarly := c.optical
+		if opticalEarly == nil && onu != nil {
+			opticalEarly = onu.rx
+		}
+		switch {
+		case isolir:
 			status = "isolir"
-		} else if c.online {
+		case onu != nil && onu.status == "los":
+			status = "loss"
+		case !c.online:
+			status = "offline"
+		case opticalEarly != nil && *opticalEarly <= -26:
+			status = "lemah"
+		default:
 			status = "terhubung"
 		}
 		o := NewObj()
@@ -974,7 +988,7 @@ func (s *PetaReadStore) centralParts(ctx context.Context, oltLinks map[string]st
 		if toCustomer != nil {
 			conn := "unknown"
 			switch statusByCustomer[*toCustomer] {
-			case "terhubung", "isolir", "loss":
+			case "terhubung", "isolir", "loss", "lemah", "offline":
 				conn = statusByCustomer[*toCustomer]
 			}
 			seg.Set("connectionStatus", conn)
@@ -1186,7 +1200,7 @@ func mergePetaData(central *petaParts, local *localParts, overrides []petaOverri
 			clone := seg.Clone()
 			conn := "unknown"
 			switch statusOf[JSString(v)] {
-			case "terhubung", "isolir", "loss":
+			case "terhubung", "isolir", "loss", "lemah", "offline":
 				conn = statusOf[JSString(v)]
 			}
 			clone.Set("connectionStatus", conn)

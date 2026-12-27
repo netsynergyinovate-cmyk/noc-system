@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"noc-isp/backend/internal/collector"
 	"noc-isp/backend/internal/state"
@@ -44,6 +45,13 @@ type Source interface {
 // Querier adalah bagian pgxpool.Pool yang dipakai; di tes diganti tiruan.
 type Querier interface {
 	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
+// Execer opsional untuk menulis sampel PON nyata ke
+// vlan_traffic_samples (arsip rentang membaca tabel ini).
+type Execer interface {
+	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
 }
 
 // Options mengatur Service. Source dan Publish wajib; DB boleh nil (tanpa
@@ -87,6 +95,7 @@ type dbPart struct {
 	optics []wire.CriticalOptic
 	pons   []wire.PonPort
 	alerts wire.ActiveAlerts
+	extra  []wire.LatencyItem
 	ok     bool
 }
 
@@ -94,15 +103,17 @@ type dbPart struct {
 type Service struct {
 	opts Options
 
-	pubMu    sync.Mutex // satu penyusun+penyiar sekali jalan: telemetri lama tidak menimpa yang baru
-	mu       sync.Mutex
-	vlans    map[string][]collector.VlanRate // routerID -> VLAN PON terakhir
-	vlanHist map[string][]wire.VlanSample    // routerID\x00nama -> titik terakhir (VlanHistoryPoints)
-	db       dbPart
-	oltHost  map[string]string // nama OLT -> alamat, bahan target latensi
-	latency  wire.Latency
-	latest   wire.Telemetry
-	last     []byte // JSON yang terakhir dipublikasikan
+	pubMu        sync.Mutex // satu penyusun+penyiar sekali jalan: telemetri lama tidak menimpa yang baru
+	mu           sync.Mutex
+	vlans        map[string][]collector.VlanRate // routerID -> VLAN PON terakhir
+	vlanHist     map[string][]wire.VlanSample    // routerID\x00nama -> titik terakhir (VlanHistoryPoints)
+	db           dbPart
+	oltHost      map[string]string  // nama OLT -> alamat, bahan target latensi
+	vlanWrote    map[string]int64   // nama VLAN -> epoch tulis sampel terakhir
+	extraLatency []wire.LatencyItem // ONU agregat + WA Gateway heartbeat
+	latency      wire.Latency
+	latest       wire.Telemetry
+	last         []byte // JSON yang terakhir dipublikasikan
 }
 
 // New membuat Service. Panggil Run agar data mulai dibaca.
@@ -125,7 +136,7 @@ func New(opts Options) *Service {
 	if opts.Logger == nil {
 		opts.Logger = slog.Default()
 	}
-	s := &Service{opts: opts, latency: wire.Latency{Items: []wire.LatencyItem{}}, vlans: map[string][]collector.VlanRate{}, vlanHist: map[string][]wire.VlanSample{}}
+	s := &Service{opts: opts, latency: wire.Latency{Items: []wire.LatencyItem{}}, vlans: map[string][]collector.VlanRate{}, vlanHist: map[string][]wire.VlanSample{}, vlanWrote: map[string]int64{}}
 	s.latest = s.build()
 	return s
 }
@@ -159,6 +170,12 @@ func (s *Service) SetDB(db Querier) { s.opts.DB = db }
 // SetVlans mencatat laju VLAN PON terbaru satu router dan langsung menyiarkannya bila
 // berubah. Dipanggil poller tiap detik; cocok sebagai PollerOptions.OnVlans.
 func (s *Service) SetVlans(routerID string, rates []collector.VlanRate) {
+	type sample struct {
+		name     string
+		at       time.Time
+		down, up float64
+	}
+	var samples []sample
 	s.mu.Lock()
 	s.vlans[routerID] = rates
 	for _, v := range rates {
@@ -173,9 +190,37 @@ func (s *Service) SetVlans(routerID string, rates []collector.VlanRate) {
 				hist = hist[len(hist)-VlanHistoryPoints:]
 			}
 			s.vlanHist[key] = hist
+			// Arsip nyata: satu sampel per VLAN tiap >=10 detik.
+			if at-s.vlanWrote[v.Name] >= 10 {
+				s.vlanWrote[v.Name] = at
+				samples = append(samples, sample{v.Name, v.At, v.DownMbps, v.UpMbps})
+			}
 		}
 	}
 	s.mu.Unlock()
+	if len(samples) > 0 {
+		if ex, ok := s.opts.DB.(Execer); ok {
+			go func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				defer cancel()
+				for _, sm := range samples {
+					pon := 0
+					fmt.Sscanf(sm.name, "vlan110%d", &pon)
+					_, err := ex.Exec(ctx, `
+						INSERT INTO vlan_traffic_samples
+							(vlan_name, vlan_id, pon_index, sampled_at,
+							 download_mbps, upload_mbps, rx_bytes, tx_bytes)
+						VALUES ($1,$2,$3,$4,$5,$6,0,0)
+						ON CONFLICT DO NOTHING`,
+						sm.name, 1100+pon, pon, sm.at.UTC(), sm.down, sm.up)
+					if err != nil {
+						s.opts.Logger.Warn("telemetri: sampel PON gagal ditulis", "error", err)
+						return
+					}
+				}
+			}()
+		}
+	}
 	s.publishIfChanged()
 }
 
@@ -418,6 +463,32 @@ func (s *Service) queryDB(ctx context.Context) (dbPart, error) {
 	if err := rows.Err(); err != nil {
 		return part, fmt.Errorf("baca alert aktif: %w", err)
 	}
+	// Latensi Perangkat ONU agregat real: rata-rata umur data ONU
+	// online dari OLT (captured_at) dalam ms setara kesegaran, plus
+	// WA Gateway dari heartbeat ingest (rtt yang dilaporkan gateway).
+	// Gagal/kosong = tidak ditambah (frontend —), bukan karangan.
+	part.extra = nil
+	var onuAvgSec *float64
+	if err := s.opts.DB.QueryRow(ctx, `
+		SELECT avg(extract(epoch FROM now() - captured_at))
+		FROM olt_onus WHERE status = 'online'`).Scan(&onuAvgSec); err == nil && onuAvgSec != nil {
+		ms := int(*onuAvgSec * 1000)
+		part.extra = append(part.extra, wire.LatencyItem{
+			Name: "Perangkat ONU", LatencyMs: &ms, Status: "online"})
+	}
+	var gwRtt *int
+	var gwSeen *time.Time
+	if err := s.opts.DB.QueryRow(ctx, `
+		SELECT rtt_ms, seen_at FROM gateway_heartbeats
+		WHERE source = 'wa-gateway'`).Scan(&gwRtt, &gwSeen); err == nil && gwSeen != nil {
+		status := "online"
+		if time.Since(*gwSeen) > 2*time.Minute {
+			status = "timeout"
+			gwRtt = nil
+		}
+		part.extra = append(part.extra, wire.LatencyItem{
+			Name: "WA Gateway", LatencyMs: gwRtt, Status: status})
+	}
 	return part, nil
 }
 
@@ -510,6 +581,21 @@ func (s *Service) measure(ctx context.Context) {
 		return
 	}
 
+	s.mu.Lock()
+	extra := s.db.extra
+	s.mu.Unlock()
+	for _, e := range extra {
+		found := false
+		for i := range items {
+			if items[i].Name == e.Name {
+				items[i] = e
+				found = true
+			}
+		}
+		if !found {
+			items = append(items, e)
+		}
+	}
 	lat := wire.Latency{Items: items, TotalCount: len(items)}
 	sum := 0
 	for _, it := range items {

@@ -1163,6 +1163,10 @@ func NewHandler(opts Options) http.Handler {
 		// CORS paling luar agar preflight (yang tidak membawa tiket) bisa lewat.
 		mux.Handle("/api/v1/", withCORS(opts.AllowedOrigins, requireTicket(opts.Verifier, api)))
 	}
+	// Ingest log VPS (token env, pola terpanjang menang atas /api/v1/).
+	if opts.DashboardPanels != nil {
+		RegisterDashboardIngest(mux, opts.DashboardPanels)
+	}
 
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, errorResponse{Error: "not_found"})

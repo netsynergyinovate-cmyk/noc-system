@@ -35,7 +35,11 @@ function readLiveData(): uPlot.AlignedData {
 
 // Jam 24 format Indonesia (uPlot bawaannya AM/PM Inggris).
 const fmt = (options: Intl.DateTimeFormatOptions) =>
-  new Intl.DateTimeFormat("id-ID", { hour12: false, timeZone: "Asia/Jakarta", ...options });
+  new Intl.DateTimeFormat("id-ID", {
+    hour12: false,
+    timeZone: "Asia/Jakarta",
+    ...options,
+  });
 const secondsFormat = fmt({
   hour: "2-digit",
   minute: "2-digit",
@@ -277,8 +281,10 @@ function tooltipPlugin(
           const box = over.getBoundingClientRect();
           u.setCursor({ left: e.clientX - box.left, top: e.clientY - box.top });
         };
-        const touchEnd = (e: PointerEvent) => {
-          if (e.pointerType !== "mouse") u.setCursor({ left: -10, top: -10 });
+        const touchEnd = (_e: PointerEvent) => {
+          // Sentuh-tahan HP: tooltip + ring + garis putus-putus tetap
+          // tampil sesudah jari diangkat sampai titik lain dipilih
+          // (perintah pengguna 27 Des 2026).
         };
         over.addEventListener("pointerdown", touchAt);
         over.addEventListener("pointermove", touchAt);
@@ -286,9 +292,7 @@ function tooltipPlugin(
         over.addEventListener("pointercancel", touchEnd);
         // Tanpa ini browser mengirim mouse tiruan setelah jari diangkat, kursor
         // muncul lagi dan tidak pernah "keluar" (kotak info menempel).
-        over.addEventListener("touchend", (e) => e.preventDefault(), {
-          passive: false,
-        });
+        // touchend tidak dicegah: tooltip tahan tetap tampil.
       },
       setCursor: (u) => {
         const { idx, left, top } = u.cursor;
@@ -320,8 +324,8 @@ function tooltipPlugin(
           return;
         }
         lines[0].textContent = `${timeFormat.format(new Date(t * 1000))} WIB`;
-        lines[1].textContent = `Unduh ${mbpsFormat.format(r)} Mbps`;
-        lines[2].textContent = `Unggah ${mbpsFormat.format(x)} Mbps`;
+        lines[1].textContent = `Download ${mbpsFormat.format(r)} Mbps`;
+        lines[2].textContent = `Upload ${mbpsFormat.format(x)} Mbps`;
 
         // Toleransi 4 px supaya insiden yang sangat singkat tetap bisa ditunjuk.
         const min = u.scales.x.min ?? 0;
@@ -730,7 +734,11 @@ export function TrafficChart({
     <div
       role="img"
       aria-label={`Grafik traffic unduh dan unggah, ${label ?? getRange(rangeId).label} terakhir`}
-      className={compact ? "relative min-h-[124px] w-full flex-1 sm:min-h-[140px]" : "relative min-h-64 w-full flex-1"}
+      className={
+        compact
+          ? "relative min-h-[124px] w-full flex-1 sm:min-h-[140px]"
+          : "relative min-h-64 w-full flex-1"
+      }
     >
       <div ref={containerRef} className="traffic-chart absolute inset-0" />
     </div>

@@ -27,6 +27,7 @@ export interface DashboardPanels {
     chatAktif15Menit: number;
     rataResponsDetik: number | null;
     balasanTerakhirAt: number | null;
+    gangguanHariIni: number | null;
     buckets24Jam: PanelBucket[];
     buckets24Menit?: PanelBucket[];
   };
@@ -39,6 +40,7 @@ export interface DashboardPanels {
     alertAntre: number;
     operatorAktif: number;
     alertTerakhirAt: number | null;
+    sumberTerhubung: boolean;
     buckets12Jam: PanelBucket[];
   };
   whatsapp: {
@@ -52,7 +54,25 @@ export interface DashboardPanels {
     alertOperatorAntre: number;
     kirimTerakhirAt: number | null;
     rataKirimDetik: number | null;
+    dibacaHariIni: number | null;
+    gatewayTerhubung: boolean;
+    gatewayTerakhirAt: number | null;
+    gatewayRttMs: number | null;
   };
+  telegram: {
+    terkirimHariIni: number | null;
+    antre: number | null;
+    gagalHariIni: number | null;
+    alertTerkirimHariIni: number | null;
+    paymentTertahan: number | null;
+    operatorMenerima: number | null;
+    sudahDibacaHariIni: number | null;
+    alertTerakhirAt: number | null;
+    rataKirimDetik: number | null;
+    terhubung: boolean;
+    sumberTerakhirAt: number | null;
+  } | null;
+  sectionErrors?: Record<string, string>;
   aktivitas: {
     buckets12Jam: PanelBucket[];
     alertHariIni: number;
@@ -118,8 +138,8 @@ export function useDashboardPanels(): DashboardPanels | null {
   return panels;
 }
 
-async function readData<T>(res: Response): Promise<T | null> {
-  if (!res.ok) return null;
+async function readData<T>(res: Response | null): Promise<T | null> {
+  if (!res || !res.ok) return null;
   const body: { data?: T | null } | null = await res.json().catch(() => null);
   return body?.data ?? null;
 }
@@ -134,10 +154,16 @@ export function useRunsnetTagihan(): {
     let alive = true;
     const load = async () => {
       try {
-        const [ov, del] = await Promise.all([
-          fetch("/api/billing/runsnet?tab=overview"),
-          fetch("/api/billing/runsnet?tab=delinquent"),
-        ]);
+        const [ov, del] = await Promise.allSettled([
+          fetch("/api/billing/runsnet?tab=overview", {
+            signal: AbortSignal.timeout(10_000),
+          }),
+          fetch("/api/billing/runsnet?tab=delinquent", {
+            signal: AbortSignal.timeout(10_000),
+          }),
+        ]).then((r) =>
+          r.map((x) => (x.status === "fulfilled" ? x.value : null)),
+        );
         const overview = await readData<{
           invoices: RunsnetTagihan;
         }>(ov);

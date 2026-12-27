@@ -138,7 +138,10 @@ export function connectRealtimeWs(opts: RealtimeWsOptions): {
     setStatus("connecting");
     let data: { token: string; wsUrl: string };
     try {
-      const res = await fetch("/api/realtime/ticket", { method: "POST" });
+      const res = await fetch("/api/realtime/ticket", {
+        method: "POST",
+        signal: AbortSignal.timeout(10_000),
+      });
       if (!res.ok) throw new Error(`ticket ${res.status}`);
       data = (await res.json()).data;
       if (!data?.token || !data?.wsUrl) throw new Error("ticket invalid");

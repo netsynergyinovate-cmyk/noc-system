@@ -4,7 +4,8 @@ export interface MapCustomer {
   customerNumber: string;
   address: string;
   region: string;
-  status: "terhubung" | "isolir" | "loss" | "offline" | "unknown" | null;
+  status:
+    "terhubung" | "isolir" | "loss" | "lemah" | "offline" | "unknown" | null;
   billingStatus: "lunas" | "menunggak" | "isolir" | "aktif" | "unknown" | null;
   latitude: number | null;
   longitude: number | null;
@@ -19,7 +20,7 @@ export interface MapCustomer {
   odpId?: string | null;
   /** Port di ODP/ODC (odpId) tempat pelanggan dipasang, dicatat di peta; null = belum dicatat */
   odpPort?: number | null;
-  onuStatus?: "online" | "offline";
+  onuStatus?: "online" | "offline" | "los";
   /** Mis. "HSGQ CORE 8 PON • PON 5 / ONU 12" */
   onuLocation?: string;
 }
@@ -209,7 +210,8 @@ export interface CableSegment {
   snapProvider: string;
   snapToleranceM: number;
   snappedAt: string | null;
-  connectionStatus?: "terhubung" | "isolir" | "loss" | "unknown" | null;
+  connectionStatus?:
+    "terhubung" | "isolir" | "loss" | "lemah" | "offline" | "unknown" | null;
   samples?: CableSegmentSample[];
 }
 

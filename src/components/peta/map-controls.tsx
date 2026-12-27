@@ -225,6 +225,8 @@ export function MapControls({
                     <option value="terhubung">Terhubung (Normal)</option>
                     <option value="isolir">Isolir (Router)</option>
                     <option value="loss">Loss (Gangguan)</option>
+                    <option value="lemah">Sinyal Lemah</option>
+                    <option value="offline">Offline / Putus</option>
                     <option value="offline">Offline</option>
                   </select>
                 </div>

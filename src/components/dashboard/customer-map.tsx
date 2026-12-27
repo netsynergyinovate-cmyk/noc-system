@@ -19,6 +19,7 @@ import {
   CircleMarker,
   MapContainer,
   Marker,
+  Popup,
   TileLayer,
   Tooltip,
 } from "react-leaflet";
@@ -61,10 +62,7 @@ const BOUNDS_PADDING: [number, number] = [10, 10];
 // tidak tertukar kuning isolir.
 type PetaStatus = "terhubung" | "isolir" | "loss" | "offline" | "warning";
 
-const STATUS_STYLE: Record<
-  PetaStatus,
-  { color: string; label: string }
-> = {
+const STATUS_STYLE: Record<PetaStatus, { color: string; label: string }> = {
   terhubung: { ...CONNECTION_STYLE.terhubung },
   isolir: { ...CONNECTION_STYLE.isolir },
   loss: { ...CONNECTION_STYLE.loss },
@@ -72,7 +70,9 @@ const STATUS_STYLE: Record<
   warning: { color: "#f59e0b", label: "Sinyal lemah" },
 };
 
-const STATUS_ALERT: Partial<Record<PetaStatus, { text: string; color: string }>> = {
+const STATUS_ALERT: Partial<
+  Record<PetaStatus, { text: string; color: string }>
+> = {
   loss: MARKER_ALERT.loss,
   isolir: MARKER_ALERT.isolir,
   offline: MARKER_ALERT.offline,
@@ -102,7 +102,8 @@ function petaIcon(
   let icon = iconCache.get(key);
   if (!icon) {
     icon = divIcon({
-      className: kind === "customer" ? "custom-customer-icon" : "custom-device-icon",
+      className:
+        kind === "customer" ? "custom-customer-icon" : "custom-device-icon",
       html: markerIconHtml(kind, color, size, alert),
       iconSize: [size, size],
       iconAnchor: [size / 2, size / 2],
@@ -186,6 +187,22 @@ const DeviceMarker = memo(function DeviceMarker({
             ` · ${device.customerCount} pelanggan`}
         </span>
       </Tooltip>
+      <Popup>
+        <span className="block" data-testid="device-popup">
+          <b>
+            {style.name}: {device.name}
+          </b>
+          <span className="block text-xs">
+            Koordinat {device.latitude.toFixed(6)},{" "}
+            {device.longitude.toFixed(6)}
+          </span>
+          {(device.type === "odp" || device.type === "odc") && (
+            <span className="block text-xs">
+              {device.customerCount} pelanggan terhubung
+            </span>
+          )}
+        </span>
+      </Popup>
     </Marker>
   );
 });
@@ -228,6 +245,24 @@ const CustomerMarker = memo(function CustomerMarker({
       <Tooltip>
         <CustomerLabel customer={customer} />
       </Tooltip>
+      <Popup>
+        <span className="block" data-testid="customer-popup">
+          <CustomerLabel customer={customer} />
+          <span className="block text-xs">
+            Redaman{" "}
+            {customer.opticalPowerDbm !== null
+              ? `${customer.opticalPowerDbm.toFixed(1).replace(".", ",")} dBm`
+              : "—"}
+            {" · "}
+            {customer.isOnline ? "Online" : "Offline"}
+            {customer.isLos ? " · LOS" : ""}
+          </span>
+          <span className="block text-xs">
+            Koordinat {customer.latitude.toFixed(6)},{" "}
+            {customer.longitude.toFixed(6)}
+          </span>
+        </span>
+      </Popup>
     </Marker>
   );
 });
@@ -348,58 +383,66 @@ function usePetaData(located: DashboardCustomer[]) {
   useEffect(() => {
     if (isDemo) return;
     let cancelled = false;
-    fetch("/api/peta/data", { credentials: "same-origin" })
-      .then((res) => (res.ok ? res.json() : null))
-      .then(
-        (
-          body: {
-            data?: {
-              devices?: {
-                id: string;
-                name: string;
-                type: string;
-                latitude: number;
-                longitude: number;
-                connectedCustomersCount?: number;
-              }[];
-              customers?: { id: string; odpId?: string | null }[];
-            };
-          } | null,
-        ) => {
-          const data = body?.data;
-          if (cancelled || !data?.devices || !data.customers) return;
-          const counts = new Map<string, number>();
-          for (const c of data.customers) {
-            if (c.odpId) counts.set(c.odpId, (counts.get(c.odpId) ?? 0) + 1);
-          }
-          setPeta({
-            devices: data.devices
-              .filter(
-                (d) =>
-                  d.type in DEVICE_TYPE_STYLE &&
-                  Number.isFinite(d.latitude) &&
-                  Number.isFinite(d.longitude),
-              )
-              .map((d) => ({
-                id: d.id,
-                name: d.name,
-                type: d.type as MapDevice["type"],
-                latitude: d.latitude,
-                longitude: d.longitude,
-                customerCount:
-                  d.connectedCustomersCount ?? counts.get(d.id) ?? 0,
-              })),
-            odpOfCustomer: new Map(
-              data.customers.flatMap((c) =>
-                c.odpId ? [[c.id, c.odpId] as const] : [],
+    const load = () =>
+      fetch("/api/peta/data", {
+        credentials: "same-origin",
+        signal: AbortSignal.timeout(10_000),
+      })
+        .then((res) => (res.ok ? res.json() : null))
+        .then(
+          (
+            body: {
+              data?: {
+                devices?: {
+                  id: string;
+                  name: string;
+                  type: string;
+                  latitude: number;
+                  longitude: number;
+                  connectedCustomersCount?: number;
+                }[];
+                customers?: { id: string; odpId?: string | null }[];
+              };
+            } | null,
+          ) => {
+            const data = body?.data;
+            if (cancelled || !data?.devices || !data.customers) return;
+            const counts = new Map<string, number>();
+            for (const c of data.customers) {
+              if (c.odpId) counts.set(c.odpId, (counts.get(c.odpId) ?? 0) + 1);
+            }
+            setPeta({
+              devices: data.devices
+                .filter(
+                  (d) =>
+                    d.type in DEVICE_TYPE_STYLE &&
+                    Number.isFinite(d.latitude) &&
+                    Number.isFinite(d.longitude),
+                )
+                .map((d) => ({
+                  id: d.id,
+                  name: d.name,
+                  type: d.type as MapDevice["type"],
+                  latitude: d.latitude,
+                  longitude: d.longitude,
+                  customerCount:
+                    d.connectedCustomersCount ?? counts.get(d.id) ?? 0,
+                })),
+              odpOfCustomer: new Map(
+                data.customers.flatMap((c) =>
+                  c.odpId ? [[c.id, c.odpId] as const] : [],
+                ),
               ),
-            ),
-          });
-        },
-      )
-      .catch(() => {});
+            });
+          },
+        )
+        .catch(() => {});
+    load();
+    // Peta ODP disegarkan berkala; gagal sekali tidak kosong selamanya.
+    const timer = setInterval(load, 60_000);
     return () => {
       cancelled = true;
+      clearInterval(timer);
     };
   }, [isDemo]);
 
@@ -474,7 +517,6 @@ export function CustomerMap({ fill = false }: { fill?: boolean } = {}) {
   const { devices, odpList, labeled } = usePetaData(located);
   const [legendOpen, setLegendOpen] = useState(false);
 
-
   const focused = useMemo(
     () =>
       mapFocus
@@ -496,7 +538,6 @@ export function CustomerMap({ fill = false }: { fill?: boolean } = {}) {
     });
   }, [map, located]);
   useFlyToFocus(map, mapFocus?.seq, focused);
-
 
   useEffect(() => {
     if (!map) return;
@@ -762,26 +803,25 @@ export function CustomerMap({ fill = false }: { fill?: boolean } = {}) {
 
       {/* Legenda ringkas: warna status + ikon perangkat (gaya Peta Jaringan) */}
       {legendOpen && (
-          <div
-            className="absolute top-2 right-2 z-[1000] w-44 rounded-xl border border-border bg-card/95 p-2 text-[10px] text-card-foreground shadow-lg backdrop-blur-md"
-            data-testid="map-legend"
-          >
-            <p className="mb-1 font-semibold">Status Layanan Pelanggan</p>
-            <div className="grid grid-cols-2 gap-x-2">
-              {(Object.keys(STATUS_STYLE) as PetaStatus[]).map((key) => (
-                <div key={key} className="flex items-center gap-1.5 py-0.5">
-                  <span
-                    className="h-2.5 w-2.5 shrink-0 rounded-full shadow-sm"
-                    style={{ backgroundColor: STATUS_STYLE[key].color }}
-                  />
-                  <span className="truncate">{STATUS_STYLE[key].label}</span>
-                </div>
-              ))}
-            </div>
-            <p className="mt-1 border-t border-border pt-1 text-[9px] leading-snug text-muted-foreground">
-              Rumah = pelanggan, kotak magenta = ODP. Warna ikon = status
-              layanan.
-            </p>
+        <div
+          className="absolute top-2 right-2 z-[1000] w-44 rounded-xl border border-border bg-card/95 p-2 text-[10px] text-card-foreground shadow-lg backdrop-blur-md"
+          data-testid="map-legend"
+        >
+          <p className="mb-1 font-semibold">Status Layanan Pelanggan</p>
+          <div className="grid grid-cols-2 gap-x-2">
+            {(Object.keys(STATUS_STYLE) as PetaStatus[]).map((key) => (
+              <div key={key} className="flex items-center gap-1.5 py-0.5">
+                <span
+                  className="h-2.5 w-2.5 shrink-0 rounded-full shadow-sm"
+                  style={{ backgroundColor: STATUS_STYLE[key].color }}
+                />
+                <span className="truncate">{STATUS_STYLE[key].label}</span>
+              </div>
+            ))}
+          </div>
+          <p className="mt-1 border-t border-border pt-1 text-[9px] leading-snug text-muted-foreground">
+            Rumah = pelanggan, kotak magenta = ODP. Warna ikon = status layanan.
+          </p>
         </div>
       )}
       <div className="absolute right-2 bottom-7 z-[1000]">

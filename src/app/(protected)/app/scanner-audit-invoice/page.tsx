@@ -825,7 +825,7 @@ export default function ScannerAuditInvoicePage() {
           </div>
           <div className="grid min-h-0 flex-1 gap-3 lg:grid-cols-2">
           <ChartCard title="Batang CS vs Kasir vs Sistem" info="Tiga sumber dibandingkan: total PDF CS/Admin, total Kasir berkode invoice sama, dan total semua invoice sistem periode ini. Selisih per kategori ada di kartu atas." onInfo={showPopup}>
-            <div className="mt-2 flex min-h-0 flex-1 items-end gap-4">
+            <div className="mt-2 flex h-36 shrink-0 items-end gap-4">
               {([["CS/Admin", a.gross, "bg-primary"], ["Kasir", a.kasirGross, "bg-success"], ["Sistem", a.systemGross || 0, "bg-chart-2"]] as [string, number, string][]).map(([n, v, c]) => (
                 <div key={n} className="flex h-full min-w-0 flex-1 flex-col justify-end text-center">
                   <div className="truncate text-xs tabular-nums text-muted-foreground">{rpShort(v)}</div>
@@ -839,7 +839,7 @@ export default function ScannerAuditInvoicePage() {
           <ChartCard title="Akumulasi pendapatan" info="Akumulasi kotor vs bersih mitra per bulan dari hasil scanner versi terakhir tiap bulan." onInfo={showPopup}>
             {acc.length ? (
               <>
-                <div className="mt-2 flex min-h-0 flex-1 items-end gap-3 sm:gap-6">
+                <div className="mt-2 flex h-36 shrink-0 items-end gap-3 sm:gap-6">
                   {acc.map((x) => (
                     <div key={x.month} className="flex h-full shrink-0 flex-col justify-end text-center">
                       <div className="flex min-h-0 flex-1 items-end justify-center gap-1">
@@ -889,7 +889,7 @@ export default function ScannerAuditInvoicePage() {
           </div>
           <div className="grid min-h-0 flex-1 gap-3 lg:grid-cols-2">
           <ChartCard title="Kotor → potongan → bersih tetap" info="Alur pendapatan: kotor dikurangi PPN, BHP/USO, dan pajak lain menjadi bersih hak Mitra Jefri." onInfo={showPopup}>
-            <div className="mt-2 flex min-h-0 flex-1 items-end gap-3 sm:gap-5">
+            <div className="mt-2 flex h-40 shrink-0 items-end gap-3 sm:gap-5">
               {(
                 [
                   ["Kotor", a.gross, "var(--foreground)"],
@@ -1092,7 +1092,7 @@ export default function ScannerAuditInvoicePage() {
             <ChartCard title="Komposisi pengeluaran" info="Donat komposisi potongan efektif bulan ini. Pajak/BHP/USO otomatis dari invoice scanner; input manual kategori sama mengganti otomatis, tidak dobel." onInfo={showPopup}>
               <div className="mt-2 flex items-center gap-5">
                 <svg viewBox="0 0 42 42" role="img" aria-label="Komposisi pengeluaran" className="size-24 shrink-0 sm:size-32">
-                  {(() => { let off = 25; return expParts.filter(([, v]) => v > 0).map(([n, v, c]) => { const f = expTotal ? (v / expTotal) * 100 : 0; const el = <circle key={n} cx="21" cy="21" r="15.9" fill="none" strokeWidth="7" strokeDasharray={`${f} ${100 - f}`} strokeDashoffset={off} className={c.replace("bg-", "stroke-")} />; off -= f; return el; }); })()}
+                  {(() => { let off = 25; return expParts.filter(([, v]) => v > 0).map(([n, v, c]) => { const f = expTotal ? (v / expTotal) * 100 : 0; const el = <circle key={n} cx="21" cy="21" r="15.9" fill="none" strokeWidth="7" strokeDasharray={`${f} ${100 - f}`} strokeDashoffset={off} style={{ stroke: `var(--${c.replace("bg-", "")})` }} />; off -= f; return el; }); })()}
                   <text x="21" y="23.5" textAnchor="middle" fontSize="6.5" fontWeight="800" fill="currentColor">{rpShort(expTotal)}</text>
                 </svg>
                 <div className="min-w-0 space-y-1.5 text-sm">

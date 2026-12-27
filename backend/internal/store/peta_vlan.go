@@ -267,6 +267,15 @@ func (s *PetaReadStore) vlanPonTraffic(ctx context.Context, rangeID string) (*vl
 		vlanName := fmt.Sprintf("vlan110%d", pon)
 		vlanID := 1100 + pon
 		ifc, hasIface := ifaces[vlanName]
+		if !hasIface {
+			// Nama nyata di router: vlan1101-PON1 (sufiks label PON).
+			for name, cand := range ifaces {
+				if strings.HasPrefix(name, vlanName+"-") {
+					ifc, hasIface = cand, true
+					break
+				}
+			}
+		}
 		pd := ponMap[pon]
 		onuCount := pd.onu
 		currRx, currTx := 0.0, 0.0

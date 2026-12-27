@@ -12,7 +12,7 @@ import type { Telemetry, VlanHistory } from "./telemetry";
 // 300 titik = 5 menit pada 1 sampel per detik, sama dengan grafik traffic utama.
 export const VLAN_LIVE_POINTS = 300;
 
-const VLAN_PON = /^vlan110(\d)$/;
+const VLAN_PON = /^vlan110(\d)(?:-.*)?$/; // nama nyata: vlan1101-PON1
 
 const clock = new Intl.DateTimeFormat("id-ID", {
   hour12: false,

@@ -18,7 +18,7 @@ import (
 
 const vlanProplist = "name,rx-byte,tx-byte,running,disabled"
 
-var vlanPonRE = regexp.MustCompile(`^vlan110[0-9]$`)
+var vlanPonRE = regexp.MustCompile(`^vlan110[0-9](?:-.*)?$`) // nama nyata: vlan1101-PON1
 
 // JobVLAN adalah nama job polling counter VLAN PON.
 const JobVLAN = "vlan"

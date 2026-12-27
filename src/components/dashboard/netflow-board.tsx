@@ -595,15 +595,21 @@ export function NetflowBoard() {
     filter.dstPort !== "" ||
     Boolean(filter.ponPort);
 
-  const view = useMemo(() => {
-    // Muat awal: KPI/grafik dari ringkasan Go tampil dulu, sesi agregat
-    // menyusul; layar tidak kosong menunggu sesi selesai.
-    if (!state && !goSummary) return null;
+  // Flow tersaring+terurut hanya dihitung ulang saat sesi/filter berubah,
+  // bukan tiap polling KPI 4 detik — agregasi tab (extra) ikut stabil.
+  const sortedFlows = useMemo(() => {
     const nowSec = state?.now ?? Math.floor(Date.now() / 1000);
     const flows = filterFlows(state?.data ?? [], filter, nowSec).filter(
       (f) => !selectedCustomer || resolvedCustomerName(f) === selectedCustomer.name,
     );
-    const sorted = sortFlows(flows, sort.field, sort.direction);
+    return { flows, sorted: sortFlows(flows, sort.field, sort.direction), nowSec };
+  }, [state, filter, sort, selectedCustomer]);
+
+  const view = useMemo(() => {
+    // Muat awal: KPI/grafik dari ringkasan Go tampil dulu, sesi agregat
+    // menyusul; layar tidak kosong menunggu sesi selesai.
+    if (!state && !goSummary) return null;
+    const { flows, sorted, nowSec } = sortedFlows;
     return {
       summary: summarizeNetflow(flows, filter.range),
       directional: selectedCustomer
@@ -711,8 +717,8 @@ export function NetflowBoard() {
     };
   }, [
     state,
-    filter,
-    sort,
+    sortedFlows,
+    filter.range,
     goSummary,
     goTopTalkers,
     goCustomerUsage,
@@ -726,7 +732,7 @@ export function NetflowBoard() {
   const filteredFupList = view?.customerFup ?? [];
 
   const extra = useMemo(() => {
-    const flows = view?.allFlows ?? [];
+    const flows = sortedFlows.sorted;
     const enriched = flows.map((f) => {
       const sides = flowSides(f);
       const site = classifySite(f, sides.remoteIp, sides.remotePort);
@@ -866,7 +872,7 @@ export function NetflowBoard() {
       customerSite: backendCustomerSite ?? customerSite,
       siteDetail: backendSiteDetail ?? siteDetail,
       protocolAgg, routerAgg, ponAgg, hourAgg, anomalies, ddosSuspects, totalPackets, audit };
-  }, [view, goSites, filter.range, selectedCustomer]);
+  }, [sortedFlows, goSites, filter.range, selectedCustomer]);
 
   const trafficWindow = useMemo(() => {
     const now = Math.floor(Date.now() / 1000);
@@ -2312,7 +2318,7 @@ export function NetflowBoard() {
               <div className="flex min-h-0 flex-1"><SectionCard icon={Globe} title="Situs/Aplikasi (Perkiraan dari IP Tujuan)" desc="Klasifikasi perkiraan dari prefix IP publik yang dikenal + port + nama aplikasi flow; bukan isi trafik/DPI dan bisa meleset di CDN bersama. Klik kategori/pelanggan untuk rincian.">
                 {sitesStale ? <NetflowTableSkeleton rows={6} /> : <SimpleTable empty="Belum ada sesi untuk diklasifikasikan."
                   head={["Kategori", "Dasar Perkiraan Terbesar", "Flow", "Download", "Upload", "Total", "Terakhir"]}
-                  rows={extra.siteAgg.map((a) => [
+                  rows={extra.siteAgg.slice(0, 100).map((a) => [
                     <Badge key="l" variant="secondary" className="block max-w-full truncate text-left leading-tight" title={a.label}>{a.label}</Badge>, <span key="s" className="line-clamp-2 text-[11px] leading-tight text-muted-foreground" title={a.sub}>{a.sub}</span>,
                     a.sessions, formatDataVolume(a.download), formatDataVolume(a.upload), formatDataVolume(a.bytes),
                     formatAlertTime(a.last, state?.now ?? a.last),
@@ -2322,7 +2328,7 @@ export function NetflowBoard() {
               <div className="flex min-h-0 flex-1"><SectionCard icon={Users} title="Situs/Aplikasi Dibuka per Pelanggan" desc="Per pelanggan: kategori situs/aplikasi, download/upload, dan terakhir terlihat (perkiraan dari IP tujuan).">
                 {sitesStale ? <NetflowTableSkeleton rows={6} /> : <SimpleTable empty="Belum ada data situs per pelanggan."
                   head={["Pelanggan", "Situs/Aplikasi", "Flow", "Download", "Upload", "Total", "Terakhir Terlihat"]}
-                  rows={extra.customerSite.map((a) => [
+                  rows={extra.customerSite.slice(0, 100).map((a) => [
                     <CustomerCell key="l" name={a.label} />, <Badge key="s" variant="outline" className="block max-w-full truncate text-left text-xs leading-tight" title={a.sub}>{a.sub}</Badge>,
                     a.sessions, formatDataVolume(a.download), formatDataVolume(a.upload), formatDataVolume(a.bytes),
                     formatAlertTime(a.last, state?.now ?? a.last),
@@ -2336,7 +2342,7 @@ export function NetflowBoard() {
               <SectionCard title="Protokol" desc="Porsi TCP/UDP/ICMP dari flow terpilih. Klik baris untuk rincian.">
                 <SimpleTable empty="Belum ada data protokol."
                   head={["Protokol", "Aplikasi Contoh", "Sesi", "Download", "Upload", "Total", "Paket"]}
-                  rows={extra.protocolAgg.map((a) => [
+                  rows={extra.protocolAgg.slice(0, 100).map((a) => [
                     <Badge key="l" variant="secondary">{a.label}</Badge>, a.sub, a.sessions,
                     formatDataVolume(a.download), formatDataVolume(a.upload), formatDataVolume(a.bytes), formatPacketCount(a.packets),
                   ])}
@@ -2349,7 +2355,7 @@ export function NetflowBoard() {
               <SectionCard title="Router Pengirim Flow" desc="Agregat flow per router; status exporter rinci ada di tab Exporter. Klik baris untuk rincian.">
                 <SimpleTable empty="Belum ada flow dari router mana pun."
                   head={["Router", "ID Router", "Sesi", "Download", "Upload", "Total", "Paket", "Terakhir"]}
-                  rows={extra.routerAgg.map((a) => [
+                  rows={extra.routerAgg.slice(0, 100).map((a) => [
                     <span key="l" className="font-medium">{a.label}</span>, <span key="s" className="block truncate font-mono text-xs leading-tight" title={a.sub || "-"}>{a.sub || "-"}</span>,
                     a.sessions, formatDataVolume(a.download), formatDataVolume(a.upload), formatDataVolume(a.bytes), formatPacketCount(a.packets),
                     formatAlertTime(a.last, state?.now ?? a.last),
@@ -2363,7 +2369,7 @@ export function NetflowBoard() {
               <SectionCard title="Top Talkers" desc="Pemakai trafik terbesar (data yang sama dengan Ringkasan). Klik baris untuk rincian.">
                 <SimpleTable empty="Belum ada top talker."
                   head={["Pelanggan", "Aplikasi Dominan", "Volume", "Throughput", "Sesi"]}
-                  rows={view.topTalkers.map((t) => [
+                  rows={view.topTalkers.slice(0, 100).map((t) => [
                     <CustomerCell key="l" name={t.customer?.name || "Belum terpetakan"} sub={[t.customer?.pppoeUsername, t.ip].filter(Boolean).join(" · ")} />,
                     t.topApp, formatDataVolume(t.bytes), formatBandwidthRate(t.throughputBps), t.flowCount,
                   ])}

@@ -78,9 +78,7 @@ export const VLAN_RANGE_SPECS: Record<
   live: { seconds: 300, stepSeconds: 1 },
   "1h": { seconds: 3600, stepSeconds: 30 },
   "6h": { seconds: 6 * 3600, stepSeconds: 120 },
-  "12h": { seconds: 12 * 3600, stepSeconds: 300 },
   "24h": { seconds: 24 * 3600, stepSeconds: 300 },
-  "3d": { seconds: 3 * 24 * 3600, stepSeconds: 900 },
   "7d": { seconds: 7 * 24 * 3600, stepSeconds: 1800 },
 };
 
@@ -378,7 +376,12 @@ export async function getVlanPonTraffic(
   for (let pon = 1; pon <= 6; pon++) {
     const vlanName = `vlan110${pon}`;
     const vlanId = 1100 + pon;
-    const iface = vlanInterfaceMap.get(vlanName);
+    // Nama nyata di router: vlan1101-PON1 (sufiks label PON).
+    const iface =
+      vlanInterfaceMap.get(vlanName) ??
+      [...vlanInterfaceMap.entries()].find(([name]) =>
+        name.startsWith(`${vlanName}-`),
+      )?.[1];
     const ponData = ponMap.get(pon);
 
     const onuCount = ponData?.onuCount ?? 0;

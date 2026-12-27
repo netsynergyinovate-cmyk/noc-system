@@ -825,7 +825,7 @@ export default function ScannerAuditInvoicePage() {
           </div>
           <div className="grid min-h-0 flex-1 gap-3 lg:grid-cols-2">
           <ChartCard title="Batang CS vs Kasir vs Sistem" info="Tiga sumber dibandingkan: total PDF CS/Admin, total Kasir berkode invoice sama, dan total semua invoice sistem periode ini. Selisih per kategori ada di kartu atas." onInfo={showPopup}>
-            <div className="mt-2 flex min-h-0 flex-1 items-end gap-4">
+            <div className="mt-2 flex h-36 shrink-0 items-end gap-4">
               {([["CS/Admin", a.gross, "bg-primary"], ["Kasir", a.kasirGross, "bg-success"], ["Sistem", a.systemGross || 0, "bg-chart-2"]] as [string, number, string][]).map(([n, v, c]) => (
                 <div key={n} className="flex h-full min-w-0 flex-1 flex-col justify-end text-center">
                   <div className="truncate text-xs tabular-nums text-muted-foreground">{rpShort(v)}</div>
@@ -839,7 +839,7 @@ export default function ScannerAuditInvoicePage() {
           <ChartCard title="Akumulasi pendapatan" info="Akumulasi kotor vs bersih mitra per bulan dari hasil scanner versi terakhir tiap bulan." onInfo={showPopup}>
             {acc.length ? (
               <>
-                <div className="mt-2 flex min-h-0 flex-1 items-end gap-3 sm:gap-6">
+                <div className="mt-2 flex h-36 shrink-0 items-end gap-3 sm:gap-6">
                   {acc.map((x) => (
                     <div key={x.month} className="flex h-full shrink-0 flex-col justify-end text-center">
                       <div className="flex min-h-0 flex-1 items-end justify-center gap-1">
@@ -889,7 +889,7 @@ export default function ScannerAuditInvoicePage() {
           </div>
           <div className="grid min-h-0 flex-1 gap-3 lg:grid-cols-2">
           <ChartCard title="Kotor → potongan → bersih tetap" info="Alur pendapatan: kotor dikurangi PPN, BHP/USO, dan pajak lain menjadi bersih hak Mitra Jefri." onInfo={showPopup}>
-            <div className="mt-2 flex min-h-0 flex-1 items-end gap-3 sm:gap-5">
+            <div className="mt-2 flex h-40 shrink-0 items-end gap-3 sm:gap-5">
               {(
                 [
                   ["Kotor", a.gross, "var(--foreground)"],

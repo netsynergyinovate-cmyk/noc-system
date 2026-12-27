@@ -11,7 +11,7 @@ import (
 // ditolak, termasuk preflight-nya, sehingga permintaan sungguhannya tidak
 // pernah dikirim.
 func withCORS(allowedOrigins []string, next http.Handler) http.Handler {
-	return withCORSMethods(allowedOrigins, "GET, HEAD, OPTIONS", next)
+	return withCORSMethods(allowedOrigins, "GET, HEAD, POST, PUT, DELETE, OPTIONS", next)
 }
 
 func withCORSMethods(allowedOrigins []string, methods string, next http.Handler) http.Handler {

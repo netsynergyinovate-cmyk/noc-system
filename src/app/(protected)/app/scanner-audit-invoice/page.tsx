@@ -1092,7 +1092,7 @@ export default function ScannerAuditInvoicePage() {
             <ChartCard title="Komposisi pengeluaran" info="Donat komposisi potongan efektif bulan ini. Pajak/BHP/USO otomatis dari invoice scanner; input manual kategori sama mengganti otomatis, tidak dobel." onInfo={showPopup}>
               <div className="mt-2 flex items-center gap-5">
                 <svg viewBox="0 0 42 42" role="img" aria-label="Komposisi pengeluaran" className="size-24 shrink-0 sm:size-32">
-                  {(() => { let off = 25; return expParts.filter(([, v]) => v > 0).map(([n, v, c]) => { const f = expTotal ? (v / expTotal) * 100 : 0; const el = <circle key={n} cx="21" cy="21" r="15.9" fill="none" strokeWidth="7" strokeDasharray={`${f} ${100 - f}`} strokeDashoffset={off} className={c.replace("bg-", "stroke-")} />; off -= f; return el; }); })()}
+                  {(() => { let off = 25; return expParts.filter(([, v]) => v > 0).map(([n, v, c]) => { const f = expTotal ? (v / expTotal) * 100 : 0; const el = <circle key={n} cx="21" cy="21" r="15.9" fill="none" strokeWidth="7" strokeDasharray={`${f} ${100 - f}`} strokeDashoffset={off} style={{ stroke: `var(--${c.replace("bg-", "")})` }} />; off -= f; return el; }); })()}
                   <text x="21" y="23.5" textAnchor="middle" fontSize="6.5" fontWeight="800" fill="currentColor">{rpShort(expTotal)}</text>
                 </svg>
                 <div className="min-w-0 space-y-1.5 text-sm">

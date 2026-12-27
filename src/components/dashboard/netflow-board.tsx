@@ -91,7 +91,7 @@ import {
   type FlowSortOption,
 } from "@/lib/dashboard/netflow-filter-sort";
 import { NetflowDetailDialog } from "@/components/dashboard/netflow-detail-dialog";
-import { NetflowSkeleton } from "@/components/dashboard/netflow-skeleton";
+import { NetflowSkeleton, NetflowTableSkeleton } from "@/components/dashboard/netflow-skeleton";
 import { usePolled } from "@/lib/dashboard/use-polled";
 
 const REFRESH_MS = 4_000;

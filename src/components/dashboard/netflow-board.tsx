@@ -500,8 +500,8 @@ export function NetflowBoard() {
           limit: 10,
         }),
         backendGet<GoCustomerUsageRecord[]>("/api/v1/netflow/customers/usage", {
-          range: "30d",
-          limit: 50,
+          range: filter.range,
+          limit: 100,
         }),
         backendGet<GoExporterStatus[]>("/api/v1/netflow/exporters"),
         backendGet<ReceiverHealth>("/api/v1/netflow/status"),

@@ -188,7 +188,9 @@ func run() error {
 		}
 		apiOptions.History = archive.NewPGStore(pool)
 		apiOptions.DashboardPanels = store.NewDashboardPanelsStore(pool)
-		apiOptions.NetflowQuery = netflow.NewReader(pool)
+		netflowReader := netflow.NewReader(pool)
+		apiOptions.NetflowQuery = netflowReader
+		go netflowReader.Warm(ctx)
 		apiOptions.Scanner = httpapi.NewScannerAPI(&scanner.Store{Pool: pool})
 		apiOptions.Torch = netflow.NewTorchRunner(pool, cfg.DeviceSecret, logger)
 		// Satu gateway: Next.js membaca router lewat backend Go, bukan koneksi

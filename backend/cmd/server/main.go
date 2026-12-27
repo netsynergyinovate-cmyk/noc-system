@@ -830,7 +830,26 @@ func netflowResolver(sources map[netip.Addr]string, routers func() []state.Route
 				return r.ID, true
 			}
 		}
-		if len(list) == 1 && isPrivateNetflowSource(addr) {
+		if isPrivateNetflowSource(addr) && len(list) > 0 {
+			// MikroTik mengirim dari src privat (192.168.0.1) yang
+			// tidak sama host router terdaftar (172.31.250.2).
+			// Dulu hanya diterima bila router tepat satu; router
+			// bawaan kedua membuat semua flow ditolak, sampel
+			// berhenti, filter 1 jam kosong dan rentang lain basi
+			// terlihat sama. Pilih router aktif terjangkau dengan
+			// pembacaan berhasil terbaru.
+			best := -1
+			for i, r := range list {
+				if !r.Active {
+					continue
+				}
+				if best < 0 || r.LastOKAt > list[best].LastOKAt {
+					best = i
+				}
+			}
+			if best >= 0 {
+				return list[best].ID, true
+			}
 			return list[0].ID, true
 		}
 		return "", false

@@ -199,26 +199,73 @@
   }
 }
 
-/* uPlot menggambar di canvas; hanya kotak info kursor yang perlu gaya. */
+/* uPlot menggambar di canvas; kotak info pick/hold hitam rounded ala
+   referensi (ACC demo rev0915): jam di atas, titik warna + label kiri,
+   nilai Mbps kanan. */
 .traffic-tip {
   position: absolute;
   z-index: 10;
-  padding: 0.375rem 0.625rem;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--card);
-  color: var(--card-foreground);
+  min-width: 11.5rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid rgb(255 255 255 / 0.08);
+  border-radius: 0.75rem;
+  background: #101312;
+  color: #fafafa;
   font-size: 0.75rem;
-  line-height: 1.25rem;
+  line-height: 1.35rem;
   white-space: nowrap;
   pointer-events: none;
-  box-shadow: 0 4px 12px rgb(0 0 0 / 0.12);
+  box-shadow: 0 10px 28px rgb(0 0 0 / 0.45);
 }
 .traffic-tip[hidden] {
   display: none;
 }
 .traffic-tip > :first-child {
-  color: var(--muted-foreground);
+  color: #a1a1aa;
+  font-size: 0.6875rem;
+  letter-spacing: 0.02em;
+}
+.traffic-tip-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.traffic-tip-dot {
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 9999px;
+  flex: none;
+}
+.traffic-tip-row > :nth-child(2) {
+  color: #e4e4e7;
+}
+.traffic-tip-val {
+  margin-left: auto;
+  padding-left: 1.25rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.traffic-tip-note {
+  color: #fbbf24;
+  font-size: 0.6875rem;
+}
+/* Garis vertikal tipis solid + titik ring di garis saat pick/hold. */
+.traffic-chart .u-hz .u-cursor-x {
+  border-right: 1px solid rgb(212 212 216 / 0.55);
+}
+.traffic-chart .u-cursor-pt {
+  box-shadow: 0 0 0 2px #fafafa;
+}
+/* Varian kecil tooltip untuk grafik PON yang ringkas. */
+.traffic-tip-sm {
+  min-width: 9.25rem;
+  padding: 0.375rem 0.625rem;
+  border-radius: 0.625rem;
+  font-size: 0.625rem;
+  line-height: 1.05rem;
+}
+.traffic-tip-sm > :first-child {
+  font-size: 0.5625rem;
 }
 
 /* Lonceng notifikasi (notification-bell.tsx): berayun saat ada masalah baru. Dipakai lewat

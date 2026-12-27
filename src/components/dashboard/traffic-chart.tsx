@@ -62,10 +62,19 @@ const mbpsFormat = new Intl.NumberFormat("id-ID", {
 // jam dan menit untuk hari ini, tanggal untuk berhari-hari.
 function axisLabels(rangeSeconds: number, splits: number[]) {
   const step = splits.length > 1 ? splits[1] - splits[0] : 1;
-  let format = step % 60 === 0 ? minutesFormat : secondsFormat;
+  // Bawah grafik: menit+detik lengkap (HH.MM.SS) untuk rentang <=1 jam,
+  // ujung kanan selalu "Sekarang" (ACC demo rev0915).
+  let format =
+    rangeSeconds <= 3600
+      ? secondsFormat
+      : step % 60 === 0
+        ? minutesFormat
+        : secondsFormat;
   if (rangeSeconds > 2 * DAY)
     format = step >= DAY ? dateFormat : dateTimeFormat;
-  return splits.map((time) => format.format(new Date(time * 1000)));
+  const labels = splits.map((time) => format.format(new Date(time * 1000)));
+  if (labels.length > 1) labels[labels.length - 1] = "Sekarang";
+  return labels;
 }
 
 interface BandColors {
@@ -247,11 +256,32 @@ function tooltipPlugin(
   // true: data hover tidak ditampilkan di card (kotak info disembunyikan),
   // tanda titik+garis kursor di grafik tetap.
   hideHoverData = false,
+  seriesColors: { rx: string; tx: string } = { rx: "#4ade80", tx: "#fbbf24" },
 ): uPlot.Plugin {
   let tip: HTMLDivElement;
   const lines = (["time", "rx", "tx", "incident", "note"] as const).map(() =>
     document.createElement("div"),
   );
+  // Baris ala referensi: titik warna + label kiri, nilai kanan.
+  const makeRow = (color: string, label: string) => {
+    const row = document.createElement("div");
+    row.className = "traffic-tip-row";
+    const dot = document.createElement("span");
+    dot.className = "traffic-tip-dot";
+    dot.style.background = color;
+    const name = document.createElement("span");
+    name.textContent = label;
+    const val = document.createElement("span");
+    val.className = "traffic-tip-val";
+    row.append(dot, name, val);
+    return { row, val };
+  };
+  const rxRow = makeRow(seriesColors.rx, "Download");
+  const txRow = makeRow(seriesColors.tx, "Upload");
+  lines[1] = rxRow.row;
+  lines[2] = txRow.row;
+  lines[3].className = "traffic-tip-note";
+  lines[4].className = "traffic-tip-note";
   const timeFormat = rangeSeconds > DAY ? dateTimeFormat : secondsFormat;
   return {
     hooks: {
@@ -323,9 +353,9 @@ function tooltipPlugin(
           onInspect?.({ time: t, rx: r, tx: x, note: null });
           return;
         }
-        lines[0].textContent = `${timeFormat.format(new Date(t * 1000))} WIB`;
-        lines[1].textContent = `Download ${mbpsFormat.format(r)} Mbps`;
-        lines[2].textContent = `Upload ${mbpsFormat.format(x)} Mbps`;
+        lines[0].textContent = `Hari ini · ${timeFormat.format(new Date(t * 1000))} WIB`;
+        rxRow.val.textContent = `${mbpsFormat.format(r)} Mbps`;
+        txRow.val.textContent = `${mbpsFormat.format(x)} Mbps`;
 
         // Toleransi 4 px supaya insiden yang sangat singkat tetap bisa ditunjuk.
         const min = u.scales.x.min ?? 0;
@@ -448,7 +478,7 @@ export function TrafficChart({
       const text = token("--muted-foreground");
       const grid = { stroke: token("--border"), width: 1 };
       const download = token("--success"); // unduh hijau token aplikasi
-      const upload = token("--primary"); // unggah warna token aplikasi
+      const upload = token("--warning"); // unggah amber token aplikasi, garis solid utuh
       const getIncidents = () => incidentsRef.current;
       const pin: CursorPin = { time: null, left: null };
       const reduceMotion = window.matchMedia(
@@ -480,7 +510,7 @@ export function TrafficChart({
           padding: [8, 16, 0, 0],
           // Legenda diganti angka di atas grafik dan kotak info di kursor.
           legend: { show: false },
-          cursor: { y: false, drag: { x: false, y: false } },
+          cursor: { y: false, drag: { x: false, y: false }, points: { size: 9, width: 2 } },
           plugins: [
             incidentBandsPlugin(getIncidents, {
               info: text,
@@ -495,6 +525,7 @@ export function TrafficChart({
               (p) => onInspectRef.current?.(p),
               !history,
               hideHoverData,
+              { rx: download, tx: upload },
             ),
             ...(history
               ? []
@@ -530,29 +561,46 @@ export function TrafficChart({
             {
               stroke: text,
               font: FONT,
-              grid,
-              ticks: grid,
+              grid: { show: false },
+              ticks: { show: false },
               // Di layar sempit label dirapatkan supaya tetap ada beberapa.
               space: (_u, _axis, _min, _max, plotDim) =>
-                plotDim < 420 ? 48 : rangeSeconds > 2 * DAY ? 96 : 84,
+                plotDim < 420 ? 56 : rangeSeconds > 2 * DAY ? 96 : 72,
               values: (_u, splits) => axisLabels(rangeSeconds, splits),
             },
-            { stroke: text, font: FONT, grid, ticks: grid, size: 44 },
+            {
+              stroke: text,
+              font: FONT,
+              grid,
+              ticks: grid,
+              size: 44,
+              // Samping Mbps mulai dari 5, naik kelipatan 5 rapi.
+              splits: (_u, _axis, _min, max) => {
+                const top = Number.isFinite(max) ? max : 10;
+                const step = Math.max(5, Math.ceil(top / 5 / 5) * 5);
+                const out: number[] = [];
+                for (let v = 5; v <= top; v += step) out.push(v);
+                return out.length ? out : [5];
+              },
+              values: (_u, splits) => splits.map((v) => String(v)),
+            },
           ],
           series: [
             {},
             {
-              label: "Unduh",
+              label: "Download",
               stroke: download,
-              fill: lineOnly ? undefined : `${download}22`,
-              width: 2,
+              fill: lineOnly ? undefined : `${download}14`,
+              width: 2.25,
+              paths: UPlot.paths.spline?.(),
               ...(history ? {} : { gaps: timeGaps }),
             },
             {
-              label: "Unggah",
+              // Upload garis solid utuh amber, tanpa area, tidak putus-putus.
+              label: "Upload",
               stroke: upload,
-              fill: lineOnly ? undefined : `${upload}1f`,
               width: 2,
+              paths: UPlot.paths.spline?.(),
               ...(history ? {} : { gaps: timeGaps }),
             },
           ],

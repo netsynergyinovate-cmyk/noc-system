@@ -148,7 +148,7 @@ export function StatsGrid({
         latestLabel={latestLabel}
         labelSuffix=""
         testId="download-now"
-        swatchColor="var(--chart-1)"
+        swatchColor="var(--success)"
         values={rx}
       />
       <SeriesStat
@@ -156,7 +156,7 @@ export function StatsGrid({
         latestLabel={latestLabel}
         labelSuffix=""
         testId="upload-now"
-        swatchColor="var(--chart-2)"
+        swatchColor="var(--warning)"
         values={tx}
       />
     </div>

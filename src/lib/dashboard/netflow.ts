@@ -477,7 +477,10 @@ export async function loadNetflow(
           // pelanggan/arah/lawan di SQL (bukan 5.000 baris bucket mentah
           // 2,3 MB yang membuat muat awal 20 detik dan polling beku).
           range,
-          limit: 2000,
+          // 600 baris agregat terbesar cukup untuk semua tab (tabel
+          // menampilkan maks 100); payload + proses browser jauh lebih
+          // ringan daripada 2.000 baris, muat baris terasa instan.
+          limit: 600,
           ...(customerId ? { customer_id: customerId } : {}),
         },
       );

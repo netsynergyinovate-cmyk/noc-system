@@ -153,8 +153,15 @@ func parseRangeDuration(rangeStr string) time.Duration {
 	}
 }
 
-type readerCacheEntry struct { at time.Time; data any }
-type readerCall struct { done chan struct{}; data any; err error }
+type readerCacheEntry struct {
+	at   time.Time
+	data any
+}
+type readerCall struct {
+	done chan struct{}
+	data any
+	err  error
+}
 
 // cached: cache 60 detik + stale-while-revalidate + singleflight untuk
 // semua query NetFlow berat. Polling duplikat tidak menumpuk scan DB;
@@ -162,34 +169,68 @@ type readerCall struct { done chan struct{}; data any; err error }
 func cached[T any](r *Reader, ctx context.Context, key string, fn func(context.Context) (T, error)) (T, error) {
 	var zero T
 	r.cacheMu.Lock()
-	if r.cache == nil { r.cache = map[string]*readerCacheEntry{}; r.inflight = map[string]*readerCall{} }
+	if r.cache == nil {
+		r.cache = map[string]*readerCacheEntry{}
+		r.inflight = map[string]*readerCall{}
+	}
 	if e, ok := r.cache[key]; ok {
 		if time.Since(e.at) >= 60*time.Second {
 			if _, busy := r.inflight[key]; !busy {
-				call := &readerCall{done: make(chan struct{})}; r.inflight[key]=call
-				go r.runCached(key, call, fn)
+				call := &readerCall{done: make(chan struct{})}
+				r.inflight[key] = call
+				go runCached(r, key, call, fn)
 			}
 		}
-		r.cacheMu.Unlock(); return e.data.(T), nil
+		r.cacheMu.Unlock()
+		return e.data.(T), nil
 	}
 	if call, busy := r.inflight[key]; busy {
 		r.cacheMu.Unlock()
-		select { case <-call.done: if call.err!=nil {return zero,call.err}; return call.data.(T),nil; case <-ctx.Done(): return zero,ctx.Err() }
+		select {
+		case <-call.done:
+			if call.err != nil {
+				return zero, call.err
+			}
+			return call.data.(T), nil
+		case <-ctx.Done():
+			return zero, ctx.Err()
+		}
 	}
-	call := &readerCall{done: make(chan struct{})}; r.inflight[key]=call; r.cacheMu.Unlock()
+	call := &readerCall{done: make(chan struct{})}
+	r.inflight[key] = call
+	r.cacheMu.Unlock()
 	// Query cold-cache jalan di konteks latar terlepas dari permintaan:
 	// timeout frontend 10 detik tidak membatalkan query, jadi cache
 	// tetap terisi dan polling berikutnya langsung <2 detik. Dulu
 	// query memakai ctx permintaan, tiap timeout membatalkannya dan
 	// cache tidak pernah terisi (500/timeout beruntun).
-	go r.runCached(key, call, fn)
-	select { case <-call.done: if call.err!=nil {return zero,call.err}; return call.data.(T),nil; case <-ctx.Done(): return zero,ctx.Err() }
+	go runCached(r, key, call, fn)
+	select {
+	case <-call.done:
+		if call.err != nil {
+			return zero, call.err
+		}
+		return call.data.(T), nil
+	case <-ctx.Done():
+		return zero, ctx.Err()
+	}
 }
 
-func (r *Reader) runCached[T any](key string, call *readerCall, fn func(context.Context) (T, error)) {
-	bg,cancel:=context.WithTimeout(context.Background(),180*time.Second); defer cancel()
-	d,err:=fn(bg); call.data,call.err=d,err
-	r.cacheMu.Lock(); if err==nil { if r.cache==nil {r.cache=map[string]*readerCacheEntry{}}; r.cache[key]=&readerCacheEntry{at:time.Now(),data:d} }; delete(r.inflight,key); r.cacheMu.Unlock(); close(call.done)
+func runCached[T any](r *Reader, key string, call *readerCall, fn func(context.Context) (T, error)) {
+	bg, cancel := context.WithTimeout(context.Background(), 180*time.Second)
+	defer cancel()
+	d, err := fn(bg)
+	call.data, call.err = d, err
+	r.cacheMu.Lock()
+	if err == nil {
+		if r.cache == nil {
+			r.cache = map[string]*readerCacheEntry{}
+		}
+		r.cache[key] = &readerCacheEntry{at: time.Now(), data: d}
+	}
+	delete(r.inflight, key)
+	r.cacheMu.Unlock()
+	close(call.done)
 }
 
 // Warm mengisi cache semua rentang filter UI (1j/6j/12j/1h/3h/7h)
@@ -197,14 +238,16 @@ func (r *Reader) runCached[T any](key string, call *readerCall, fn func(context.
 // permintaan pertama pengguna tidak menunggu query cold-cache.
 // Berurutan, bukan paralel, agar load ORI tidak melonjak.
 func (r *Reader) Warm(ctx context.Context) {
-	for _, rng := range []string{"1h","6h","12h","24h","3d","7d"} {
-		if ctx.Err()!=nil { return }
-		wctx,cancel:=context.WithTimeout(ctx,180*time.Second)
-		_,_ = r.Summary(wctx,rng,"")
-		_,_ = r.TopTalkers(wctx,rng,"",10)
-		_,_ = r.CustomerUsage(wctx,rng,100)
-		_,_ = r.Sessions(wctx,SessionFilter{RangeStr:rng,Limit:2000})
-		_,_ = r.Sites(wctx,rng,"","","")
+	for _, rng := range []string{"1h", "6h", "12h", "24h", "3d", "7d"} {
+		if ctx.Err() != nil {
+			return
+		}
+		wctx, cancel := context.WithTimeout(ctx, 180*time.Second)
+		_, _ = r.Summary(wctx, rng, "")
+		_, _ = r.TopTalkers(wctx, rng, "", 10)
+		_, _ = r.CustomerUsage(wctx, rng, 100)
+		_, _ = r.Sessions(wctx, SessionFilter{RangeStr: rng, Limit: 2000})
+		_, _ = r.Sites(wctx, rng, "", "", "")
 		cancel()
 	}
 }
@@ -214,7 +257,7 @@ func (r *Reader) Warm(ctx context.Context) {
 // halaman NetFlow sangat lama. Bucket data sendiri 5 menit, snapshot
 // 15 detik, jadi cache 15 detik tidak membuat angka lebih basi dari sumbernya.
 func (r *Reader) Summary(ctx context.Context, rangeStr string, routerID string) (*SummaryData, error) {
-	return cached(r, ctx, "summary|"+rangeStr+"|"+routerID, func(c context.Context) (*SummaryData,error){ return r.summaryUncached(c,rangeStr,routerID) })
+	return cached(r, ctx, "summary|"+rangeStr+"|"+routerID, func(c context.Context) (*SummaryData, error) { return r.summaryUncached(c, rangeStr, routerID) })
 }
 
 // Summary menghitung total trafik masuk dan keluar langsung dari kolom direction di netflow_samples.
@@ -261,7 +304,11 @@ func (r *Reader) summaryUncached(ctx context.Context, rangeStr string, routerID 
 			res.CurrentRxBps = float64(rx*8) / div
 			res.CurrentTxBps = float64(tx*8) / div
 			res.CurrentAt = at
-			res.RxBytes += rx; res.TxBytes += tx; res.TotalBytes += tot; res.Packets += pkts; res.Flows += flws
+			res.RxBytes += rx
+			res.TxBytes += tx
+			res.TotalBytes += tot
+			res.Packets += pkts
+			res.Flows += flws
 			res.Series = append(res.Series, SummaryPoint{At: at, RxBps: res.CurrentRxBps, TxBps: res.CurrentTxBps})
 			// Puncak bucket berjalan tetap dibagi 300 detik penuh
 			// (bukan waktu berlalu) supaya tidak melonjak di awal bucket.
@@ -318,7 +365,9 @@ func (r *Reader) summaryUncached(ctx context.Context, rangeStr string, routerID 
 
 // TopTalkers mengelompokkan trafik per pelanggan/IP menggunakan join riil ke tabel customers.
 func (r *Reader) TopTalkers(ctx context.Context, rangeStr string, routerID string, limit int) ([]TopTalkerRecord, error) {
-	return cached(r, ctx, "top|"+rangeStr+"|"+routerID+"|"+fmt.Sprint(limit), func(c context.Context) ([]TopTalkerRecord,error){ return r.topTalkersUncached(c,rangeStr,routerID,limit) })
+	return cached(r, ctx, "top|"+rangeStr+"|"+routerID+"|"+fmt.Sprint(limit), func(c context.Context) ([]TopTalkerRecord, error) {
+		return r.topTalkersUncached(c, rangeStr, routerID, limit)
+	})
 }
 func (r *Reader) topTalkersUncached(ctx context.Context, rangeStr string, routerID string, limit int) ([]TopTalkerRecord, error) {
 	if limit <= 0 || limit > 100 {
@@ -341,7 +390,8 @@ func (r *Reader) topTalkersUncached(ctx context.Context, rangeStr string, router
 	`, sourceSQL(from))
 	args := []any{from}
 	if routerID != "" {
-		inner += " AND router_id = $2"; args = append(args, routerID)
+		inner += " AND router_id = $2"
+		args = append(args, routerID)
 	}
 	inner += ` GROUP BY 1, 2, 3`
 	query := fmt.Sprintf(`
@@ -364,23 +414,35 @@ func (r *Reader) topTalkersUncached(ctx context.Context, rangeStr string, router
 	defer rows.Close()
 	results := []TopTalkerRecord{}
 	for rows.Next() {
-		var (ip string; custID, custName, pppoeUser, odpName, topProto *string; rx, tx, tot, pkts, flows int64)
-		if err := rows.Scan(&ip,&custID,&custName,&pppoeUser,&odpName,&rx,&tx,&tot,&pkts,&flows,&topProto); err != nil { return nil, err }
+		var (
+			ip                                             string
+			custID, custName, pppoeUser, odpName, topProto *string
+			rx, tx, tot, pkts, flows                       int64
+		)
+		if err := rows.Scan(&ip, &custID, &custName, &pppoeUser, &odpName, &rx, &tx, &tot, &pkts, &flows, &topProto); err != nil {
+			return nil, err
+		}
 		proto := "TCP"
-		if topProto != nil && *topProto != "" { proto = *topProto }
+		if topProto != nil && *topProto != "" {
+			proto = *topProto
+		}
 		results = append(results, TopTalkerRecord{
 			IP: ip, CustomerID: custID, CustomerName: custName, PppoeUsername: pppoeUser,
 			OdpName: odpName, RxBytes: rx, TxBytes: tx, TotalBytes: tot, Packets: pkts,
 			Flows: flows, ThroughputBps: float64(tot*8) / secs, TopProtocol: proto, IsMapped: custID != nil,
 		})
 	}
-	if err := rows.Err(); err != nil { return nil, err }
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
 	return results, nil
 }
 
 // CustomerUsage menghitung pemakaian bulanan riil tiap pelanggan untuk FUP.
 func (r *Reader) CustomerUsage(ctx context.Context, rangeStr string, limit int) ([]CustomerUsageRecord, error) {
-	return cached(r, ctx, "usage|"+rangeStr+"|"+fmt.Sprint(limit), func(c context.Context) ([]CustomerUsageRecord,error){ return r.customerUsageUncached(c,rangeStr,limit) })
+	return cached(r, ctx, "usage|"+rangeStr+"|"+fmt.Sprint(limit), func(c context.Context) ([]CustomerUsageRecord, error) {
+		return r.customerUsageUncached(c, rangeStr, limit)
+	})
 }
 func (r *Reader) customerUsageUncached(ctx context.Context, rangeStr string, limit int) ([]CustomerUsageRecord, error) {
 	if limit <= 0 || limit > 500 {
@@ -435,15 +497,25 @@ func (r *Reader) customerUsageUncached(ctx context.Context, rangeStr string, lim
 	defer rows.Close()
 	records := []CustomerUsageRecord{}
 	for rows.Next() {
-		var (cid, name, pppoe string; odp *string; rx, tx, tot, pkts, flows int64; peakBps *float64; peakAt *int64)
-		if err := rows.Scan(&cid,&name,&pppoe,&odp,&rx,&tx,&tot,&pkts,&flows,&peakBps,&peakAt); err != nil { return nil, err }
+		var (
+			cid, name, pppoe         string
+			odp                      *string
+			rx, tx, tot, pkts, flows int64
+			peakBps                  *float64
+			peakAt                   *int64
+		)
+		if err := rows.Scan(&cid, &name, &pppoe, &odp, &rx, &tx, &tot, &pkts, &flows, &peakBps, &peakAt); err != nil {
+			return nil, err
+		}
 		records = append(records, CustomerUsageRecord{
 			CustomerID: cid, CustomerName: name, PppoeUsername: pppoe, OdpName: odp,
 			RxBytes: rx, TxBytes: tx, TotalBytes: tot, Packets: pkts, Flows: flows,
 			PeakThroughputBps: peakBps, PeakTime: peakAt, Status: "untracked",
 		})
 	}
-	if err := rows.Err(); err != nil { return nil, err }
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
 	return records, nil
 }
 
@@ -461,7 +533,7 @@ type SessionFilter struct {
 
 // Sessions membaca sesi percakapan riil dari tabel netflow_samples.
 func (r *Reader) Sessions(ctx context.Context, filter SessionFilter) ([]SessionRecord, error) {
-	return cached(r, ctx, fmt.Sprintf("sessions|%+v",filter), func(c context.Context) ([]SessionRecord,error){ return r.sessionsUncached(c,filter) })
+	return cached(r, ctx, fmt.Sprintf("sessions|%+v", filter), func(c context.Context) ([]SessionRecord, error) { return r.sessionsUncached(c, filter) })
 }
 func (r *Reader) sessionsUncached(ctx context.Context, filter SessionFilter) ([]SessionRecord, error) {
 	limit := filter.Limit
@@ -486,22 +558,30 @@ func (r *Reader) sessionsUncached(ctx context.Context, filter SessionFilter) ([]
 	args := []any{from}
 	paramIdx := 2
 	if filter.RouterID != "" {
-		inner += fmt.Sprintf(" AND router_id = $%d", paramIdx); args = append(args, filter.RouterID); paramIdx++
+		inner += fmt.Sprintf(" AND router_id = $%d", paramIdx)
+		args = append(args, filter.RouterID)
+		paramIdx++
 	}
 	if filter.CustomerID != "" {
-		inner += fmt.Sprintf(" AND customer_id = $%d", paramIdx); args = append(args, filter.CustomerID); paramIdx++
+		inner += fmt.Sprintf(" AND customer_id = $%d", paramIdx)
+		args = append(args, filter.CustomerID)
+		paramIdx++
 	}
 	if filter.PonPort != "" {
 		inner += fmt.Sprintf(" AND customer_id IN (SELECT customer_id FROM olt_onus WHERE 'PON-' || pon_index::text = $%d OR pon_index::text = $%d)", paramIdx, paramIdx)
-		args = append(args, filter.PonPort); paramIdx++
+		args = append(args, filter.PonPort)
+		paramIdx++
 	}
 	if filter.Protocol != "" && filter.Protocol != "ALL" {
-		inner += fmt.Sprintf(" AND protocol = $%d", paramIdx); args = append(args, filter.Protocol); paramIdx++
+		inner += fmt.Sprintf(" AND protocol = $%d", paramIdx)
+		args = append(args, filter.Protocol)
+		paramIdx++
 	}
 	if filter.Query != "" {
 		clean := strings.ReplaceAll(strings.ReplaceAll(strings.TrimSpace(filter.Query), "%", "\\%"), "_", "\\_")
 		inner += fmt.Sprintf(" AND (src_ip ILIKE $%d OR dst_ip ILIKE $%d)", paramIdx, paramIdx)
-		args = append(args, "%"+clean+"%"); paramIdx++
+		args = append(args, "%"+clean+"%")
+		paramIdx++
 	}
 	inner += fmt.Sprintf(` GROUP BY router_id, customer_id, direction, src_ip, src_port, dst_ip, dst_port, protocol
 		ORDER BY bytes DESC LIMIT %d OFFSET %d`, limit, filter.Offset)
@@ -529,13 +609,20 @@ func (r *Reader) sessionsUncached(ctx context.Context, filter SessionFilter) ([]
 	defer rows.Close()
 	sessions := []SessionRecord{}
 	for rows.Next() {
-		var (s SessionRecord; custID, custName, pppoe, pon *string)
-		if err := rows.Scan(&s.ID,&s.RouterID,&s.RouterName,&custID,&custName,&pppoe,&s.Direction,&s.SrcIP,&s.SrcPort,&s.DstIP,&s.DstPort,&s.Protocol,&s.Bytes,&s.Packets,&s.Flows,&s.CapturedAt,&pon); err != nil { return nil, err }
+		var (
+			s                            SessionRecord
+			custID, custName, pppoe, pon *string
+		)
+		if err := rows.Scan(&s.ID, &s.RouterID, &s.RouterName, &custID, &custName, &pppoe, &s.Direction, &s.SrcIP, &s.SrcPort, &s.DstIP, &s.DstPort, &s.Protocol, &s.Bytes, &s.Packets, &s.Flows, &s.CapturedAt, &pon); err != nil {
+			return nil, err
+		}
 		s.CustomerID, s.CustomerName, s.PppoeUsername, s.PonPort = custID, custName, pppoe, pon
 		s.App = AppForFlow(s.Protocol, s.Direction, s.SrcPort, s.DstPort)
 		sessions = append(sessions, s)
 	}
-	if err := rows.Err(); err != nil { return nil, err }
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
 	return sessions, nil
 }
 

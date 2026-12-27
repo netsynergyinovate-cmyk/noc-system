@@ -2,6 +2,8 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json"
+	"strconv"
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
@@ -54,6 +56,10 @@ func (a *ScannerAPI) register(mux *http.ServeMux) {
 	mux.Handle("GET /api/v1/scanner/accumulation", readOnly(a.accumulation))
 	mux.Handle("GET /api/v1/scanner/import/status", readOnly(a.importStatus))
 	mux.HandleFunc("POST /api/v1/scanner/import", a.importPDF)
+	mux.Handle("GET /api/v1/scanner/expenses", readOnly(a.expenses))
+	mux.HandleFunc("POST /api/v1/scanner/expenses", a.createExpense)
+	mux.HandleFunc("PUT /api/v1/scanner/expenses/{id}", a.updateExpense)
+	mux.HandleFunc("DELETE /api/v1/scanner/expenses/{id}", a.deleteExpense)
 }
 
 func monthParam(r *http.Request) string {
@@ -203,4 +209,65 @@ func (a *ScannerAPI) importPDF(w http.ResponseWriter, r *http.Request) {
 		"jobId": job.JobID, "stage": job.Stage, "percent": job.Percent,
 		"fileName": job.FileName, "fileSize": job.FileSize, "month": month,
 	}})
+}
+
+func (a *ScannerAPI) expenses(w http.ResponseWriter, r *http.Request) {
+	sum, err := a.Store.ExpenseSummaryForMonth(r.Context(), monthParam(r))
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, errorResponse{Error: errInternal})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"data": sum})
+}
+
+func decodeExpense(w http.ResponseWriter, r *http.Request) (*scanner.Expense, bool) {
+	var e scanner.Expense
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&e); err != nil {
+		writeJSON(w, http.StatusBadRequest, errorResponse{Error: "Data pengeluaran tidak terbaca. Isi kategori, nama, nominal, dan bulan."})
+		return nil, false
+	}
+	return &e, true
+}
+
+func (a *ScannerAPI) createExpense(w http.ResponseWriter, r *http.Request) {
+	e, ok := decodeExpense(w, r)
+	if !ok {
+		return
+	}
+	if err := a.Store.CreateExpense(r.Context(), e); err != nil {
+		writeJSON(w, http.StatusUnprocessableEntity, errorResponse{Error: err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"data": e})
+}
+
+func (a *ScannerAPI) updateExpense(w http.ResponseWriter, r *http.Request) {
+	e, ok := decodeExpense(w, r)
+	if !ok {
+		return
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, errorResponse{Error: "ID pengeluaran tidak valid."})
+		return
+	}
+	e.ID = id
+	if err := a.Store.UpdateExpense(r.Context(), e); err != nil {
+		writeJSON(w, http.StatusUnprocessableEntity, errorResponse{Error: err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"data": e})
+}
+
+func (a *ScannerAPI) deleteExpense(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, errorResponse{Error: "ID pengeluaran tidak valid."})
+		return
+	}
+	if err := a.Store.DeleteExpense(r.Context(), id); err != nil {
+		writeJSON(w, http.StatusUnprocessableEntity, errorResponse{Error: err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"data": map[string]any{"deleted": id}})
 }

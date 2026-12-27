@@ -34,6 +34,9 @@ type Row struct {
 	Status    string `json:"status,omitempty"`
 	Terkumpul int64  `json:"terkumpul"`
 	Sisa      int64  `json:"sisa"`
+	KasirTagihan int64 `json:"kasirTagihan"`
+	Selisih      int64 `json:"selisih"`
+	DiSistem     bool  `json:"diSistem"`
 }
 
 type Audit struct {
@@ -55,6 +58,12 @@ type Audit struct {
 	ActiveUnbilled []string  `json:"activeUnbilled"`
 	KasirGross     int64     `json:"kasirGross"`
 	KasirDiff      int64     `json:"kasirDiff"`
+	ActiveTotal    int       `json:"activeTotal"`
+	InvoiceNoActive []string `json:"invoiceNoActive"`
+	NominalDiffCount int     `json:"nominalDiffCount"`
+	NominalDiffTotal int64   `json:"nominalDiffTotal"`
+	SystemGross    int64     `json:"systemGross"`
+	SystemCount    int       `json:"systemCount"`
 	FileName       string    `json:"fileName,omitempty"`
 	FileSize       int64     `json:"fileSize,omitempty"`
 	FileHash       string    `json:"fileHash,omitempty"`
@@ -608,17 +617,22 @@ func (s *Store) SavePDFProgress(ctx context.Context, a *Audit, pdf []byte, fn Pr
 }
 
 func (s *Store) matchActive(ctx context.Context, a *Audit) {
+	a.ActiveMatched, a.ActiveTotal = 0, 0
+	a.ActiveUnbilled, a.InvoiceNoActive = nil, nil
 	ids := map[string]bool{}
 	for _, r := range a.Rows {
 		ids[r.ID] = true
 	}
 	// CustID invoice Mitra = runsnet_customers.cust_id (bukan uuid customers).
 	rows, err := s.Pool.Query(ctx, `SELECT cust_id, COALESCE(name,'') FROM runsnet_customers WHERE COALESCE(status,'') NOT IN ('Terminate','Cuti')`)
+	activeIDs := map[string]bool{}
 	if err == nil {
 		defer rows.Close()
 		for rows.Next() {
 			var id, name string
 			if rows.Scan(&id, &name) == nil {
+				a.ActiveTotal++
+				activeIDs[id] = true
 				if ids[id] {
 					a.ActiveMatched++
 				} else {
@@ -627,6 +641,13 @@ func (s *Store) matchActive(ctx context.Context, a *Audit) {
 			}
 		}
 	}
+	for _, r := range a.Rows {
+		if len(activeIDs) > 0 && !activeIDs[r.ID] {
+			a.InvoiceNoActive = append(a.InvoiceNoActive, r.Nama+" · "+r.ID)
+		}
+	}
+	// Sistem: semua invoice RunsNet periode bulan ini.
+	_ = s.Pool.QueryRow(ctx, `SELECT COALESCE(SUM(amount),0)::bigint, COUNT(*) FROM runsnet_invoices WHERE COALESCE(periode,'') LIKE $1 || '%'`, a.Month).Scan(&a.SystemGross, &a.SystemCount)
 	// Terkumpul real bulan ini dari pembayaran billing (tabel runsnet bila ada).
 	var collected int64
 	_ = s.Pool.QueryRow(ctx, `SELECT COALESCE(SUM(amount),0)::bigint FROM runsnet_payments WHERE pay_date LIKE $1 || '%'`, a.Month).Scan(&collected)
@@ -678,6 +699,7 @@ func (s *Store) enrichRows(ctx context.Context, a *Audit) {
 			}
 		}
 	}
+	a.NominalDiffCount, a.NominalDiffTotal = 0, 0
 	for i := range a.Rows {
 		v, ok := byCode[a.Rows[i].Kode]
 		if !ok {
@@ -696,6 +718,18 @@ func (s *Store) enrichRows(ctx context.Context, a *Audit) {
 			if v.remaining <= 0 || st == "paid" || st == "lunas" {
 				paid = a.Rows[i].Tagihan
 			}
+		}
+		if ok {
+			a.Rows[i].DiSistem = true
+			a.Rows[i].KasirTagihan = int64(v.amount + 0.5)
+		} else {
+			a.Rows[i].DiSistem = false
+			a.Rows[i].KasirTagihan = 0
+		}
+		a.Rows[i].Selisih = a.Rows[i].Tagihan - a.Rows[i].KasirTagihan
+		if a.Rows[i].Selisih != 0 {
+			a.NominalDiffCount++
+			a.NominalDiffTotal += a.Rows[i].Selisih
 		}
 		a.Rows[i].Terkumpul = paid
 		a.Rows[i].Sisa = a.Rows[i].Tagihan - paid
@@ -723,9 +757,8 @@ func (s *Store) Latest(ctx context.Context, month string) (*Audit, error) {
 	if err := json.Unmarshal(b, &a); err != nil {
 		return nil, err
 	}
-	// Status per baris + terkumpul real selalu segar dari Kasir, bukan
-	// hanya saat impor PDF.
-	s.enrichRows(ctx, &a)
+	// Perbandingan + status per baris selalu segar dari Kasir/sistem.
+	s.matchActive(ctx, &a)
 	var collected int64
 	if err := s.Pool.QueryRow(ctx, `SELECT COALESCE(SUM(amount),0)::bigint FROM runsnet_payments WHERE pay_date LIKE $1 || '%'`, a.Month).Scan(&collected); err == nil && collected > 0 {
 		a.Collected = collected

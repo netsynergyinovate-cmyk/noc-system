@@ -198,9 +198,14 @@ export function VlanPonTrafficBoard({
           <div className="flex items-center gap-2">
             <Layers className="w-2.5 h-2.5 text-emerald-500 shrink-0" />
             <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-[11px] sm:text-xs font-bold text-foreground">
-                Trafik Jalur
-              </h2>
+              <div>
+                <h2 className="text-[11px] sm:text-xs font-bold text-foreground leading-tight">
+                  Trafik Jalur
+                </h2>
+                <p className="text-[9px] text-muted-foreground leading-tight">
+                  Per jalur PON · Mbps per detik
+                </p>
+              </div>
               {range === "live" &&
                 (isTrafficDown ? (
                   <span
@@ -216,20 +221,28 @@ export function VlanPonTrafficBoard({
           </div>
 
           {/* RangePicker & Refresh */}
-          <div className="flex items-center gap-1.5 shrink-0 self-start sm:self-auto">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 shrink-0 self-start sm:self-auto">
+            <span className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
+              <span aria-hidden="true" className="w-4 border-t-[2.5px] border-solid rounded-full border-emerald-500" />
+              Download
+            </span>
+            <span className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
+              <span aria-hidden="true" className="w-4 border-t-[2.5px] border-solid rounded-full border-amber-400" />
+              Upload
+            </span>
             <RangePicker value={range} onChange={handleRangeChange} />
           </div>
         </div>
 
         {/* Baris Ringkasan Status */}
-        <div className="flex flex-wrap items-center justify-between gap-2 px-2 py-1 rounded bg-muted/40 border border-border text-[10px] font-mono">
+        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 px-2 py-1 rounded bg-muted/40 border border-border text-[9px] sm:text-[10px] font-mono [&_span]:whitespace-nowrap">
           {isTrafficDown ? (
             <div className="flex items-center gap-1.5 text-rose-400 font-medium">
               <span className="w-2 h-2 rounded-full bg-rose-500 animate-ping shrink-0" />
               <span>Trafik terhenti: {downMessage}</span>
             </div>
           ) : null}
-          <div className="flex items-center gap-2 text-muted-foreground">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-muted-foreground">
             <span>
               Aktif:{" "}
               <strong className="text-foreground">
@@ -255,7 +268,7 @@ export function VlanPonTrafficBoard({
             <span className="text-zinc-700">•</span>
             <span>
               UL:{" "}
-              <strong className="text-orange-400 font-bold font-mono">
+              <strong className="text-amber-400 font-bold font-mono">
                 {data?.totalUploadMbps != null
                   ? `${data.totalUploadMbps.toFixed(1).replace(".", ",")} Mbps`
                   : "—"}
@@ -440,7 +453,7 @@ function VlanPonCard({
             <span className="flex items-center gap-1.5 text-muted-foreground font-medium">
               <span
                 aria-hidden="true"
-                className={`w-3 border-t-[2.5px] border-solid rounded-full ${isTrafficDown ? "border-rose-400" : "border-orange-400"}`}
+                className={`w-3 border-t-[2.5px] border-solid rounded-full ${isTrafficDown ? "border-rose-400" : "border-amber-400"}`}
               />
               {isTrafficDown ? `Upload (${downLabel})` : "Upload"}
             </span>
@@ -482,7 +495,7 @@ function VlanPonCard({
       </div>
 
       {/* GRAFIK CANVAS AREA TRAFIK (BERSIH DENGAN BG #0c0e12 IDENTIK TRAFFICCHART) */}
-      <div className="relative w-full h-[56px] bg-muted/20 rounded border border-border overflow-hidden">
+      <div className="relative w-full h-[88px] bg-muted/20 rounded border border-border overflow-hidden">
         <VlanRichChart series={item.series} />
         {isTrafficDown && (
           <div className="absolute inset-0 bg-black/40 backdrop-blur-[1px] flex items-center justify-center pointer-events-none">
@@ -551,7 +564,7 @@ function VlanRichChart({ series }: VlanRichChartProps) {
     ctx.clearRect(0, 0, width, height);
 
     // Padding agar angka sumbu Y (kiri) dan label waktu sumbu X (bawah) terlihat jelas
-    const padLeft = 28;
+    const padLeft = 24;
     const padRight = 8;
     const padTop = 8;
     const padBottom = 16;
@@ -562,10 +575,12 @@ function VlanRichChart({ series }: VlanRichChartProps) {
     const maxDl = Math.max(...series.map((s) => s.downloadMbps), 0);
     const maxUl = Math.max(...series.map((s) => s.uploadMbps), 0);
     const peakVal = Math.max(maxDl, maxUl);
-    const maxY = Math.max(10, Math.ceil(peakVal * 1.2));
+    const maxY = Math.max(15, Math.ceil((peakVal * 1.2) / 5) * 5);
 
-    // 1. Grid Sumbu Y & Label Angka Mbps (Kiri) - Sinkron dengan tema uPlot
-    const ySteps = [0, Math.round(maxY / 2), Math.round(maxY)];
+    // 1. Grid Sumbu Y & Label Angka Mbps (Kiri): mulai dari 5, kelipatan rapi.
+    const yStep = maxY <= 25 ? 5 : 10;
+    const ySteps: number[] = [];
+    for (let v = 5; v <= maxY; v += yStep) ySteps.push(v);
     ctx.strokeStyle = "#1e222a";
     ctx.fillStyle = "#71717a";
     ctx.font = "8px 'JetBrains Mono', Consolas, monospace";
@@ -598,54 +613,44 @@ function VlanRichChart({ series }: VlanRichChartProps) {
       const pt = series[idx];
       if (!pt) return;
       const x = getX(idx);
-      ctx.beginPath();
-      ctx.moveTo(x, padTop);
-      ctx.lineTo(x, padTop + plotH);
-      ctx.stroke();
-
-      const labelText = pt.timeLabel;
-      ctx.fillText(labelText, x, padTop + plotH + 3);
+      const labelText = idx === n - 1 ? "Sekarang" : pt.timeLabel;
+      const lx = Math.max(padLeft + 22, Math.min(width - padRight - 22, x));
+      ctx.fillText(labelText, lx, padTop + plotH + 3);
     });
 
-    // 3. Area & Garis Download (Hijau unduh #10b981 - Sinkron dengan --chart-1)
-    ctx.beginPath();
-    ctx.moveTo(getX(0), getY(series[0].downloadMbps));
-    for (let i = 1; i < n; i++) {
-      ctx.lineTo(getX(i), getY(series[i].downloadMbps));
-    }
+    // Jalur halus ala referensi: kurva kuadrat lewat titik tengah antar-sampel.
+    const smoothPath = (value: (i: number) => number) => {
+      ctx.beginPath();
+      ctx.moveTo(getX(0), getY(value(0)));
+      for (let i = 1; i < n; i++) {
+        const mx = (getX(i - 1) + getX(i)) / 2;
+        const my = (getY(value(i - 1)) + getY(value(i))) / 2;
+        ctx.quadraticCurveTo(getX(i - 1), getY(value(i - 1)), mx, my);
+      }
+      ctx.lineTo(getX(n - 1), getY(value(n - 1)));
+    };
+
+    // 3. Download solid hijau + area bawah sangat tipis (tanpa gradasi)
+    smoothPath((i) => series[i].downloadMbps);
     ctx.strokeStyle = "#10b981";
-    ctx.lineWidth = 1.5;
+    ctx.lineWidth = 1.75;
+    ctx.lineJoin = "round";
     ctx.stroke();
-
-    // Area fill unduh
     ctx.lineTo(getX(n - 1), padTop + plotH);
     ctx.lineTo(getX(0), padTop + plotH);
     ctx.closePath();
-    const gradDl = ctx.createLinearGradient(0, padTop, 0, padTop + plotH);
-    gradDl.addColorStop(0, "rgba(56, 189, 248, 0.16)");
-    gradDl.addColorStop(1, "rgba(56, 189, 248, 0.005)");
-    ctx.fillStyle = gradDl;
+    ctx.fillStyle = "rgba(16, 185, 129, 0.08)";
     ctx.fill();
 
-    // 4. Area & Garis Upload (Orange #fb923c - Sinkron dengan --chart-2 uPlot)
-    ctx.beginPath();
-    ctx.moveTo(getX(0), getY(series[0].uploadMbps));
-    for (let i = 1; i < n; i++) {
-      ctx.lineTo(getX(i), getY(series[i].uploadMbps));
-    }
-    ctx.strokeStyle = "#fb923c";
-    ctx.lineWidth = 1.5;
+    // 4. Upload garis solid utuh amber, tanpa area, tidak putus-putus
+    smoothPath((i) => series[i].uploadMbps);
+    ctx.save();
+    ctx.setLineDash([]);
+    ctx.strokeStyle = "#fbbf24";
+    ctx.lineWidth = 2;
+    ctx.lineJoin = "round";
     ctx.stroke();
-
-    // Area fill unggah
-    ctx.lineTo(getX(n - 1), padTop + plotH);
-    ctx.lineTo(getX(0), padTop + plotH);
-    ctx.closePath();
-    const gradUl = ctx.createLinearGradient(0, padTop, 0, padTop + plotH);
-    gradUl.addColorStop(0, "rgba(251, 146, 60, 0.16)");
-    gradUl.addColorStop(1, "rgba(251, 146, 60, 0.005)");
-    ctx.fillStyle = gradUl;
-    ctx.fill();
+    ctx.restore();
 
     // 5. Garis Crosshair & Titik Indikator saat Kursor Melayang (Hover)
     const hIdx = hoveredIdxRef.current;
@@ -654,11 +659,10 @@ function VlanRichChart({ series }: VlanRichChartProps) {
       const hDlY = getY(series[hIdx].downloadMbps);
       const hUlY = getY(series[hIdx].uploadMbps);
 
-      // Garis vertikal putus-putus
+      // Garis vertikal tipis solid ala referensi
       ctx.save();
-      ctx.setLineDash([4, 3]);
-      ctx.strokeStyle = "#d4d4d8";
-      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = "rgba(212, 212, 216, 0.55)";
+      ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.moveTo(hX, padTop);
       ctx.lineTo(hX, padTop + plotH);
@@ -668,7 +672,7 @@ function VlanRichChart({ series }: VlanRichChartProps) {
       // Titik penanda hover: lingkaran warna garis + ring putih, terlihat jelas.
       for (const [y, color] of [
         [hDlY, "#10b981"],
-        [hUlY, "#fb923c"],
+        [hUlY, "#fbbf24"],
       ] as const) {
         ctx.beginPath();
         ctx.arc(hX, y, 4.5, 0, Math.PI * 2);
@@ -689,8 +693,8 @@ function VlanRichChart({ series }: VlanRichChartProps) {
   const handleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
     if (!containerRef.current || series.length < 2) return;
     const rect = containerRef.current.getBoundingClientRect();
-    const x = e.clientX - rect.left - 28; // offset padLeft
-    const plotW = rect.width - 28 - 8;
+    const x = e.clientX - rect.left - 24; // offset padLeft
+    const plotW = rect.width - 24 - 8;
     const ratio = Math.max(0, Math.min(1, x / plotW));
     const idx = Math.round(ratio * (series.length - 1));
     hoveredIdxRef.current = idx;
@@ -721,8 +725,9 @@ function VlanRichChart({ series }: VlanRichChartProps) {
       {hoverPoint && hovered && (
         <div
           data-testid="pon-tooltip"
-          className="pointer-events-none absolute top-0 z-10 rounded border border-border bg-popover px-1.5 py-1 font-mono text-[9px] leading-tight text-popover-foreground shadow"
+          className="traffic-tip traffic-tip-sm"
           style={{
+            top: 2,
             left: hovered.x > hovered.w / 2 ? undefined : hovered.x + 10,
             right:
               hovered.x > hovered.w / 2
@@ -730,12 +735,20 @@ function VlanRichChart({ series }: VlanRichChartProps) {
                 : undefined,
           }}
         >
-          <div>{hoverPoint.timeLabel} WIB</div>
-          <div className="text-emerald-400">
-            Download {hoverPoint.downloadMbps.toFixed(1).replace(".", ",")} Mbps
+          <div>Hari ini · {hoverPoint.timeLabel} WIB</div>
+          <div className="traffic-tip-row">
+            <span className="traffic-tip-dot" style={{ background: "#10b981" }} />
+            <span>Download</span>
+            <span className="traffic-tip-val">
+              {hoverPoint.downloadMbps.toFixed(1).replace(".", ",")} Mbps
+            </span>
           </div>
-          <div className="text-orange-400">
-            Upload {hoverPoint.uploadMbps.toFixed(1).replace(".", ",")} Mbps
+          <div className="traffic-tip-row">
+            <span className="traffic-tip-dot" style={{ background: "#fbbf24" }} />
+            <span>Upload</span>
+            <span className="traffic-tip-val">
+              {hoverPoint.uploadMbps.toFixed(1).replace(".", ",")} Mbps
+            </span>
           </div>
         </div>
       )}

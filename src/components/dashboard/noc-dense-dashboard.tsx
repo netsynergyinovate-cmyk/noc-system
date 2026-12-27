@@ -472,8 +472,24 @@ export function NocDenseDashboard() {
   const t = telemetry;
   // Panel BOT/WA/aktivitas/ping: agregat Go /api/v1/dashboard/panels
   // (polling 20 detik). Tagihan/menunggak: RunsNet (polling 60 detik).
-  const panelsData = useDashboardPanels();
-  const { tagihan: runsnetTagihan, menunggak } = useRunsnetTagihan();
+  const {
+    data: panelsData,
+    error: panelsError,
+    loading: panelsLoading,
+  } = useDashboardPanels();
+  const {
+    tagihan: runsnetTagihan,
+    menunggak,
+    error: runsnetError,
+    loading: runsnetLoading,
+  } = useRunsnetTagihan();
+  // Alasan jujur saat panels belum masuk: loading / error backend /
+  // sectionErrors dari Go. Angka tidak dikarang.
+  const panelsReason = panelsData
+    ? (Object.values(panelsData.sectionErrors ?? {})[0] ?? null)
+    : panelsLoading
+      ? "memuat data panel dari backend…"
+      : (panelsError ?? "data panel belum masuk");
   const router = t?.routers[0];
   const olt = t?.olts[0];
   const optics = t?.criticalOptics ?? [];
@@ -627,7 +643,7 @@ export function NocDenseDashboard() {
           data-testid="kpi-online"
         >
           <div className="flex items-center justify-between gap-1 min-w-0">
-            <span className="min-w-0 truncate text-[9px] xl:text-[10px] uppercase font-semibold text-muted-foreground tracking-wide">
+            <span className="min-w-0 whitespace-normal break-words text-[8.5px] xl:text-[9.5px] uppercase font-semibold leading-[1.15] text-muted-foreground">
               Pelanggan online
             </span>
             <Wifi className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
@@ -636,7 +652,7 @@ export function NocDenseDashboard() {
             <div className="shrink-0 whitespace-nowrap text-lg font-bold text-foreground tracking-tight">
               {kpi(onlineCount)}
             </div>
-            <div className="min-w-0 truncate text-right text-[9px] xl:text-[10px] text-muted-foreground font-mono">
+            <div className="min-w-0 whitespace-normal break-words text-right text-[9px] xl:text-[10px] leading-[1.15] text-muted-foreground font-mono">
               {hasData
                 ? `${pctLabel(onlinePct)}% / ${formatInteger(totalCust)}`
                 : ""}
@@ -655,7 +671,7 @@ export function NocDenseDashboard() {
           data-testid="kpi-offline"
         >
           <div className="flex items-center justify-between gap-1 min-w-0">
-            <span className="min-w-0 truncate text-[9px] xl:text-[10px] uppercase font-semibold text-muted-foreground tracking-wide">
+            <span className="min-w-0 whitespace-normal break-words text-[8.5px] xl:text-[9.5px] uppercase font-semibold leading-[1.15] text-muted-foreground">
               Pelanggan offline
             </span>
             <WifiOff className="w-3.5 h-3.5 text-rose-500 shrink-0" />
@@ -664,7 +680,7 @@ export function NocDenseDashboard() {
             <div className="shrink-0 whitespace-nowrap text-lg font-bold text-foreground tracking-tight">
               {kpi(offlineCount)}
             </div>
-            <div className="min-w-0 truncate text-right text-[9px] xl:text-[10px] text-muted-foreground font-mono">
+            <div className="min-w-0 whitespace-normal break-words text-right text-[9px] xl:text-[10px] leading-[1.15] text-muted-foreground font-mono">
               {hasData ? `${pctLabel(offlinePct)}% total` : ""}
             </div>
           </div>
@@ -684,7 +700,7 @@ export function NocDenseDashboard() {
           aria-label="Lihat pelanggan sinyal lemah"
         >
           <div className="flex items-center justify-between gap-1 min-w-0 w-full">
-            <span className="min-w-0 truncate text-[9px] xl:text-[10px] uppercase font-semibold text-muted-foreground tracking-wide">
+            <span className="min-w-0 whitespace-normal break-words text-[8.5px] xl:text-[9.5px] uppercase font-semibold leading-[1.15] text-muted-foreground">
               Sinyal Lemah
             </span>
             <AlertTriangle className="w-3.5 h-3.5 text-amber-500 shrink-0" />
@@ -693,7 +709,7 @@ export function NocDenseDashboard() {
             <div className="shrink-0 whitespace-nowrap text-lg font-bold text-foreground tracking-tight">
               {kpi(weakSignalCount)}
             </div>
-            <div className="min-w-0 truncate text-right text-[9px] xl:text-[10px] text-muted-foreground font-mono">
+            <div className="min-w-0 whitespace-normal break-words text-right text-[9px] xl:text-[10px] leading-[1.15] text-muted-foreground font-mono">
               Rx ≤ -26 dBm
             </div>
           </div>
@@ -712,7 +728,7 @@ export function NocDenseDashboard() {
           data-testid="kpi-tagihan"
         >
           <div className="flex items-center justify-between gap-1 min-w-0">
-            <span className="min-w-0 truncate text-[9px] xl:text-[10px] uppercase font-semibold text-muted-foreground tracking-wide">
+            <span className="min-w-0 whitespace-normal break-words text-[8.5px] xl:text-[9.5px] uppercase font-semibold leading-[1.15] text-muted-foreground">
               Tagihan
             </span>
             <Receipt className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
@@ -721,7 +737,7 @@ export function NocDenseDashboard() {
             <div className="shrink-0 whitespace-nowrap text-lg font-bold text-foreground tracking-tight">
               {belumLunasCount !== null ? formatInteger(belumLunasCount) : "—"}
             </div>
-            <div className="min-w-0 truncate text-right text-[9px] xl:text-[10px] text-muted-foreground font-mono">
+            <div className="min-w-0 whitespace-normal break-words text-right text-[9px] xl:text-[10px] leading-[1.15] text-muted-foreground font-mono">
               {lunasCount !== null
                 ? `belum · ${formatInteger(lunasCount)} lunas`
                 : "RunsNet"}
@@ -743,7 +759,7 @@ export function NocDenseDashboard() {
           data-testid="kpi-isolir"
         >
           <div className="flex items-center justify-between gap-1 min-w-0">
-            <span className="min-w-0 truncate text-[9px] xl:text-[10px] uppercase font-semibold text-muted-foreground tracking-wide">
+            <span className="min-w-0 whitespace-normal break-words text-[8.5px] xl:text-[9.5px] uppercase font-semibold leading-[1.15] text-muted-foreground">
               Isolir
             </span>
             <Ban className="w-3.5 h-3.5 text-amber-500 shrink-0" />
@@ -752,7 +768,7 @@ export function NocDenseDashboard() {
             <div className="shrink-0 whitespace-nowrap text-lg font-bold text-foreground tracking-tight">
               {hasData ? formatInteger(isolirCount) : "—"}
             </div>
-            <div className="min-w-0 truncate text-right text-[9px] xl:text-[10px] text-muted-foreground font-mono">
+            <div className="min-w-0 whitespace-normal break-words text-right text-[9px] xl:text-[10px] leading-[1.15] text-muted-foreground font-mono">
               {hasData && totalCust > 0
                 ? `${((isolirCount / totalCust) * 100).toFixed(1).replace(".", ",")}% total`
                 : ""}
@@ -774,7 +790,7 @@ export function NocDenseDashboard() {
           data-testid="kpi-rata-redaman"
         >
           <div className="flex items-center justify-between gap-1 min-w-0">
-            <span className="min-w-0 truncate text-[9px] xl:text-[10px] uppercase font-semibold text-muted-foreground tracking-wide">
+            <span className="min-w-0 whitespace-normal break-words text-[8.5px] xl:text-[9.5px] uppercase font-semibold leading-[1.15] text-muted-foreground">
               Rata-rata redaman
             </span>
             <Signal className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
@@ -785,7 +801,7 @@ export function NocDenseDashboard() {
                 ? rataRedaman.toFixed(1).replace(".", ",")
                 : "—"}
             </div>
-            <div className="min-w-0 truncate text-right text-[9px] xl:text-[10px] text-muted-foreground font-mono">
+            <div className="min-w-0 whitespace-normal break-words text-right text-[9px] xl:text-[10px] leading-[1.15] text-muted-foreground font-mono">
               {hasData
                 ? `dBm · ${formatInteger(rxTerbaca.length)} terbaca`
                 : ""}
@@ -886,21 +902,30 @@ export function NocDenseDashboard() {
 
       {/* 2. KONTEN UTAMA (8 kolom kiri, 4 kolom kanan) */}
       <div className="grid min-h-0 min-w-0 flex-1 grid-cols-1 grid-rows-[minmax(0,1.35fr)_minmax(0,1fr)] gap-1.5 lg:grid-cols-12 lg:grid-rows-1 [&>*]:min-w-0">
-        <section className="flex min-h-0 flex-col gap-1.5 overflow-y-auto pr-0.5 lg:col-span-8">
+        <section className="flex min-h-0 flex-col gap-1.5 overflow-y-auto pr-0.5 lg:col-span-8 [&>*]:shrink-0">
           <div className={card} data-testid="traffic-card">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 mb-1">
               <div className="flex items-center gap-2">
                 <Activity className="w-2.5 h-2.5 text-emerald-400 shrink-0" />
                 <div>
-                  <div className="flex items-center gap-2">
-                    <h2 className="text-[11px] sm:text-xs font-bold text-foreground">
-                      Trafik Utama
-                    </h2>
-                  </div>
+                  <h2 className="text-[11px] sm:text-xs font-bold text-foreground leading-tight">
+                    Trafik Utama
+                  </h2>
+                  <p className="text-[9px] text-muted-foreground leading-tight">
+                    Mbps per detik
+                  </p>
                 </div>
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <span className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
+                  <span aria-hidden="true" className="w-4 border-t-[2.5px] border-solid rounded-full border-emerald-500" />
+                  Download
+                </span>
+                <span className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
+                  <span aria-hidden="true" className="w-4 border-t-[2.5px] border-solid rounded-full border-amber-400" />
+                  Upload
+                </span>
                 <RangePicker value={range} onChange={setRange} />
               </div>
             </div>
@@ -1885,6 +1910,15 @@ export function NocDenseDashboard() {
                         </h3>
                         <span className="shrink-0 font-mono text-[9px] text-muted-foreground">{`${wibClock.format(new Date(nowSec * 1000))} WIB`}</span>
                       </div>
+                      {panelsReason && (
+                        <p
+                          data-testid="bot-panels-reason"
+                          className="mb-1.5 rounded border border-amber-800/60 bg-amber-950/40 px-1.5 py-1 font-mono text-[9px] text-amber-200"
+                        >
+                          — {panelsReason}; angka tampil sesudah sumber masuk,
+                          dicoba lagi otomatis.
+                        </p>
+                      )}
                       <div className="flex flex-col gap-1.5">
                         {botSections.map((panel) => (
                           <section
@@ -2019,12 +2053,12 @@ export function NocDenseDashboard() {
         </section>
 
         {/* KOLOM KANAN */}
-        <section className="flex min-h-0 flex-col gap-1.5 overflow-y-auto pr-0.5 lg:col-span-4">
+        <section className="flex min-h-0 flex-col gap-1.5 overflow-y-auto pr-0.5 lg:col-span-4 [&>*]:shrink-0">
           <div
             className={`${card} flex shrink-0 flex-col justify-between`}
             data-testid="map-card"
           >
-            <div className="flex items-center justify-between mb-1">
+            <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 mb-1 min-w-0">
               <h2 className="text-xs font-bold text-foreground flex items-center gap-1.5">
                 <MapPin className="w-2.5 h-2.5 text-emerald-500 shrink-0" />
                 Sebaran Pelanggan &amp; ODP
@@ -2072,7 +2106,7 @@ export function NocDenseDashboard() {
 
           {/* Latensi TCP round-trip nyata dari backend ke router, OLT, dan DNS publik */}
           <div className={card} data-testid="latency-panel">
-            <div className="flex items-center justify-between mb-1">
+            <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 mb-1 min-w-0">
               <h3 className="text-[10.5px] font-bold uppercase tracking-wider text-foreground flex items-center gap-1.5">
                 <Activity className="w-2.5 h-2.5 text-emerald-500 shrink-0" />
                 Latensi Gateway &amp; Perangkat
@@ -2122,7 +2156,7 @@ export function NocDenseDashboard() {
             <>
               {/* Ping platform: TCP 443 dari server NOC (prober Go, cache 45 dtk) */}
               <div className={card} data-testid="ping-platform-panel">
-                <div className="flex items-center justify-between mb-1">
+                <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 mb-1 min-w-0">
                   <h3 className="text-[10.5px] font-bold uppercase tracking-wider text-foreground flex items-center gap-1.5">
                     <Globe className="w-2.5 h-2.5 text-emerald-500 shrink-0" />
                     Ping Platform
@@ -2131,6 +2165,11 @@ export function NocDenseDashboard() {
                     {panelsData?.pingLabel ?? "TCP 443"}
                   </span>
                 </div>
+                {pingRows.length === 0 && (
+                  <p className="p-1.5 text-center font-mono text-[10px] text-muted-foreground">
+                    — {panelsReason ?? "ping platform belum masuk"}
+                  </p>
+                )}
                 <div className="grid grid-cols-2 gap-1 font-mono">
                   {pingRows.map((pl) => (
                     <div
@@ -2165,7 +2204,7 @@ export function NocDenseDashboard() {
               {/* Status Platform: gangguan turunan ping TCP platform di
                   atas. Bukan laporan pengguna Downdetector. */}
               <div className={card} data-testid="status-platform-panel">
-                <div className="flex items-center justify-between mb-1">
+                <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 mb-1 min-w-0">
                   <h3 className="text-[10.5px] font-bold uppercase tracking-wider text-foreground flex items-center gap-1.5">
                     <Radar className="w-2.5 h-2.5 text-amber-500 shrink-0" />
                     Status Platform
@@ -2204,10 +2243,20 @@ export function NocDenseDashboard() {
                     />
                   </svg>
                   <span className="text-emerald-400">
-                    <b>{pingRows.filter((x) => !x.gangguan).length}</b> normal
+                    <b>
+                      {pingRows.length
+                        ? pingRows.filter((x) => !x.gangguan).length
+                        : "—"}
+                    </b>{" "}
+                    normal
                   </span>
                   <span className="text-rose-400">
-                    <b>{pingRows.filter((x) => x.gangguan).length}</b> gangguan
+                    <b>
+                      {pingRows.length
+                        ? pingRows.filter((x) => x.gangguan).length
+                        : "—"}
+                    </b>{" "}
+                    gangguan
                   </span>
                   <span className="ml-auto text-muted-foreground">
                     bukan laporan pengguna
@@ -2252,7 +2301,7 @@ export function NocDenseDashboard() {
 
           {/* Redaman optik kritis dari database OLT (olt_onus + customers) */}
           <div className={card} data-testid="optics-panel">
-            <div className="flex items-center justify-between mb-1">
+            <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 mb-1 min-w-0">
               <h3 className="text-[10.5px] font-bold uppercase tracking-wider text-foreground flex items-center gap-1.5">
                 <AlertTriangle className="w-2.5 h-2.5 text-amber-500 shrink-0" />
                 Redaman Optik Kritis
@@ -2329,7 +2378,7 @@ export function NocDenseDashboard() {
             const rupiah = (n: number) => `Rp${formatInteger(Math.round(n))}`;
             return (
               <div className={card} data-testid="arrears-panel">
-                <div className="flex items-center justify-between mb-1">
+                <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 mb-1 min-w-0">
                   <h3 className="text-[10.5px] font-bold uppercase tracking-wider text-foreground flex items-center gap-1.5">
                     <Receipt className="w-2.5 h-2.5 text-amber-500 shrink-0" />
                     Pelanggan Menunggak
@@ -2384,7 +2433,10 @@ export function NocDenseDashboard() {
                 <div className="max-h-28 space-y-1 overflow-y-auto pr-0.5">
                   {menunggak === null ? (
                     <div className="p-1.5 text-center text-muted-foreground font-mono text-[10px]">
-                      —
+                      —{" "}
+                      {runsnetLoading
+                        ? "memuat RunsNet…"
+                        : (runsnetError ?? "RunsNet belum terbaca")}
                     </div>
                   ) : rows.length === 0 ? (
                     <div className="p-1.5 text-center text-muted-foreground font-mono text-[10px]">
@@ -2443,7 +2495,7 @@ export function NocDenseDashboard() {
 
           {/* Status pelanggan, minimal (tabel lengkap ada di /app/pelanggan) */}
           <div className={card} data-testid="customer-status">
-            <div className="flex items-center justify-between mb-1">
+            <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 mb-1 min-w-0">
               <h3 className="text-[10.5px] font-bold uppercase tracking-wider text-foreground flex items-center gap-1.5">
                 <Users className="w-2.5 h-2.5 text-emerald-400 shrink-0" />
                 Status Pelanggan

@@ -35,7 +35,8 @@ test("titik grafik hanya ditambah saat laju terhitung; ONU dan Rx dari port PON"
     1_000,
   );
   assert.equal(s.items[0].series.length, 0);
-  assert.equal(s.items[0].currentDownloadMbps, 0);
+  // Belum ada laju terhitung = null (tampil —), bukan 0 karangan (PR #116).
+  assert.equal(s.items[0].currentDownloadMbps, null);
 
   s = buildLiveVlanSummary(
     tele([vlan("vlan1102", 10, 1)], pons),

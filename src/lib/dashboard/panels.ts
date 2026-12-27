@@ -6,7 +6,7 @@
 // RunsNet 60 detik, bukan per detik; yang per detik tetap trafik WebSocket.
 
 import { useEffect, useState } from "react";
-import { backendGet } from "./backend-api";
+import { backendGet, BackendError } from "./backend-api";
 
 export interface PanelBucket {
   at: number;
@@ -113,8 +113,20 @@ export interface MenunggakItem {
 const PANELS_POLL_MS = 5_000;
 const RUNSNET_POLL_MS = 60_000;
 
-export function useDashboardPanels(): DashboardPanels | null {
-  const [panels, setPanels] = useState<DashboardPanels | null>(null);
+export interface DashboardPanelsState {
+  data: DashboardPanels | null;
+  // Alasan jujur bila data belum masuk (loading / backend gagal), supaya
+  // card BOT/Ping tampil "— beralasan", bukan kosong tanpa keterangan.
+  error: string | null;
+  loading: boolean;
+}
+
+export function useDashboardPanels(): DashboardPanelsState {
+  const [state, setState] = useState<DashboardPanelsState>({
+    data: null,
+    error: null,
+    loading: true,
+  });
   useEffect(() => {
     let alive = true;
     const load = async () => {
@@ -122,10 +134,19 @@ export function useDashboardPanels(): DashboardPanels | null {
         const data = await backendGet<DashboardPanels>(
           "/api/v1/dashboard/panels",
         );
-        if (alive) setPanels(data);
-      } catch {
-        // Panel tetap menampilkan data terakhir / —; trafik WebSocket
-        // tidak ikut terganggu.
+        if (alive) setState({ data, error: null, loading: false });
+      } catch (err) {
+        // Data terakhir tetap tampil bila ada; alasan kegagalan dicatat
+        // untuk ditampilkan, trafik WebSocket tidak ikut terganggu.
+        if (alive)
+          setState((prev) => ({
+            data: prev.data,
+            loading: false,
+            error:
+              err instanceof BackendError
+                ? `backend panels HTTP ${err.status}`
+                : "backend panels belum terjangkau",
+          }));
       }
     };
     void load();
@@ -135,7 +156,7 @@ export function useDashboardPanels(): DashboardPanels | null {
       clearInterval(timer);
     };
   }, []);
-  return panels;
+  return state;
 }
 
 async function readData<T>(res: Response | null): Promise<T | null> {
@@ -147,9 +168,13 @@ async function readData<T>(res: Response | null): Promise<T | null> {
 export function useRunsnetTagihan(): {
   tagihan: RunsnetTagihan | null;
   menunggak: MenunggakItem[] | null;
+  error: string | null;
+  loading: boolean;
 } {
   const [tagihan, setTagihan] = useState<RunsnetTagihan | null>(null);
   const [menunggak, setMenunggak] = useState<MenunggakItem[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
   useEffect(() => {
     let alive = true;
     const load = async () => {
@@ -171,8 +196,18 @@ export function useRunsnetTagihan(): {
         if (!alive) return;
         if (overview?.invoices) setTagihan(overview.invoices);
         if (items) setMenunggak(items);
+        setError(
+          overview?.invoices && items
+            ? null
+            : "RunsNet belum terbaca (overview/delinquent kosong)",
+        );
+        setLoading(false);
       } catch {
-        // Card Tagihan/Menunggak tetap — sampai RunsNet terbaca.
+        // Card Tagihan/Menunggak tetap — beralasan sampai RunsNet terbaca.
+        if (alive) {
+          setError("RunsNet belum terjangkau");
+          setLoading(false);
+        }
       }
     };
     void load();
@@ -182,5 +217,5 @@ export function useRunsnetTagihan(): {
       clearInterval(timer);
     };
   }, []);
-  return { tagihan, menunggak };
+  return { tagihan, menunggak, error, loading };
 }

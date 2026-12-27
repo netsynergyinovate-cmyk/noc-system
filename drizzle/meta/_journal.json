@@ -435,6 +435,13 @@
       "when": 1798329615479,
       "tag": "0061_netflow_hourly_rollups",
       "breakpoints": true
+    },
+    {
+      "idx": 62,
+      "version": "7",
+      "when": 1798396224530,
+      "tag": "0062_onu_optical_history",
+      "breakpoints": true
     }
   ]
 }

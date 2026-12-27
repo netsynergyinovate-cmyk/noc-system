@@ -132,6 +132,11 @@ type Options struct {
 	// aktivitas/ping platform, cache 20 detik). Kosong = rute tidak terdaftar.
 	DashboardPanels DashboardPanelsSource
 
+	// OpticalHistory melayani GET /api/v1/optical/history (Riwayat
+	// Redaman FTTH tahap 1, backend Go penuh). Kosong = rute tidak
+	// terdaftar.
+	OpticalHistory OpticalHistorySource
+
 	// Netflow melayani GET /api/v1/netflow/status dan /healthz/netflow bila diisi.
 	Netflow NetflowStatusSource
 	// NetflowQuery melayani agregasi dan data sesi NetFlow dari database bila diisi.
@@ -921,6 +926,9 @@ func NewHandler(opts Options) http.Handler {
 		}
 		if opts.DashboardPanels != nil {
 			newDashboardPanelsAPI(opts.DashboardPanels).register(api)
+		}
+		if opts.OpticalHistory != nil {
+			opticalHistoryAPI{source: opts.OpticalHistory}.register(api)
 		}
 		if opts.NetflowQuery != nil {
 			api.Handle("/api/v1/netflow/summary", readOnly(func(w http.ResponseWriter, r *http.Request) {

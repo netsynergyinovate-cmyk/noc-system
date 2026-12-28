@@ -145,6 +145,10 @@ type Options struct {
 	// terdaftar.
 	Cuaca CuacaSource
 
+	// Inventaris melayani /api/v1/inventaris* (Inventaris & IPAM
+	// lengkap, backend Go penuh). Kosong = rute tidak terdaftar.
+	Inventaris InventarisSource
+
 	// Netflow melayani GET /api/v1/netflow/status dan /healthz/netflow bila diisi.
 	Netflow NetflowStatusSource
 	// NetflowQuery melayani agregasi dan data sesi NetFlow dari database bila diisi.
@@ -943,6 +947,9 @@ func NewHandler(opts Options) http.Handler {
 		}
 		if opts.Cuaca != nil {
 			cuacaAPI{source: opts.Cuaca}.register(api)
+		}
+		if opts.Inventaris != nil {
+			inventarisAPI{source: opts.Inventaris}.register(api)
 		}
 		if opts.NetflowQuery != nil {
 			api.Handle("/api/v1/netflow/summary", readOnly(func(w http.ResponseWriter, r *http.Request) {

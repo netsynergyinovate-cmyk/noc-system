@@ -26,6 +26,7 @@ import {
   Gauge,
   HeartPulse,
   Store,
+  Boxes,
   type LucideIcon,
 } from "lucide-react";
 import { cn } from "cn";
@@ -85,6 +86,7 @@ const navCategories: NavCategory[] = [
     Icon: Users,
     items: [
       { label: "Pelanggan", href: "/app/pelanggan", Icon: Users },
+      { label: "Inventaris & IPAM", href: "/app/inventaris", Icon: Boxes },
       { label: "Billing", href: "/app/billing", Icon: Receipt },
       { label: "Scanner Audit Invoice", href: "/app/scanner-audit-invoice", Icon: Receipt },
       { label: "Pelanggan dari Kasir", href: "/app/pendaftaran-kasir", Icon: Store },

@@ -35,6 +35,8 @@ export const statement = {
   system: ["manage"],
   // Akses halaman dan operasi deploy server native (Khusus peran Developer saja).
   deploy: ["manage"],
+  // Mengubah catatan Inventaris & IPAM (reservasi IP, stok material).
+  inventaris: ["manage"],
 } as const;
 
 export const ac = createAccessControl(statement);
@@ -54,6 +56,7 @@ export const roles = {
     map: [],
     system: [],
     deploy: [],
+    inventaris: [],
     audit: ["read"],
     user: [],
     session: [],
@@ -70,6 +73,7 @@ export const roles = {
     map: ["manage"],
     system: ["manage"],
     deploy: ["manage"],
+    inventaris: ["manage"],
     audit: ["read"],
   }),
   admin: ac.newRole({
@@ -83,6 +87,7 @@ export const roles = {
     map: ["manage"],
     system: ["manage"],
     deploy: [],
+    inventaris: ["manage"],
     audit: ["read"],
     user: [],
     session: [],
@@ -99,6 +104,7 @@ export const roles = {
     map: ["manage"],
     system: ["manage"],
     deploy: [],
+    inventaris: ["manage"],
     audit: ["read"],
   }),
 } as const;

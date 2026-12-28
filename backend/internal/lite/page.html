@@ -266,10 +266,11 @@ function render(d) {
 
 async function muat() {
   const key = sessionStorage.getItem("liteApiKey") || "";
-  if (!key) { $("sumber").textContent = "Masukkan API key untuk membuka data BACKUP."; $("keycard").classList.remove("hidden"); return; }
   let resp;
   try {
-    resp = await fetch("/api/lite/summary", {headers: {"X-API-Key": key}});
+    // Coba dulu tanpa key: lewat Tailscale Serve identitas tailnet
+    // sudah jadi login baca. Key hanya cadangan jalur non-tailnet.
+    resp = await fetch("/api/lite/summary", key ? {headers: {"X-API-Key": key}} : {});
   } catch (e) {
     $("sumber").textContent = "API Lite tidak terjangkau: " + e.message;
     return;
@@ -300,6 +301,6 @@ $("keybtn").addEventListener("click", () => {
 });
 $("keyinput").addEventListener("keydown", e => { if (e.key === "Enter") $("keybtn").click(); });
 muat();
-setInterval(() => { if (sessionStorage.getItem("liteApiKey")) muat(); }, 30000);
+setInterval(muat, 30000);
 </script>
 </body></html>

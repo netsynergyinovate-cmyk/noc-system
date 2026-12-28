@@ -502,3 +502,23 @@ func (q *PGQuerier) Customers(ctx context.Context) ([]CustomerDetail, error) {
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out, nil
 }
+
+// TombstoneNames mengembalikan nama Terminate RunsNet + tombstone env,
+// ternormalisasi, untuk penjaga lookup nama persis.
+func (q *PGQuerier) TombstoneNameList(ctx context.Context) ([]string, error) {
+	rows, err := q.Pool.Query(ctx, `
+		SELECT name FROM runsnet_customers WHERE lower(status) = 'terminate'`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := append([]string{}, q.TombstoneNames...)
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		out = append(out, NormalizeName(name))
+	}
+	return out, rows.Err()
+}

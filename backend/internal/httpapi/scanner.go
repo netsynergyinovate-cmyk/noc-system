@@ -57,6 +57,7 @@ func (a *ScannerAPI) register(mux *http.ServeMux) {
 	mux.Handle("GET /api/v1/scanner/import/status", readOnly(a.importStatus))
 	mux.HandleFunc("POST /api/v1/scanner/import", a.importPDF)
 	mux.Handle("GET /api/v1/scanner/expenses", readOnly(a.expenses))
+	mux.HandleFunc("POST /api/v1/scanner/kasir-sync", a.kasirSync)
 	mux.HandleFunc("POST /api/v1/scanner/expenses", a.createExpense)
 	mux.HandleFunc("PUT /api/v1/scanner/expenses/{id}", a.updateExpense)
 	mux.HandleFunc("DELETE /api/v1/scanner/expenses/{id}", a.deleteExpense)
@@ -270,4 +271,15 @@ func (a *ScannerAPI) deleteExpense(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"data": map[string]any{"deleted": id}})
+}
+
+// kasirSync: tombol "Samakan Kasir sekarang" — menambahkan data Kasir ke
+// Pendapatan + Pengeluaran (anti-dobel), mengembalikan ringkasan terbaru.
+func (a *ScannerAPI) kasirSync(w http.ResponseWriter, r *http.Request) {
+	sum, err := a.Store.ExpenseSummaryForMonth(r.Context(), monthParam(r))
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, errorResponse{Error: errInternal})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"data": sum})
 }

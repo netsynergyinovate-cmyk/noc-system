@@ -11,9 +11,22 @@ import (
 	"time"
 )
 
-type fakeQuerier struct{ raw *Raw }
+type fakeQuerier struct {
+	raw       *Raw
+	customers []CustomerDetail
+	fetches   *int
+}
 
-func (f fakeQuerier) Fetch(context.Context) *Raw { return f.raw }
+func (f fakeQuerier) Fetch(context.Context) *Raw {
+	if f.fetches != nil {
+		*f.fetches++
+	}
+	return f.raw
+}
+
+func (f fakeQuerier) Customers(context.Context) ([]CustomerDetail, error) {
+	return f.customers, nil
+}
 
 func testHandler(t *testing.T, cfg Config, raw *Raw, oriHealthy *bool) http.Handler {
 	t.Helper()
@@ -48,7 +61,7 @@ func TestAuthFailClosedTanpaKey(t *testing.T) {
 	cfg := Config{Addr: DefaultAddr, DiskPath: "/", Modules: Modules("")}
 	h := testHandler(t, cfg, &Raw{}, boolPtr(true))
 
-	for _, path := range []string{"/api/lite/summary", "/api/lite/modules"} {
+	for _, path := range []string{"/api/lite/summary", "/api/lite/modules", "/api/lite/customer?q=dewi"} {
 		if rec := get(t, h, path, "apa-saja"); rec.Code != http.StatusServiceUnavailable {
 			t.Errorf("%s tanpa LITE_API_KEY = %d, mau 503 fail-closed", path, rec.Code)
 		}
@@ -88,10 +101,10 @@ func TestModulesBawaanDanOverride(t *testing.T) {
 			belum = append(belum, m.ID)
 		}
 	}
-	if got := strings.Join(aktif, ","); got != "redaman,genieacs,pppoe,trafik,tagihan,payment,notifikasi" {
+	if got := strings.Join(aktif, ","); got != "redaman,pppoe,trafik,tagihan,payment,notifikasi" {
 		t.Errorf("modul aktif bawaan = %s", got)
 	}
-	if got := strings.Join(belum, ","); got != "netflow,peta,scanner,sla,cuaca,anomali" {
+	if got := strings.Join(belum, ","); got != "genieacs,netflow,peta,scanner,sla,cuaca,anomali" {
 		t.Errorf("modul belum bawaan = %s", got)
 	}
 

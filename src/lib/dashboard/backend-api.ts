@@ -112,3 +112,58 @@ export function resetBackendTicket() {
   cached = null;
   inflight = null;
 }
+
+// POST <backend>/api/v1/... dengan tiket yang sama (mutasi Inventaris &
+// IPAM). Izin diperiksa backend Go dari perms tiket; 403 = peran hanya-lihat.
+export async function backendPost<T>(
+  path: string,
+  body: unknown = {},
+): Promise<T> {
+  const attempt = async (force: boolean) => {
+    const ticket = await getTicket(force);
+    return fetch(`${ticket.apiUrl}${path}`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${ticket.token}`,
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+      body: JSON.stringify(body),
+      signal: timeoutSignal(),
+    });
+  };
+  let res = await attempt(false);
+  if (res.status === 401) res = await attempt(true);
+  const json = (await res.json().catch(() => null)) as {
+    data?: T;
+    ok?: boolean;
+    message?: string;
+  } | null;
+  if (!res.ok) {
+    throw new BackendError(
+      res.status,
+      json?.message ??
+        (res.status === 403
+          ? "Peran Anda hanya-lihat, mutasi ditolak backend."
+          : `Backend menjawab HTTP ${res.status}.`),
+    );
+  }
+  return (json?.data ?? json) as T;
+}
+
+// Unduh berkas (CSV ekspor IPAM) dari backend Go dengan tiket.
+export async function backendDownload(path: string, filename: string) {
+  const ticket = await getTicket();
+  const res = await fetch(`${ticket.apiUrl}${path}`, {
+    headers: { Authorization: `Bearer ${ticket.token}` },
+    signal: timeoutSignal(),
+  });
+  if (!res.ok) throw new BackendError(res.status, `Backend menjawab HTTP ${res.status}.`);
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}

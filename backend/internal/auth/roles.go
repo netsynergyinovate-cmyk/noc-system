@@ -8,18 +8,19 @@ import "strings"
 type Permission string
 
 const (
-	PermNotesReadAny    Permission = "notes:read-any"
-	PermNotesDeleteAny  Permission = "notes:delete-any"
-	PermCPEManage       Permission = "cpe:manage"
-	PermRouterManage    Permission = "router:manage"
-	PermAlertHandle     Permission = "alert:handle"
-	PermThresholdManage Permission = "threshold:manage"
-	PermAuditRead       Permission = "audit:read"
-	PermBillingManage   Permission = "billing:manage"
-	PermAPIKeyManage    Permission = "apiKey:manage"
-	PermMapManage       Permission = "map:manage"
-	PermSystemManage    Permission = "system:manage"
-	PermDeployManage    Permission = "deploy:manage"
+	PermNotesReadAny     Permission = "notes:read-any"
+	PermNotesDeleteAny   Permission = "notes:delete-any"
+	PermCPEManage        Permission = "cpe:manage"
+	PermRouterManage     Permission = "router:manage"
+	PermAlertHandle      Permission = "alert:handle"
+	PermThresholdManage  Permission = "threshold:manage"
+	PermAuditRead        Permission = "audit:read"
+	PermBillingManage    Permission = "billing:manage"
+	PermAPIKeyManage     Permission = "apiKey:manage"
+	PermMapManage        Permission = "map:manage"
+	PermSystemManage     Permission = "system:manage"
+	PermDeployManage     Permission = "deploy:manage"
+	PermInventarisManage Permission = "inventaris:manage"
 
 	PermUserCreate      Permission = "user:create"
 	PermUserList        Permission = "user:list"
@@ -42,7 +43,7 @@ const (
 var appPermissions = []Permission{
 	PermNotesReadAny, PermNotesDeleteAny, PermCPEManage, PermRouterManage,
 	PermAlertHandle, PermThresholdManage, PermAuditRead, PermBillingManage,
-	PermAPIKeyManage, PermMapManage, PermSystemManage,
+	PermAPIKeyManage, PermMapManage, PermSystemManage, PermInventarisManage,
 }
 
 // userSessionPermissions adalah izin Better Auth admin plugin. Sengaja TANPA

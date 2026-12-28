@@ -175,7 +175,7 @@ function Skeleton() {
 }
 
 function PonChart({ rows }: { rows: PonRow[] }) {
-  const pts = rows.filter((r) => r.uptimePct !== null);
+  const pts = rows.filter((r) => r.pon > 0 && r.uptimePct !== null);
   const W = 720;
   const H = 260;
   const pad = { l: 14, r: 14, t: 16, b: 14 };
@@ -516,7 +516,7 @@ export function SlaBoard() {
       valueClass: "text-foreground",
       sub:
         `kejadian ${rentangLabel(data.days)}` +
-        (kpi.ongoing > 0 ? ` · ${kpi.ongoing} berlangsung` : ""),
+        (kpi.ongoing > 0 ? ` · ${kpi.ongoing} aktif` : ""),
       subClass: kpi.ongoing > 0 ? "text-destructive" : "text-muted-foreground",
     },
     {
@@ -555,7 +555,7 @@ export function SlaBoard() {
               if (t.days !== undefined) setDays(t.days);
             }}
             className={cn(
-              "min-w-0 flex-1 shrink-0 rounded-md px-2 py-1.5 text-xs font-medium whitespace-nowrap text-muted-foreground hover:text-foreground",
+              "min-w-0 flex-1 shrink-0 rounded-md px-1 py-1.5 text-[11px] font-medium whitespace-nowrap text-muted-foreground hover:text-foreground sm:px-2 sm:text-xs",
               activeTab === t.key && "bg-primary/15 font-semibold text-primary",
             )}
           >
@@ -602,7 +602,7 @@ export function SlaBoard() {
           {view === "pon" ? <PonTableCard data={data} /> : <TopCustomersCard data={data} />}
         </div>
       )}
-      <p className="shrink-0 truncate text-[11px] text-muted-foreground">
+      <p className="shrink-0 text-[11px] leading-4 text-muted-foreground lg:truncate">
         {kpi.eligible} pelanggan dihitung · {kpi.excludedIsolir} isolir dipisah · alert offline{" "}
         {kpi.alertOffline} ({kpi.alertActive} aktif) · kedipan {kpi.kedipan} tidak dihitung
         gangguan

@@ -157,7 +157,13 @@ func (s *Store) PageData(ctx context.Context, days int) (*Page, error) {
 		in.ReliableFrom = &r
 	}
 
-	if err := s.pool.QueryRow(ctx, alertsSQL, from, now).
+	// Alert pembanding memakai jendela efektif yang sama dengan
+	// SLA (sesudah hari kedipan pencatatan), bukan rentang mentah.
+	alertFrom := from
+	if in.ReliableFrom != nil && in.ReliableFrom.After(alertFrom) {
+		alertFrom = *in.ReliableFrom
+	}
+	if err := s.pool.QueryRow(ctx, alertsSQL, alertFrom, now).
 		Scan(&in.AlertOffline, &in.AlertOfflineActive); err != nil {
 		// Alerts hanya pembanding; kegagalannya tidak boleh
 		// menjatuhkan halaman SLA dari event koneksi.

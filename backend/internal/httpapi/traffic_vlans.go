@@ -41,7 +41,7 @@ func registerTrafficVlans(mux *http.ServeMux, opts Options) {
 
 func normalizeVlanRange(raw string) string {
 	switch raw {
-	case "live", "1h", "6h", "24h", "7d":
+	case "live", "1h", "6h", "12h", "24h", "3d", "7d":
 		return raw
 	default: // "5m", kosong, asing: diam-diam live persis legacy
 		return "live"

@@ -7,7 +7,7 @@ import type {
   VlanPonTrafficSummary,
 } from "@/services/vlan-traffic.service";
 import { RangePicker } from "@/components/dashboard/range-picker";
-import type { TrafficRangeId } from "@/lib/dashboard/ranges";
+import { PON_RANGES, type TrafficRangeId } from "@/lib/dashboard/ranges";
 import { useDashboardStore } from "@/lib/dashboard/store";
 import {
   buildLiveVlanSummary,
@@ -203,7 +203,15 @@ export function VlanPonTrafficBoard({
                   Trafik Jalur
                 </h2>
                 <p className="text-[9px] text-muted-foreground leading-tight">
-                  Per jalur PON · Mbps per detik
+                  {range === "live"
+                    ? "Per jalur PON · Mbps per detik"
+                    : "Arsip rollup 1 menit · MRTG cermin · celah garis diputus"}{" "}
+                  <span
+                    title="Live = laju per detik dari counter MikroTik di memori. Rentang lain = arsip rollup Go 1 menit dari delta counter yang sama; cakupan = persen durasi rentang yang benar-benar tercatat, celah = kekosongan arsip terpanjang, volume = total byte unduh+unggah dalam rentang. Garis diputus di celah, tidak disambung."
+                    aria-label="Penjelasan arsip trafik PON"
+                  >
+                    ⓘ
+                  </span>
                 </p>
               </div>
               {range === "live" &&
@@ -230,7 +238,7 @@ export function VlanPonTrafficBoard({
               <span aria-hidden="true" className="w-4 border-t-[2.5px] border-solid rounded-full border-amber-400" />
               Upload
             </span>
-            <RangePicker value={range} onChange={handleRangeChange} />
+            <RangePicker value={range} onChange={handleRangeChange} ranges={PON_RANGES} />
           </div>
         </div>
 
@@ -339,6 +347,7 @@ interface VlanPonCardProps {
 
 function VlanPonCard({
   item,
+  range,
   isSelected,
   isTrafficDown = false,
   downLabel = "RTO",
@@ -496,7 +505,7 @@ function VlanPonCard({
 
       {/* GRAFIK CANVAS AREA TRAFIK (BERSIH DENGAN BG #0c0e12 IDENTIK TRAFFICCHART) */}
       <div className="relative w-full h-[88px] bg-muted/20 rounded border border-border overflow-hidden">
-        <VlanRichChart series={item.series} />
+        <VlanRichChart series={item.series} range={range} />
         {isTrafficDown && (
           <div className="absolute inset-0 bg-black/40 backdrop-blur-[1px] flex items-center justify-center pointer-events-none">
             <span className="px-2 py-0.5 rounded bg-rose-950/85 border border-rose-500/50 text-[8.5px] font-mono text-rose-300 font-semibold animate-pulse">
@@ -505,6 +514,35 @@ function VlanPonCard({
           </div>
         )}
       </div>
+
+      {/* ARSIP: cakupan/celah/volume dari rollup Go 1 menit */}
+      {range !== "live" && item.coveragePct != null && (
+        <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[9px] font-mono text-muted-foreground">
+          <span title="Cakupan: persen durasi rentang yang benar-benar tercatat di arsip rollup 1 menit. Di bawah 100% berarti ada celah (collector/router mati), bukan trafik nol.">
+            Cakupan{" "}
+            <strong className="text-foreground">
+              {item.coveragePct.toFixed(1).replace(".", ",")}%
+            </strong>{" "}
+            ⓘ
+          </span>
+          <span className="text-zinc-700">•</span>
+          <span title="Celah terpanjang: kekosongan arsip terpanjang dalam rentang ini. Garis grafik diputus di celah, tidak disambung.">
+            Celah maks{" "}
+            <strong className="text-foreground">
+              {(item.gapTerpanjangMenit ?? 0).toFixed(0)} mnt
+            </strong>{" "}
+            ⓘ
+          </span>
+          <span className="text-zinc-700">•</span>
+          <span title="Volume: total byte unduh+unggah PON ini selama rentang, dijumlah dari bucket rollup 1 menit (delta counter MikroTik).">
+            Volume{" "}
+            <strong className="text-foreground">
+              {formatBytes(item.volumeBytes ?? 0)}
+            </strong>{" "}
+            ⓘ
+          </span>
+        </div>
+      )}
 
       {/* FOOTER BAR: KETERANGAN BYTE & STATUS AKTIF */}
       <div className="mt-1.5 pt-1 border-t border-border flex items-center justify-between text-[9px] font-mono text-muted-foreground">
@@ -531,9 +569,22 @@ function VlanPonCard({
 
 interface VlanRichChartProps {
   series: VlanPonTrafficItem["series"];
+  range: TrafficRangeId;
 }
 
-function VlanRichChart({ series }: VlanRichChartProps) {
+// Step titik per rentang (sama rollup Go): celah >1,5x step = garis
+// diputus. Live 1 detik, putus bila jeda >3 detik.
+const PON_STEP_SECONDS: Record<TrafficRangeId, number> = {
+  live: 1,
+  "1h": 60,
+  "6h": 300,
+  "12h": 300,
+  "24h": 300,
+  "3d": 900,
+  "7d": 1800,
+};
+
+function VlanRichChart({ series, range }: VlanRichChartProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const hoveredIdxRef = useRef<number | null>(null);
@@ -543,123 +594,128 @@ function VlanRichChart({ series }: VlanRichChartProps) {
     w: number;
   } | null>(null);
 
-  // Gambar kanvas berfitur lengkap sama dengan grafik uPlot halaman utama
+  // MRTG cermin asimetris (contoh ACC 28 Des 2026): Unduh hijau di
+  // atas sumbu (62% tinggi), Unggah amber solid di bawah sumbu (38%,
+  // skala sendiri). Sumbu x = timestamp asli, bukan nomor urut
+  // titik, jadi celah arsip terlihat kosong dan garis diputus.
   const renderCanvas = useCallback(() => {
     const canvas = canvasRef.current;
     if (!canvas || series.length === 0) return;
-
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
-
     const dpr =
       typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
     const width = canvas.clientWidth || 280;
     const height = canvas.clientHeight || 110;
-
     canvas.width = width * dpr;
     canvas.height = height * dpr;
     ctx.scale(dpr, dpr);
-
-    // Bersihkan kanvas
     ctx.clearRect(0, 0, width, height);
 
-    // Padding agar angka sumbu Y (kiri) dan label waktu sumbu X (bawah) terlihat jelas
     const padLeft = 24;
     const padRight = 8;
     const padTop = 8;
     const padBottom = 16;
     const plotW = width - padLeft - padRight;
     const plotH = height - padTop - padBottom;
+    const axisY = padTop + plotH * 0.62;
+    const dlH = plotH * 0.62;
+    const ulH = plotH * 0.38;
 
-    // Hitung batas nilai skala Y (dibatasi wajar tanpa spike)
-    const maxDl = Math.max(...series.map((s) => s.downloadMbps), 0);
-    const maxUl = Math.max(...series.map((s) => s.uploadMbps), 0);
-    const peakVal = Math.max(maxDl, maxUl);
-    const maxY = Math.max(15, Math.ceil((peakVal * 1.2) / 5) * 5);
+    const maxDl = Math.max(...series.map((pt) => pt.downloadMbps), 0);
+    const maxUl = Math.max(...series.map((pt) => pt.uploadMbps), 0);
+    const scaleDl = Math.max(15, Math.ceil((maxDl * 1.2) / 5) * 5);
+    const scaleUl = Math.max(5, Math.ceil((maxUl * 1.2) / 5) * 5);
 
-    // 1. Grid Sumbu Y & Label Angka Mbps (Kiri): mulai dari 5, kelipatan rapi.
-    const yStep = maxY <= 25 ? 5 : 10;
-    const ySteps: number[] = [];
-    for (let v = 5; v <= maxY; v += yStep) ySteps.push(v);
+    const t0 = series[0].timestamp;
+    const t1 = series[series.length - 1].timestamp;
+    const span = Math.max(1, t1 - t0);
+    const getX = (ts: number) => padLeft + ((ts - t0) / span) * plotW;
+    const getDlY = (v: number) => axisY - (v / scaleDl) * dlH;
+    const getUlY = (v: number) => axisY + (v / scaleUl) * ulH;
+
+    // Grid + label skala Unduh (kiri atas) dan sumbu tengah.
     ctx.strokeStyle = "#1e222a";
     ctx.fillStyle = "#71717a";
     ctx.font = "8px 'JetBrains Mono', Consolas, monospace";
     ctx.textAlign = "right";
     ctx.textBaseline = "middle";
     ctx.lineWidth = 1;
-
-    ySteps.forEach((val) => {
-      const y = padTop + plotH - (val / maxY) * plotH;
+    const yStep = scaleDl <= 25 ? 5 : 10;
+    for (let v = yStep; v <= scaleDl; v += yStep) {
+      const y = getDlY(v);
       ctx.beginPath();
       ctx.moveTo(padLeft, y);
       ctx.lineTo(width - padRight, y);
       ctx.stroke();
-      ctx.fillText(val.toString(), padLeft - 4, y);
-    });
+      ctx.fillText(v.toString(), padLeft - 4, y);
+    }
+    ctx.strokeStyle = "#3f3f46";
+    ctx.beginPath();
+    ctx.moveTo(padLeft, axisY);
+    ctx.lineTo(width - padRight, axisY);
+    ctx.stroke();
+    ctx.fillText(scaleUl.toString(), padLeft - 4, getUlY(scaleUl));
 
-    const n = series.length;
-    if (n < 2) return;
-
-    const getX = (i: number) => padLeft + (i / (n - 1)) * plotW;
-    const getY = (val: number) => padTop + plotH - (val / maxY) * plotH;
-
-    // 2. Grid Sumbu X & Label Waktu (Bawah) - Sinkron dengan tema uPlot
+    // Label waktu: awal, tengah rentang asli, akhir.
     ctx.textAlign = "center";
     ctx.textBaseline = "top";
-    ctx.strokeStyle = "#1e222a";
+    const mid = series.reduce((best, pt) =>
+      Math.abs(pt.timestamp - (t0 + t1) / 2) <
+      Math.abs(best.timestamp - (t0 + t1) / 2)
+        ? pt
+        : best,
+    );
+    for (const [pt, label] of [
+      [series[0], series[0].timeLabel],
+      [mid, mid.timeLabel],
+      [series[series.length - 1], "Sekarang"],
+    ] as const) {
+      const lx = Math.max(
+        padLeft + 22,
+        Math.min(width - padRight - 22, getX(pt.timestamp)),
+      );
+      ctx.fillText(label, lx, padTop + plotH + 3);
+    }
 
-    const labelIndices = [0, Math.floor(n / 2), n - 1];
-    labelIndices.forEach((idx) => {
-      const pt = series[idx];
-      if (!pt) return;
-      const x = getX(idx);
-      const labelText = idx === n - 1 ? "Sekarang" : pt.timeLabel;
-      const lx = Math.max(padLeft + 22, Math.min(width - padRight - 22, x));
-      ctx.fillText(labelText, lx, padTop + plotH + 3);
-    });
+    if (series.length < 2) return;
+    const step = PON_STEP_SECONDS[range];
+    const gapLimit = range === "live" ? 3 : step * 1.5;
 
-    // Jalur halus ala referensi: kurva kuadrat lewat titik tengah antar-sampel.
-    const smoothPath = (value: (i: number) => number) => {
+    // Jalur per segmen kontinu; celah memutus garis (moveTo baru).
+    const drawLine = (
+      value: (i: number) => number,
+      getY: (v: number) => number,
+      color: string,
+      lineWidth: number,
+    ) => {
       ctx.beginPath();
-      ctx.moveTo(getX(0), getY(value(0)));
-      for (let i = 1; i < n; i++) {
-        const mx = (getX(i - 1) + getX(i)) / 2;
-        const my = (getY(value(i - 1)) + getY(value(i))) / 2;
-        ctx.quadraticCurveTo(getX(i - 1), getY(value(i - 1)), mx, my);
+      let pen = false;
+      for (let i = 0; i < series.length; i++) {
+        const x = getX(series[i].timestamp);
+        const y = getY(value(i));
+        if (!pen || series[i].timestamp - series[i - 1].timestamp > gapLimit) {
+          ctx.moveTo(x, y);
+          pen = true;
+        } else {
+          const px = getX(series[i - 1].timestamp);
+          const py = getY(value(i - 1));
+          ctx.quadraticCurveTo(px, py, (px + x) / 2, (py + y) / 2);
+          if (i === series.length - 1) ctx.lineTo(x, y);
+        }
       }
-      ctx.lineTo(getX(n - 1), getY(value(n - 1)));
+      ctx.strokeStyle = color;
+      ctx.lineWidth = lineWidth;
+      ctx.lineJoin = "round";
+      ctx.setLineDash([]);
+      ctx.stroke();
     };
+    drawLine((i) => series[i].downloadMbps, getDlY, "#10b981", 1.75);
+    drawLine((i) => series[i].uploadMbps, getUlY, "#fbbf24", 2);
 
-    // 3. Download solid hijau + area bawah sangat tipis (tanpa gradasi)
-    smoothPath((i) => series[i].downloadMbps);
-    ctx.strokeStyle = "#10b981";
-    ctx.lineWidth = 1.75;
-    ctx.lineJoin = "round";
-    ctx.stroke();
-    ctx.lineTo(getX(n - 1), padTop + plotH);
-    ctx.lineTo(getX(0), padTop + plotH);
-    ctx.closePath();
-    ctx.fillStyle = "rgba(16, 185, 129, 0.08)";
-    ctx.fill();
-
-    // 4. Upload garis solid utuh amber, tanpa area, tidak putus-putus
-    smoothPath((i) => series[i].uploadMbps);
-    ctx.save();
-    ctx.setLineDash([]);
-    ctx.strokeStyle = "#fbbf24";
-    ctx.lineWidth = 2;
-    ctx.lineJoin = "round";
-    ctx.stroke();
-    ctx.restore();
-
-    // 5. Garis Crosshair & Titik Indikator saat Kursor Melayang (Hover)
     const hIdx = hoveredIdxRef.current;
-    if (hIdx !== null && hIdx >= 0 && hIdx < n) {
-      const hX = getX(hIdx);
-      const hDlY = getY(series[hIdx].downloadMbps);
-      const hUlY = getY(series[hIdx].uploadMbps);
-
-      // Garis vertikal tipis solid ala referensi
+    if (hIdx !== null && hIdx >= 0 && hIdx < series.length) {
+      const hX = getX(series[hIdx].timestamp);
       ctx.save();
       ctx.strokeStyle = "rgba(212, 212, 216, 0.55)";
       ctx.lineWidth = 1;
@@ -668,11 +724,9 @@ function VlanRichChart({ series }: VlanRichChartProps) {
       ctx.lineTo(hX, padTop + plotH);
       ctx.stroke();
       ctx.restore();
-
-      // Titik penanda hover: lingkaran warna garis + ring putih, terlihat jelas.
       for (const [y, color] of [
-        [hDlY, "#10b981"],
-        [hUlY, "#fbbf24"],
+        [getDlY(series[hIdx].downloadMbps), "#10b981"],
+        [getUlY(series[hIdx].uploadMbps), "#fbbf24"],
       ] as const) {
         ctx.beginPath();
         ctx.arc(hX, y, 4.5, 0, Math.PI * 2);
@@ -683,28 +737,37 @@ function VlanRichChart({ series }: VlanRichChartProps) {
         ctx.stroke();
       }
     }
-  }, [series]);
+  }, [series, range]);
 
   useEffect(() => {
     renderCanvas();
   }, [renderCanvas]);
 
-  // Handle interaksi hover / pointer move untuk inspeksi titik
+  // Hover: titik terdekat menurut timestamp asli posisi kursor.
   const handleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
     if (!containerRef.current || series.length < 2) return;
     const rect = containerRef.current.getBoundingClientRect();
-    const x = e.clientX - rect.left - 24; // offset padLeft
     const plotW = rect.width - 24 - 8;
-    const ratio = Math.max(0, Math.min(1, x / plotW));
-    const idx = Math.round(ratio * (series.length - 1));
+    const ratio = Math.max(
+      0,
+      Math.min(1, (e.clientX - rect.left - 24) / plotW),
+    );
+    const t0 = series[0].timestamp;
+    const target = t0 + ratio * (series[series.length - 1].timestamp - t0);
+    let idx = 0;
+    for (let i = 1; i < series.length; i++) {
+      if (
+        Math.abs(series[i].timestamp - target) <
+        Math.abs(series[idx].timestamp - target)
+      )
+        idx = i;
+    }
     hoveredIdxRef.current = idx;
     setHovered({ idx, x: e.clientX - rect.left, w: rect.width });
     renderCanvas();
   };
 
   const handleMouseLeave = (e: React.PointerEvent<HTMLDivElement>) => {
-    // Sentuh-tahan (HP): tooltip tetap sesudah jari diangkat sampai
-    // titik lain dipilih; mouse keluar = hilang.
     if (e.pointerType !== "mouse") return;
     hoveredIdxRef.current = null;
     setHovered(null);
@@ -735,7 +798,7 @@ function VlanRichChart({ series }: VlanRichChartProps) {
                 : undefined,
           }}
         >
-          <div>Hari ini · {hoverPoint.timeLabel} WIB</div>
+          <div>{hoverPoint.timeLabel} WIB</div>
           <div className="traffic-tip-row">
             <span className="traffic-tip-dot" style={{ background: "#10b981" }} />
             <span>Download</span>

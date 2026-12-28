@@ -50,6 +50,10 @@ export interface VlanPonTrafficItem {
   rateReason?: string;
   rxTotalBytes: number;
   txTotalBytes: number;
+  // Arsip rollup Go 1 menit (rentang histori); live/legacy = null.
+  coveragePct?: number | null;
+  gapTerpanjangMenit?: number | null;
+  volumeBytes?: number | null;
   series: VlanPonTrafficPoint[];
 }
 
@@ -76,9 +80,9 @@ export const VLAN_RANGE_SPECS: Record<
   { seconds: number; stepSeconds: number }
 > = {
   live: { seconds: 300, stepSeconds: 1 },
-  "1h": { seconds: 3600, stepSeconds: 30 },
-  "6h": { seconds: 6 * 3600, stepSeconds: 120 },
-  "12h": { seconds: 12 * 3600, stepSeconds: 180 },
+  "1h": { seconds: 3600, stepSeconds: 60 },
+  "6h": { seconds: 6 * 3600, stepSeconds: 300 },
+  "12h": { seconds: 12 * 3600, stepSeconds: 300 },
   "24h": { seconds: 24 * 3600, stepSeconds: 300 },
   "3d": { seconds: 3 * 24 * 3600, stepSeconds: 900 },
   "7d": { seconds: 7 * 24 * 3600, stepSeconds: 1800 },

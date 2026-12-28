@@ -11,7 +11,9 @@ const VALID_RANGES = new Set<VlanTrafficRange>([
   "live",
   "1h",
   "6h",
+  "12h",
   "24h",
+  "3d",
   "7d",
 ]);
 

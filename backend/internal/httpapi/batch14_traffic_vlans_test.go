@@ -127,3 +127,15 @@ func TestBatch14RangeNormalization(t *testing.T) {
 		t.Errorf("error = %d %s", rec.Code, rec.Body)
 	}
 }
+
+// Rentang arsip rollup 1 menit: 12h/3d dikenal, tidak jatuh ke live.
+func TestNormalizeVlanRangeRollup(t *testing.T) {
+	for _, r := range []string{"live", "1h", "6h", "12h", "24h", "3d", "7d"} {
+		if got := normalizeVlanRange(r); got != r {
+			t.Fatalf("normalizeVlanRange(%q) = %q", r, got)
+		}
+	}
+	if got := normalizeVlanRange("asing"); got != "live" {
+		t.Fatalf("range asing = %q, mau live", got)
+	}
+}

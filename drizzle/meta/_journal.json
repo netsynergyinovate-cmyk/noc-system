@@ -442,6 +442,13 @@
       "when": 1798396224530,
       "tag": "0062_onu_optical_history",
       "breakpoints": true
+    },
+    {
+      "idx": 63,
+      "version": "7",
+      "when": 1798420586667,
+      "tag": "0063_vlan_traffic_rollup_1m",
+      "breakpoints": true
     }
   ]
 }

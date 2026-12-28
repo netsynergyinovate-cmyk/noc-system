@@ -1,16 +1,22 @@
 "use client";
 
 import { cn } from "cn";
-import { TRAFFIC_RANGES, type TrafficRangeId } from "@/lib/dashboard/ranges";
+import {
+  TRAFFIC_RANGES,
+  type TrafficRange,
+  type TrafficRangeId,
+} from "@/lib/dashboard/ranges";
 
 // Tombol bergantian: satu rentang aktif pada satu waktu. Memakai aria-pressed
 // supaya pembaca layar menyebut mana yang sedang dipilih.
 export function RangePicker({
   value,
   onChange,
+  ranges = TRAFFIC_RANGES,
 }: {
   value: TrafficRangeId;
   onChange: (range: TrafficRangeId) => void;
+  ranges?: readonly TrafficRange[];
 }) {
   return (
     <div
@@ -18,7 +24,7 @@ export function RangePicker({
       aria-label="Rentang waktu grafik"
       className="inline-flex max-w-full flex-wrap gap-0.5 rounded-lg border bg-muted p-0.5"
     >
-      {TRAFFIC_RANGES.map((range) => {
+      {ranges.map((range) => {
         const active = range.id === value;
         return (
           <button

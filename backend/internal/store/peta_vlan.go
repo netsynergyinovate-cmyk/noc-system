@@ -54,6 +54,10 @@ type vlanItem struct {
 	rxTotal    float64
 	txTotal    float64
 	series     []vlanPoint
+	// Arsip rollup 1 menit (rentang histori saja; live = nil).
+	coveragePct *float64
+	gapMinutes  *float64
+	volumeBytes *float64
 }
 
 type vlanTraffic struct {
@@ -108,6 +112,9 @@ func (s *PetaReadStore) TrafficVlans(ctx context.Context, rangeID string) (*Obj,
 		o.Set("rateReason", it.rateReason)
 		o.Set("rxTotalBytes", it.rxTotal)
 		o.Set("txTotalBytes", it.txTotal)
+		o.Set("coveragePct", f64OrNil(it.coveragePct))
+		o.Set("gapTerpanjangMenit", f64OrNil(it.gapMinutes))
+		o.Set("volumeBytes", f64OrNil(it.volumeBytes))
 		o.Set("series", series)
 		items[i] = o
 	}
@@ -129,7 +136,7 @@ func vlanTimeLabel(ts float64, rangeID string) string {
 	switch rangeID {
 	case "live":
 		return fmt.Sprintf("%02d.%02d.%02d", d.Hour(), d.Minute(), d.Second())
-	case "7d":
+	case "7d", "3d":
 		return fmt.Sprintf("%02d/%02d %02d.%02d", d.Day(), int(d.Month()), d.Hour(), d.Minute())
 	default:
 		return fmt.Sprintf("%02d.%02d", d.Hour(), d.Minute())
@@ -147,11 +154,15 @@ func vlanDemoMode() bool {
 	return mode != "live" && mode != "nyata"
 }
 
+// Step histori dari rollup 1 menit (ACC 28 Des 2026): isi beda
+// nyata per rentang, titik dibatasi ±60-336 per PON.
 var vlanRangeSpecs = map[string][2]float64{
 	"live": {300, 1},
-	"1h":   {3600, 30},
-	"6h":   {21600, 120},
+	"1h":   {3600, 60},
+	"6h":   {21600, 300},
+	"12h":  {43200, 300},
 	"24h":  {86400, 300},
+	"3d":   {259200, 900},
 	"7d":   {604800, 1800},
 }
 
@@ -167,9 +178,10 @@ func f64OrNil(v *float64) any {
 
 // vlanState cache proses (pengganti Map modul Next).
 type vlanState struct {
-	mu      sync.Mutex
-	prev    map[string][3]float64 // rx, tx, timestampMs
-	history map[string][]vlanPoint
+	mu         sync.Mutex
+	prev       map[string][3]float64 // rx, tx, timestampMs
+	history    map[string][]vlanPoint
+	rollupOnce sync.Once // ensure skema + backfill rollup 1 menit
 }
 
 func newVlanState() *vlanState {
@@ -244,23 +256,20 @@ func (s *PetaReadStore) vlanPonTraffic(ctx context.Context, rangeID string) (*vl
 		}
 	}
 	var historical map[string][]vlanPoint
+	var archiveStats map[string]vlanArchiveStats
 	if rangeID != "live" {
-		historical = s.historicalVlanSeries(ctx, rangeID, nowSec)
+		historical, archiveStats = s.historicalVlanArchive(ctx, rangeID, nowSec)
+		if len(historical) == 0 {
+			// Rollup belum terisi (backfill gagal/belum jalan):
+			// arsip sampel lama tetap tampil, bukan kosong.
+			historical = s.historicalVlanSeries(ctx, rangeID, nowSec)
+		}
 	}
 
 	s.vlan.mu.Lock()
 	defer s.vlan.mu.Unlock()
 	items := []vlanItem{}
-	type persist struct {
-		vlan string
-		id   int
-		pon  int
-		dl   float64
-		ul   float64
-		rx   float64
-		tx   float64
-	}
-	var toPersist []persist
+	var toRollup []vlanRollupDelta
 	totalActivePon, totalOnu := 0, 0
 	var totalDl, totalUl *float64
 	for pon := 1; pon <= 6; pon++ {
@@ -303,6 +312,8 @@ func (s *PetaReadStore) vlanPonTraffic(ctx context.Context, rangeID string) (*vl
 			}
 		}
 		var dl, ul *float64
+		var deltaDlBytes, deltaUlBytes int64
+		var deltaCoveredSec float64
 		rateReason := ""
 		switch {
 		case !hasIface:
@@ -323,15 +334,21 @@ func (s *PetaReadStore) vlanPonTraffic(ctx context.Context, rangeID string) (*vl
 					d := math.Max(0, round1(calcDl))
 					u := math.Max(0, round1(calcUl))
 					dl, ul = &d, &u
+					if dlB, ulB, ok := counterDeltaBytes(prev[0], prev[1], currRx, currTx, deltaSec); ok {
+						deltaDlBytes, deltaUlBytes, deltaCoveredSec = dlB, ulB, deltaSec
+					}
 				} else {
 					rateReason = "laju di luar batas wajar, sampel ditolak"
 				}
 			}
 		}
 		s.vlan.prev[cacheKey] = [3]float64{currRx, currTx, float64(nowMs)}
-		if dl != nil && ul != nil {
-			toPersist = append(toPersist, persist{
-				vlanName, vlanID, pon, *dl, *ul, currRx, currTx})
+		if dl != nil && ul != nil && deltaCoveredSec > 0 {
+			toRollup = append(toRollup, vlanRollupDelta{
+				vlan: vlanName, pon: pon,
+				dlBytes: deltaDlBytes, ulBytes: deltaUlBytes,
+				dlPeakMbps: *dl, ulPeakMbps: *ul,
+				coveredSec: deltaCoveredSec})
 		}
 		if dl != nil && ul != nil && len(liveHistory) == 0 {
 			liveHistory = append(liveHistory,
@@ -358,7 +375,15 @@ func (s *PetaReadStore) vlanPonTraffic(ctx context.Context, rangeID string) (*vl
 		if dl != nil && ul != nil {
 			peakDl, peakUl, avgDl, avgUl = dl, ul, dl, ul
 		}
-		if len(series) > 0 {
+		var coveragePct, gapMinutes, volumeBytes *float64
+		if st, ok := archiveStats[vlanName]; ok && st.hasData {
+			// Puncak dari peak bucket rollup, rata-rata dari total
+			// byte ÷ durasi tercakup — bukan rata-rata titik grafik.
+			pd, pu, ad, au := st.peakDl, st.peakUl, st.avgDl, st.avgUl
+			peakDl, peakUl, avgDl, avgUl = &pd, &pu, &ad, &au
+			cp, gm, vb := st.coveragePct, st.gapMinutes, st.volumeBytes
+			coveragePct, gapMinutes, volumeBytes = &cp, &gm, &vb
+		} else if len(series) > 0 {
 			pd, pu := series[0].dl, series[0].ul
 			var sumDl, sumUl float64
 			for _, pt := range series {
@@ -398,31 +423,14 @@ func (s *PetaReadStore) vlanPonTraffic(ctx context.Context, rangeID string) (*vl
 			peakDl: peakDl, peakUl: peakUl,
 			avgDl: avgDl, avgUl: avgUl, rateReason: rateReason,
 			rxTotal: currRx, txTotal: currTx,
-			series: series,
+			series:      series,
+			coveragePct: coveragePct, gapMinutes: gapMinutes,
+			volumeBytes: volumeBytes,
 		})
 	}
-	// Persist sesudah loop, error ditelan persis legacy.
-	if len(toPersist) > 0 {
-		var sb strings.Builder
-		sb.WriteString(`INSERT INTO vlan_traffic_samples
-			(vlan_name, vlan_id, pon_index, sampled_at, download_mbps,
-			 upload_mbps, rx_bytes, tx_bytes) VALUES `)
-		args := []any{}
-		for i, p := range toPersist {
-			if i > 0 {
-				sb.WriteString(",")
-			}
-			base := i * 8
-			fmt.Fprintf(&sb, "($%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d)",
-				base+1, base+2, base+3, base+4, base+5, base+6,
-				base+7, base+8)
-			args = append(args, p.vlan, p.id, p.pon,
-				time.UnixMilli(nowMs).UTC(), p.dl, p.ul,
-				int64(p.rx), int64(p.tx))
-		}
-		sb.WriteString(" ON CONFLICT DO NOTHING")
-		_, _ = s.pool.Exec(ctx, sb.String(), args...)
-	}
+	// Arsip rollup 1 menit sesudah loop; live tidak ditulis per
+	// detik lagi. Error ditelan: arsip gagal tidak menjatuhkan live.
+	s.upsertVlanRollup(ctx, now, toRollup)
 	return &vlanTraffic{
 		polledAt: fase1.FormatISOms(time.UnixMilli(nowMs).UTC()),
 		mode:     "live", rangeID: rangeID,

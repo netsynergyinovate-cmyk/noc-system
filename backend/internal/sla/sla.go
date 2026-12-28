@@ -30,6 +30,13 @@
 //     down pertama sampai up terakhir insiden gabungan itu.
 //     Gangguan yang masih berlangsung tidak masuk MTTR.
 //   - Flap = pelanggan dengan down >= 5x dalam rentang.
+//   - Keandalan pencatatan: hari dengan event > 2000 (72 pelanggan,
+//     hari gangguan massal nyata teramati < 1400) adalah kedipan
+//     pencatatan writer, bukan putus nyata (teramati 1-12 Des 2026:
+//     7-18 ribu event/hari, interval median 10 detik, jeda pulih
+//     0 detik). Jendela efektif mulai sesudah hari kedipan terakhir
+//     dan halaman menyebutnya jujur, tidak menampilkan putus
+//     ribuan kali yang bohong.
 package sla
 
 import (
@@ -48,6 +55,9 @@ const (
 	MinFlapsIncident = 3
 	// FlapThreshold: down minimum pelanggan disebut flap.
 	FlapThreshold = 5
+	// ChurnDayEvents: event per hari di atas ini = kedipan
+	// pencatatan, bukan gangguan nyata.
+	ChurnDayEvents = 2000
 	// CacheTTL: agregat SLA di-cache 5 menit (desain collector ACC).
 	CacheTTL = 5 * time.Minute
 )
@@ -77,6 +87,9 @@ type Input struct {
 	Events    []Event // termasuk event terakhir sebelum From per pelanggan
 	// CoverageFrom: event pertama tercatat (global); nil bila belum ada.
 	CoverageFrom *time.Time
+	// ReliableFrom: awal pencatatan andal sesudah hari kedipan
+	// pencatatan terakhir; nil bila tidak ada hari kedipan.
+	ReliableFrom *time.Time
 	// AlertOffline: jumlah alert offline mulai dalam rentang
 	// (pelanggan tidak isolir), pembanding dari tabel alerts.
 	AlertOffline int
@@ -134,6 +147,7 @@ type Page struct {
 	From          int64         `json:"from"`
 	EffectiveFrom int64         `json:"effectiveFrom"`
 	CoverageFrom  *int64        `json:"coverageFrom"`
+	ReliableFrom  *int64        `json:"reliableFrom"`
 	WindowSec     int64         `json:"windowSec"`
 	KPI           KPI           `json:"kpi"`
 	PerPon        []PonRow      `json:"perPon"`
@@ -183,6 +197,9 @@ func Compute(in Input) *Page {
 	if in.CoverageFrom != nil && in.CoverageFrom.After(effectiveFrom) {
 		effectiveFrom = *in.CoverageFrom
 	}
+	if in.ReliableFrom != nil && in.ReliableFrom.After(effectiveFrom) {
+		effectiveFrom = *in.ReliableFrom
+	}
 	if effectiveFrom.After(now) {
 		effectiveFrom = now
 	}
@@ -222,6 +239,10 @@ func Compute(in Input) *Page {
 	if in.CoverageFrom != nil {
 		v := in.CoverageFrom.Unix()
 		page.CoverageFrom = &v
+	}
+	if in.ReliableFrom != nil {
+		v := in.ReliableFrom.Unix()
+		page.ReliableFrom = &v
 	}
 	page.KPI.Eligible = len(eligible)
 	page.KPI.ExcludedIsolir = excluded

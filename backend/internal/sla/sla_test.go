@@ -130,3 +130,26 @@ func TestRangeFromHariIniWib(t *testing.T) {
 		t.Fatalf("days paksa = %d, mau 30", days)
 	}
 }
+
+func TestComputeReliableFromMemotongKedipan(t *testing.T) {
+	now := time.Date(2026, 12, 28, 1, 0, 0, 0, time.UTC)
+	reliable := time.Date(2026, 12, 12, 17, 0, 0, 0, time.UTC) // 13 Des 00.00 WIB
+	page := Compute(Input{
+		Now: now, From: now.AddDate(0, 0, -30), Days: 30,
+		ReliableFrom: &reliable,
+		Customers:    []Customer{{ID: "a", Name: "A"}},
+		Events: []Event{
+			{CustomerID: "a", Kind: "down", At: now.AddDate(0, 0, -20)},
+			{CustomerID: "a", Kind: "up", At: now.AddDate(0, 0, -20).Add(time.Hour)},
+		},
+	})
+	if page.EffectiveFrom != reliable.Unix() {
+		t.Fatalf("effectiveFrom=%d mau %d", page.EffectiveFrom, reliable.Unix())
+	}
+	if page.KPI.GangguanAsli != 0 || page.KPI.DowntimeSec != 0 {
+		t.Fatalf("event kedipan ikut terhitung: %+v", page.KPI)
+	}
+	if page.ReliableFrom == nil || *page.ReliableFrom != reliable.Unix() {
+		t.Fatalf("reliableFrom tidak diteruskan: %v", page.ReliableFrom)
+	}
+}

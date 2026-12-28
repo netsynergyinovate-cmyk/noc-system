@@ -47,6 +47,7 @@ interface PageData {
   from: number;
   effectiveFrom: number;
   coverageFrom: number | null;
+  reliableFrom: number | null;
   windowSec: number;
   kpi: {
     uptimePct: number | null;
@@ -496,9 +497,11 @@ export function SlaBoard() {
 
   const kpi = data.kpi;
   const coverageNote =
-    data.coverageFrom !== null && data.effectiveFrom > data.from
-      ? `Data tercatat sejak ${tglJamWib(data.coverageFrom)} WIB, uptime dihitung dari situ`
-      : null;
+    data.reliableFrom !== null && data.effectiveFrom >= data.reliableFrom && data.reliableFrom > data.from
+      ? `Pencatatan sebelum ${tglJamWib(data.reliableFrom)} WIB kedipan tidak andal, SLA dihitung sejak itu`
+      : data.coverageFrom !== null && data.effectiveFrom > data.from
+        ? `Data tercatat sejak ${tglJamWib(data.coverageFrom)} WIB, uptime dihitung dari situ`
+        : null;
   const kpiCards = [
     {
       label: "UPTIME JARINGAN",

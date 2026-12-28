@@ -73,6 +73,17 @@ SELECT customer_id::text, kind, occurred_at FROM (
 
 const coverageSQL = `SELECT min(occurred_at) FROM customer_connection_events`
 
+// Hari kedipan pencatatan terakhir (event/hari > ChurnDayEvents,
+// hari WIB) dalam 60 hari; andal mulai hari berikutnya 00.00 WIB.
+const reliableSQL = `
+SELECT max(day) + interval '1 day' FROM (
+  SELECT date_trunc('day', occurred_at AT TIME ZONE 'Asia/Jakarta') AS day
+  FROM customer_connection_events
+  WHERE occurred_at > now() - interval '60 days'
+  GROUP BY 1
+  HAVING count(*) > $1
+) churn`
+
 const alertsSQL = `
 SELECT count(*) FILTER (WHERE a.started_at >= $1 AND a.started_at <= $2),
        count(*) FILTER (WHERE a.status = 'active' AND a.ended_at IS NULL)
@@ -135,6 +146,16 @@ func (s *Store) PageData(ctx context.Context, days int) (*Page, error) {
 		return nil, fmt.Errorf("sla coverage: %w", err)
 	}
 	in.CoverageFrom = coverage
+
+	var reliable *time.Time
+	if err := s.pool.QueryRow(ctx, reliableSQL, ChurnDayEvents).Scan(&reliable); err != nil {
+		s.logger.Warn("sla: cek hari kedipan pencatatan gagal", "error", err)
+	} else if reliable != nil {
+		// day adalah timestamp lokal WIB tanpa zona; tafsirkan WIB.
+		r := time.Date(reliable.Year(), reliable.Month(), reliable.Day(),
+			0, 0, 0, 0, wib).UTC()
+		in.ReliableFrom = &r
+	}
 
 	if err := s.pool.QueryRow(ctx, alertsSQL, from, now).
 		Scan(&in.AlertOffline, &in.AlertOfflineActive); err != nil {

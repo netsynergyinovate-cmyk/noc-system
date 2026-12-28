@@ -33,7 +33,9 @@ export function AppShell({
           dari layar; tanpa itu tombol Keluar terpotong dan tak terjangkau. */}
       <aside className="hidden h-full min-h-0 w-52 shrink-0 flex-col gap-3 overflow-y-auto border-r bg-card px-2.5 py-3 lg:flex">
         <div className="flex flex-col gap-2">
-          <NocBrand />
+          <div className="flex justify-center">
+            <NocBrand />
+          </div>
           <ConfigurationStatusBadge incomplete={locked} />
         </div>
         <AppNav variant="sidebar" locked={locked} />

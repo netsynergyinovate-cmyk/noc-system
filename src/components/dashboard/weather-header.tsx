@@ -333,7 +333,7 @@ function WeatherPopover({
       role="dialog"
       aria-label="Detail cuaca dan radar Tunggal Jaya"
       data-testid="weather-popover"
-      className="fixed inset-2 z-[600] overflow-y-auto rounded-2xl border border-border bg-popover p-4 text-popover-foreground shadow-2xl sm:inset-auto sm:top-[76px] sm:right-4 sm:max-h-[calc(100vh-92px)] sm:w-[min(880px,calc(100vw-2rem))] sm:p-5"
+      className="fixed inset-2 z-[1300] overflow-y-auto rounded-2xl border border-border bg-popover p-4 text-popover-foreground shadow-2xl sm:inset-auto sm:top-[76px] sm:right-4 sm:max-h-[calc(100vh-92px)] sm:w-[min(880px,calc(100vw-2rem))] sm:p-5"
     >
       <div className="flex items-start gap-4">
         <div>

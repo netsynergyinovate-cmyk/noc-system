@@ -597,7 +597,7 @@ export function CustomerEvidencePanel({
                         "flex items-start gap-1.5 rounded-lg border p-2 text-[11px]",
                         f.severity === "warn"
                           ? "border-warning/30 bg-warning/10 text-foreground"
-                          : "border-primary/30 bg-primary/10 text-foreground",
+                          : "border-border bg-muted/30 text-foreground",
                       )}
                     >
                       {f.severity === "warn" ? (
@@ -607,7 +607,7 @@ export function CustomerEvidencePanel({
                         />
                       ) : (
                         <Info
-                          className="size-3.5 shrink-0 mt-0.5 text-primary"
+                          className="size-3.5 shrink-0 mt-0.5 text-muted-foreground"
                           aria-hidden="true"
                         />
                       )}
@@ -640,7 +640,7 @@ export function CustomerEvidencePanel({
                     Pernah down
                   </span>
                   <span className="inline-flex items-center gap-1">
-                    <span className="size-2 rounded-xs border border-primary/40 bg-primary/10" />
+                    <span className="size-2 rounded-xs border border-warning/60 bg-warning/15" />
                     Jam sibuk
                   </span>
                 </div>
@@ -651,7 +651,7 @@ export function CustomerEvidencePanel({
                 aria-label="Grafik batang profil trafik unduh 24 jam dan tanda down dalam WIB"
                 className="rounded-lg border border-border bg-card p-2"
               >
-                <div className="grid grid-cols-24 gap-0.5 h-20 items-end sm:h-24">
+                <div className="grid grid-cols-24 gap-1 h-24 border-b border-border sm:h-28">
                   {evidence.hourly.map((h) => {
                     const info = getHourWindowInfo(h.hour);
                     const pct =
@@ -671,45 +671,50 @@ export function CustomerEvidencePanel({
                         key={h.hour}
                         title={tooltip}
                         className={cn(
-                          "relative flex h-full flex-col items-center justify-end rounded-xs pb-1 transition-colors motion-reduce:transition-none",
+                          "flex h-full min-w-0 flex-col rounded-t-sm transition-colors motion-reduce:transition-none",
                           info.isPeak
-                            ? "bg-primary/10 border-b border-primary"
-                            : "bg-muted/30",
+                            ? "bg-warning/10 shadow-[inset_0_-2px_0_0_var(--warning)]"
+                            : "bg-muted/40",
                         )}
                       >
-                        {h.downSeconds > 0 && (
-                          <span
-                            className="mb-1 size-1.5 rounded-full bg-destructive shrink-0"
-                            aria-label={`Down ${formatDurationCompact(h.downSeconds)}`}
-                          />
-                        )}
-                        <div
-                          style={{ height: `${pct}%` }}
-                          className={cn(
-                            "w-full rounded-t-xs transition-all motion-reduce:transition-none",
-                            pct > 0
-                              ? info.isPeak
-                                ? "bg-success hover:bg-success/90"
-                                : "bg-success/70 hover:bg-success"
-                              : "bg-transparent",
+                        {/* Jalur titik tetap: titik down tidak menggeser/
+                            memotong batang setinggi apa pun. */}
+                        <span className="flex h-3 shrink-0 items-center justify-center">
+                          {h.downSeconds > 0 && (
+                            <span
+                              className="size-1.5 rounded-full bg-destructive"
+                              aria-label={`Down ${formatDurationCompact(h.downSeconds)}`}
+                            />
                           )}
-                        />
+                        </span>
+                        <span className="flex min-h-0 flex-1 items-end">
+                          <span
+                            style={{ height: `${pct}%` }}
+                            className={cn(
+                              "block w-full rounded-t-sm transition-all motion-reduce:transition-none",
+                              pct > 0
+                                ? info.isPeak
+                                  ? "bg-success hover:bg-success/90"
+                                  : "bg-success/60 hover:bg-success"
+                                : "bg-transparent",
+                            )}
+                          />
+                        </span>
                       </div>
                     );
                   })}
                 </div>
 
-                {/* X-axis ticks (WIB) */}
-                <div className="mt-1.5 flex justify-between text-[10px] font-mono text-muted-foreground px-0.5">
-                  <span>00</span>
-                  <span>03</span>
-                  <span>06</span>
-                  <span>09</span>
-                  <span>12</span>
-                  <span>15</span>
-                  <span>18</span>
-                  <span>21</span>
-                  <span>23</span>
+                {/* X-axis ticks (WIB): grid sama persis dengan batang,
+                    label di tengah kolom jamnya, bukan justify-between. */}
+                <div className="mt-1.5 grid grid-cols-24 gap-1 text-[10px] font-mono text-muted-foreground">
+                  {evidence.hourly.map((h) => (
+                    <span key={h.hour} className="min-w-0 text-center">
+                      {h.hour % 3 === 0 || h.hour === 23
+                        ? String(h.hour).padStart(2, "0")
+                        : ""}
+                    </span>
+                  ))}
                 </div>
               </div>
             </div>

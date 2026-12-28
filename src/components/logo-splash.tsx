@@ -46,10 +46,10 @@ export function LogoSplash() {
       <span className="noc-splash-logo block">
         {/* eslint-disable-next-line @next/next/no-img-element -- SVG animasi lokal, optimizer Next tidak dipakai */}
         <img
-          src="/brand/noc-system-splash.svg"
+          src="/brand/noc-system-ori.png"
           alt="NOC SYSTEM"
-          width={530}
-          height={300}
+          width={500}
+          height={281}
           className="h-auto w-[min(78vw,520px)]"
         />
       </span>

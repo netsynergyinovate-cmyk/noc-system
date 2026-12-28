@@ -24,6 +24,7 @@ import {
   Server,
   Crosshair,
   Gauge,
+  HeartPulse,
   Store,
   type LucideIcon,
 } from "lucide-react";
@@ -74,6 +75,7 @@ const navCategories: NavCategory[] = [
       { label: "Router", href: "/app/router", Icon: Router },
       { label: "OLT & Optik", href: "/app/cpe", Icon: Network },
       { label: "Riwayat Redaman", href: "/app/redaman", Icon: Gauge },
+      { label: "SLA & Gangguan", href: "/app/sla", Icon: HeartPulse },
       { label: "Peta Jaringan", href: "/app/peta", Icon: MapPin },
       { label: "GenieACS (TR-069)", href: "/app/genieacs", Icon: Radio },
     ],

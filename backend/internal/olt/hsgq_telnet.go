@@ -223,6 +223,7 @@ func collectHsgq(ctx context.Context, c cliConn) (*cliSnapshot, error) {
 		}
 		if rd, ok := optical[k]; ok && o.IsOnline {
 			o.RxPowerDbm, o.TxPowerDbm = rd.RxDbm, rd.TxDbm
+			o.LaserTempC, o.LaserVoltageV, o.LaserCurrentMa = rd.TempC, rd.VoltageV, rd.CurrentMa
 			if rd.RxDbm != nil && rd.TxDbm != nil {
 				loss := *rd.TxDbm - *rd.RxDbm
 				o.AttenuationDb = &loss // redaman total = daya pancar - daya terima

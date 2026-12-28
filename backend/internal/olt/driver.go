@@ -40,7 +40,13 @@ type OnuStats struct {
 	RxPowerDbm    *float64
 	TxPowerDbm    *float64
 	AttenuationDb *float64
-	IsOnline      bool
+	// LaserTempC/LaserVoltageV/LaserCurrentMa dari "show optical-diag"
+	// HSGQ (suhu °C, tegangan V, arus bias mA laser ONU). Nil bila
+	// driver/OLT tidak melaporkannya — bukan 0.
+	LaserTempC     *float64
+	LaserVoltageV  *float64
+	LaserCurrentMa *float64
+	IsOnline       bool
 	// State: "online", "offline", atau "los" (kabel putus / tidak ada sinyal).
 	// Kosong dibaca dari IsOnline (driver lama).
 	State string

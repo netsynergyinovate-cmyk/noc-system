@@ -13,6 +13,7 @@ import {
 } from "@/components/ui/card";
 import { BillingBadge, HealthBadge } from "@/components/dashboard/status-badge";
 import { CustomerTrafficPanel } from "@/components/dashboard/customer-traffic-panel";
+import { CustomerOpticalHealthPanel } from "@/components/dashboard/optical-health-board";
 import { CustomerEvidencePanel } from "@/components/dashboard/customer-evidence-panel";
 import { CustomerLiveCapturePanel } from "@/components/dashboard/customer-live-capture-panel";
 import { CustomerCpeSummary } from "@/components/dashboard/customer-cpe-summary";
@@ -186,6 +187,7 @@ export default async function CustomerDetailPage({
         }
       />
 
+      <CustomerOpticalHealthPanel customerId={detail.id} />
       <CustomerTrafficPanel customerId={detail.id} />
       <CustomerEvidencePanel
         customerId={detail.id}

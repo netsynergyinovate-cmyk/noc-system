@@ -44,6 +44,12 @@ export const oltOnus = pgTable(
       scale: 2,
       mode: "number",
     }),
+    // Laser ONU dari "show optical-diag" HSGQ (Kesehatan Optik OLT,
+    // migrasi 0064): suhu °C, tegangan V, arus bias mA. Kosong =
+    // belum terbaca, bukan 0.
+    laserTempC: numeric("laser_temp_c", { precision: 5, scale: 1, mode: "number" }),
+    laserVoltageV: numeric("laser_voltage_v", { precision: 4, scale: 2, mode: "number" }),
+    laserCurrentMa: numeric("laser_current_ma", { precision: 6, scale: 1, mode: "number" }),
     status: text("status").$type<OnuStatus>().default("offline").notNull(),
     capturedAt: timestamp("captured_at", { withTimezone: true })
       .defaultNow()

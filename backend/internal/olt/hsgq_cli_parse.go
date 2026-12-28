@@ -130,11 +130,13 @@ func isDevType(s string) bool {
 
 // opticalReading adalah satu baris "show optical-diag <pon>".
 type opticalReading struct {
-	MAC   string
-	RxDbm *float64
-	TxDbm *float64
-	TempC *float64
-	Name  string
+	MAC       string
+	RxDbm     *float64
+	TxDbm     *float64
+	TempC     *float64
+	VoltageV  *float64
+	CurrentMa *float64
+	Name      string
 }
 
 // parseOpticalDiag membaca "show optical-diag <pon>". Rx adalah daya yang
@@ -147,11 +149,13 @@ func parseOpticalDiag(out string) map[[2]int]opticalReading {
 			continue
 		}
 		res[key(atoiOr(m[1], 0), atoiOr(m[2], 0))] = opticalReading{
-			MAC:   normalizeMAC(m[4]),
-			Name:  strings.Join(strings.Fields(m[3]), " "),
-			TempC: dbm(m[5]),
-			TxDbm: dbm(m[8]),
-			RxDbm: dbm(m[9]),
+			MAC:       normalizeMAC(m[4]),
+			Name:      strings.Join(strings.Fields(m[3]), " "),
+			TempC:     dbm(m[5]),
+			VoltageV:  dbm(m[6]),
+			CurrentMa: dbm(m[7]),
+			TxDbm:     dbm(m[8]),
+			RxDbm:     dbm(m[9]),
 		}
 	}
 	return res

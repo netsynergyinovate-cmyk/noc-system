@@ -70,6 +70,19 @@ var schemaSQL = []string{
 	)`,
 	`CREATE INDEX IF NOT EXISTS onu_optical_hourly_bucket_idx
 		ON onu_optical_hourly (bucket_hour)`,
+	// Kesehatan Optik OLT (ACC Revisi B 28 Des 2026): kolom laser
+	// di olt_onus + riwayat; idempoten, migrasi drizzle 0064 sama.
+	`ALTER TABLE olt_onus ADD COLUMN IF NOT EXISTS laser_temp_c numeric(5,1)`,
+	`ALTER TABLE olt_onus ADD COLUMN IF NOT EXISTS laser_voltage_v numeric(4,2)`,
+	`ALTER TABLE olt_onus ADD COLUMN IF NOT EXISTS laser_current_ma numeric(6,1)`,
+	`ALTER TABLE onu_optical_history ADD COLUMN IF NOT EXISTS laser_temp_c numeric(5,1)`,
+	`ALTER TABLE onu_optical_history ADD COLUMN IF NOT EXISTS laser_voltage_v numeric(4,2)`,
+	`ALTER TABLE onu_optical_history ADD COLUMN IF NOT EXISTS laser_current_ma numeric(6,1)`,
+	`ALTER TABLE onu_optical_hourly ADD COLUMN IF NOT EXISTS temp_avg numeric(5,1)`,
+	`ALTER TABLE onu_optical_hourly ADD COLUMN IF NOT EXISTS temp_max numeric(5,1)`,
+	`ALTER TABLE onu_optical_hourly ADD COLUMN IF NOT EXISTS voltage_avg numeric(4,2)`,
+	`ALTER TABLE onu_optical_hourly ADD COLUMN IF NOT EXISTS current_avg numeric(6,1)`,
+	`ALTER TABLE onu_optical_hourly ADD COLUMN IF NOT EXISTS current_max numeric(6,1)`,
 	`CREATE TABLE IF NOT EXISTS onu_optical_daily (
 		onu_id uuid NOT NULL REFERENCES olt_onus(id) ON DELETE CASCADE,
 		bucket_day date NOT NULL,
@@ -113,9 +126,10 @@ func (s *Store) EnsureSchema(ctx context.Context) error {
 // 5 menit berjalan. PK (onu_id, captured_at) + DO NOTHING membuat
 // putaran ganda/restart tidak menggandakan baris.
 const snapshotSQL = `
-INSERT INTO onu_optical_history (onu_id, customer_id, pon_index, rx_power, tx_power, status, captured_at)
+INSERT INTO onu_optical_history (onu_id, customer_id, pon_index, rx_power, tx_power, status, captured_at, laser_temp_c, laser_voltage_v, laser_current_ma)
 SELECT o.id, o.customer_id, o.pon_index, o.rx_power, o.tx_power, o.status,
-       date_bin('5 minutes', $1::timestamptz, timestamptz 'epoch')
+       date_bin('5 minutes', $1::timestamptz, timestamptz 'epoch'),
+       o.laser_temp_c, o.laser_voltage_v, o.laser_current_ma
 FROM olt_onus o
 WHERE o.rx_power IS NOT NULL
   AND o.captured_at > $1::timestamptz - $2::interval
@@ -125,12 +139,15 @@ ON CONFLICT (onu_id, captured_at) DO NOTHING`
 // terakhir cukup: mentah hanya 7 hari dan putaran jalan tiap 5 menit,
 // jadi jam yang terlewat karena backend mati sebentar tetap terisi).
 const rollupHourlySQL = `
-INSERT INTO onu_optical_hourly (onu_id, bucket_hour, customer_id, pon_index, rx_avg, rx_min, rx_max, tx_avg, samples)
+INSERT INTO onu_optical_hourly (onu_id, bucket_hour, customer_id, pon_index, rx_avg, rx_min, rx_max, tx_avg, samples, temp_avg, temp_max, voltage_avg, current_avg, current_max)
 SELECT onu_id, date_trunc('hour', captured_at),
        (array_agg(customer_id ORDER BY captured_at DESC))[1],
        (array_agg(pon_index ORDER BY captured_at DESC))[1],
        round(avg(rx_power), 2), min(rx_power), max(rx_power),
-       round(avg(tx_power), 2), count(*)
+       round(avg(tx_power), 2), count(*),
+       round(avg(laser_temp_c), 1), max(laser_temp_c),
+       round(avg(laser_voltage_v), 2),
+       round(avg(laser_current_ma), 1), max(laser_current_ma)
 FROM onu_optical_history
 WHERE captured_at >= date_trunc('hour', $1::timestamptz) - interval '2 days'
   AND captured_at < date_trunc('hour', $1::timestamptz)
@@ -138,7 +155,10 @@ GROUP BY onu_id, date_trunc('hour', captured_at)
 ON CONFLICT (onu_id, bucket_hour) DO UPDATE SET
   customer_id = EXCLUDED.customer_id, pon_index = EXCLUDED.pon_index,
   rx_avg = EXCLUDED.rx_avg, rx_min = EXCLUDED.rx_min, rx_max = EXCLUDED.rx_max,
-  tx_avg = EXCLUDED.tx_avg, samples = EXCLUDED.samples`
+  tx_avg = EXCLUDED.tx_avg, samples = EXCLUDED.samples,
+  temp_avg = EXCLUDED.temp_avg, temp_max = EXCLUDED.temp_max,
+  voltage_avg = EXCLUDED.voltage_avg,
+  current_avg = EXCLUDED.current_avg, current_max = EXCLUDED.current_max`
 
 // rollupDailySQL mengagregat hari yang sudah selesai dari rollup jam
 // (zona Asia/Jakarta, sama dengan hari operasional pengguna).

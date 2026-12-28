@@ -24,6 +24,7 @@ import {
   Server,
   Crosshair,
   Gauge,
+  Thermometer,
   HeartPulse,
   Store,
   type LucideIcon,
@@ -74,6 +75,7 @@ const navCategories: NavCategory[] = [
     items: [
       { label: "Router", href: "/app/router", Icon: Router },
       { label: "OLT & Optik", href: "/app/cpe", Icon: Network },
+      { label: "Kesehatan Optik", href: "/app/optik", Icon: Thermometer },
       { label: "Riwayat Redaman", href: "/app/redaman", Icon: Gauge },
       { label: "SLA & Gangguan", href: "/app/sla", Icon: HeartPulse },
       { label: "Peta Jaringan", href: "/app/peta", Icon: MapPin },

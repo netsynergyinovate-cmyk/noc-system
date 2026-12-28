@@ -91,7 +91,8 @@ func TestParseOpticalDiagHandlesMojibakeAndNoReading(t *testing.T) {
 		t.Fatalf("len=%d %+v", len(d), d)
 	}
 	a := d[key(1, 1)]
-	if a.Name != "1396-BUDI SANTOSO" || a.RxDbm == nil || *a.RxDbm != -15.9688 || a.TxDbm == nil || *a.TxDbm != 1.9645 || a.TempC == nil || *a.TempC != 49 {
+	if a.Name != "1396-BUDI SANTOSO" || a.RxDbm == nil || *a.RxDbm != -15.9688 || a.TxDbm == nil || *a.TxDbm != 1.9645 || a.TempC == nil || *a.TempC != 49 ||
+		a.VoltageV == nil || *a.VoltageV != 3.29 || a.CurrentMa == nil || *a.CurrentMa != 11 {
 		t.Errorf("1/1: %+v", a)
 	}
 	if b := d[key(1, 19)]; b.RxDbm == nil || *b.RxDbm != -29.2082 {

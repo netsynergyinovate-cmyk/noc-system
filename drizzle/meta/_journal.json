@@ -442,6 +442,13 @@
       "when": 1798396224530,
       "tag": "0062_onu_optical_history",
       "breakpoints": true
+    },
+    {
+      "idx": 63,
+      "version": "7",
+      "when": 1798451329555,
+      "tag": "0064_onu_optical_health",
+      "breakpoints": true
     }
   ]
 }

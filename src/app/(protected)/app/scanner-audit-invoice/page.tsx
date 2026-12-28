@@ -87,7 +87,8 @@ type Audit = {
   fileSize?: number;
 };
 type Expense = { id: number; month: string; category: string; name: string; amount: number; recurring: boolean; note: string; active: boolean; source: string };
-type ExpenseSummary = { month: string; items: Expense[]; autoItems: Expense[]; pajak: number; bhp: number; uso: number; alat: number; lainnya: number; total: number; extraDeduct: number; netFixed: number; gross: number; netMitra: number; marginFixed: number };
+type KasirSync = { month: string; source: string; syncedAt: string; kasirGross: number; kasirCount: number; kasirCollected: number; kasirUncollected: number; scannerGross: number; overlapGross: number; addedGross: number; addedCount: number; addedCollected: number; totalGrossAfter: number; totalCollectedAfter: number; kasirPajak: number; kasirBhpUso: number; kasirExpenseTotal: number; kasirAlat: number; kasirLainnya: number; diffGross: number };
+type ExpenseSummary = { month: string; items: Expense[]; autoItems: Expense[]; pajak: number; bhp: number; uso: number; alat: number; lainnya: number; total: number; extraDeduct: number; netFixed: number; gross: number; netMitra: number; marginFixed: number; kasir?: KasirSync };
 const EXP_CATS: { key: string; label: string; cls: string }[] = [
   { key: "pajak", label: "Pajak", cls: "bg-warning" },
   { key: "bhp", label: "BHP", cls: "bg-primary" },
@@ -340,6 +341,16 @@ export default function ScannerAuditInvoicePage() {
     }
   }
 
+  async function syncKasir() {
+    setExpBusy(true);
+    try {
+      const sum = await expenseMutate("POST", `/api/v1/scanner/kasir-sync?month=${month}`);
+      if (sum) setExp(sum as ExpenseSummary);
+      setMsg({ text: "Data Kasir sudah ditambahkan ke Pendapatan + Pengeluaran, anti-dobel.", ok: true });
+    } catch (e) {
+      setMsg({ text: e instanceof Error ? e.message : "Gagal menyamakan Kasir", ok: false });
+    } finally { setExpBusy(false); }
+  }
   async function importPdf(file: File, note: string) {
     const failLocal = (text: string) => {
       setJob({ stage: "gagal", percent: 0, rowsRead: 0, fileName: file.name, fileSize: file.size, message: text, error: text });
@@ -933,6 +944,18 @@ export default function ScannerAuditInvoicePage() {
       {tab === 4 && (
         <div key="tab-pendapatan" className="flex min-h-0 flex-1 flex-col gap-3 animate-in fade-in-50 duration-200 motion-reduce:animate-none">
           {emptyNote}
+          {exp?.kasir && (
+            <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border bg-card p-3 text-sm shadow-xs">
+              <Badge className="shrink-0">Sumber Kasir</Badge>
+              <span className="tabular-nums">Kasir kotor <b>{rp(exp.kasir.kasirGross)}</b> ({exp.kasir.kasirCount} invoice) · terkumpul {rp(exp.kasir.kasirCollected)} · belum {rp(exp.kasir.kasirUncollected)}</span>
+              <span className="tabular-nums text-success">Ditambahkan ke Pendapatan <b>+{rp(exp.kasir.addedGross)}</b> ({exp.kasir.addedCount} invoice di luar Scanner, yang sudah sama {rp(exp.kasir.overlapGross)} tidak dobel)</span>
+              <span className="tabular-nums font-bold">Kotor sesudah ditambah {rp(exp.kasir.totalGrossAfter)} · terkumpul {rp(exp.kasir.totalCollectedAfter)}</span>
+              <span className="tabular-nums text-destructive">Pengeluaran Kasir ditambah −{rp(exp.kasir.kasirExpenseTotal)} (PPN {rp(exp.kasir.kasirPajak)} + BHP/USO {rp(exp.kasir.kasirBhpUso)}; alat/lainnya di Kasir belum ada Rp0)</span>
+              <span className="text-xs text-muted-foreground">{exp.kasir.source} · {new Date(exp.kasir.syncedAt).toLocaleString("id-ID")}</span>
+              <Button type="button" size="sm" disabled={expBusy} onClick={syncKasir}>Samakan Kasir sekarang</Button>
+            </div>
+          )}
+
           <div className="grid shrink-0 grid-cols-2 gap-2 sm:gap-3 lg:grid-cols-4">
             <StatCard label="Bersih tetap" value={rp(netFixed)} sub={`sesudah pengeluaran · kotor ${rpShort(a.gross)}`} icon={TrendingUp} tone="success" onClick={() => showPopup("Laba bersih Mitra", `Kotor ${rp(a.gross)}\n− PPN ${rp(a.ppn)}\n− BHP/USO ${rp(a.bhpUso)}\n− Bagian pusat & potongan lain ${rp(pusatLain)}\n= Bersih ${rp(a.netMitra)}`)} />
             <StatCard label="Margin bersih tetap" value={pct1(marginFixed)} sub="bersih tetap ÷ kotor" icon={Target} tone="neutral" onClick={() => showPopup("Margin laba bersih", `${rp(a.netMitra)} ÷ ${rp(a.gross)} = ${pct1(margin)}`)} />
@@ -1082,6 +1105,18 @@ export default function ScannerAuditInvoicePage() {
 
       {tab === 5 && (
         <div key="tab-pengeluaran" className="flex min-h-0 flex-1 flex-col gap-3 animate-in fade-in-50 duration-200 motion-reduce:animate-none">
+          {exp?.kasir && (
+            <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border bg-card p-3 text-sm shadow-xs">
+              <Badge className="shrink-0">Sumber Kasir</Badge>
+              <span className="tabular-nums">Kasir kotor <b>{rp(exp.kasir.kasirGross)}</b> ({exp.kasir.kasirCount} invoice) · terkumpul {rp(exp.kasir.kasirCollected)} · belum {rp(exp.kasir.kasirUncollected)}</span>
+              <span className="tabular-nums text-success">Ditambahkan ke Pendapatan <b>+{rp(exp.kasir.addedGross)}</b> ({exp.kasir.addedCount} invoice di luar Scanner, yang sudah sama {rp(exp.kasir.overlapGross)} tidak dobel)</span>
+              <span className="tabular-nums font-bold">Kotor sesudah ditambah {rp(exp.kasir.totalGrossAfter)} · terkumpul {rp(exp.kasir.totalCollectedAfter)}</span>
+              <span className="tabular-nums text-destructive">Pengeluaran Kasir ditambah −{rp(exp.kasir.kasirExpenseTotal)} (PPN {rp(exp.kasir.kasirPajak)} + BHP/USO {rp(exp.kasir.kasirBhpUso)}; alat/lainnya di Kasir belum ada Rp0)</span>
+              <span className="text-xs text-muted-foreground">{exp.kasir.source} · {new Date(exp.kasir.syncedAt).toLocaleString("id-ID")}</span>
+              <Button type="button" size="sm" disabled={expBusy} onClick={syncKasir}>Samakan Kasir sekarang</Button>
+            </div>
+          )}
+
           <div className="grid shrink-0 grid-cols-2 gap-2 sm:gap-3 lg:grid-cols-4">
             <StatCard label="Total potongan" value={rp(expTotal)} sub="pajak+BHP+USO+alat+lainnya" icon={Scale} tone="warning" />
             <StatCard label="Alat" value={rp(exp?.alat ?? 0)} sub="input manual" icon={Wrench} tone="danger" />
@@ -1126,12 +1161,12 @@ export default function ScannerAuditInvoicePage() {
                   {expForm.id > 0 && <Button type="button" variant="outline" onClick={() => setExpForm({ id: 0, category: "alat", name: "", amount: "", recurring: true, note: "" })}>Batal</Button>}
                 </div>
               </div>
-              <ChartCard className="flex-1" title="Pengeluaran manual tersimpan" info="Daftar pengeluaran input pengguna yang berlaku bulan ini, tersimpan di database. Berulang berlaku tiap bulan sejak bulan mulai; sekali hanya bulan itu." onInfo={showPopup}>
+              <ChartCard className="flex-1" title="Pengeluaran tersimpan (manual + Kasir)" info="Daftar pengeluaran input pengguna yang berlaku bulan ini, tersimpan di database. Berulang berlaku tiap bulan sejak bulan mulai; sekali hanya bulan itu." onInfo={showPopup}>
                 <div className="min-h-0 flex-1 overflow-auto">
                   {(exp?.items || []).map((e) => (
                     <div key={e.id} className="flex items-center gap-2 border-b py-2 text-sm last:border-0">
                       <Badge className="shrink-0">{catLabel(e.category)}</Badge>
-                      <span className="min-w-0 flex-1"><b className="block truncate">{e.name}</b><span className="text-xs text-muted-foreground">manual · {e.recurring ? "berulang" : "sekali"} · sejak {e.month}{e.note ? ` · ${e.note}` : ""}</span></span>
+                      <span className="min-w-0 flex-1"><b className="block truncate">{e.name}</b><span className="text-xs text-muted-foreground">{e.source === "kasir" ? "sumber Kasir" : "manual"} · {e.recurring ? "berulang" : "sekali"} · sejak {e.month}{e.note ? ` · ${e.note}` : ""}</span></span>
                       <b className="shrink-0 tabular-nums">{rp(e.amount)}</b>
                       <button type="button" aria-label={`Edit ${e.name}`} onClick={() => setExpForm({ id: e.id, category: e.category, name: e.name, amount: String(e.amount), recurring: e.recurring, note: e.note })} className="rounded-full p-1.5 text-muted-foreground hover:bg-muted"><Pencil className="size-4" aria-hidden /></button>
                       <button type="button" aria-label={`Hapus ${e.name}`} onClick={() => deleteExpense(e)} className="rounded-full p-1.5 text-destructive hover:bg-muted"><Trash2 className="size-4" aria-hidden /></button>

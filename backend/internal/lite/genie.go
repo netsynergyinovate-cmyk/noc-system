@@ -288,7 +288,8 @@ func hostEmoji(name string) string {
 		strings.Contains(n, "samsung"), strings.Contains(n, "xiaomi"),
 		strings.Contains(n, "oppo"), strings.Contains(n, "vivo"),
 		strings.Contains(n, "realme"), strings.Contains(n, "infinix"),
-		strings.Contains(n, "phone"), strings.Contains(n, "hp-"), strings.Contains(n, "redmi"):
+		strings.Contains(n, "phone"), strings.Contains(n, "hp-"), strings.Contains(n, "redmi"),
+		strings.Contains(n, "poco"), strings.Contains(n, "galaxy"):
 		return "📱"
 	case strings.Contains(n, "laptop"), strings.Contains(n, "notebook"),
 		strings.Contains(n, "macbook"), strings.Contains(n, "desktop"),

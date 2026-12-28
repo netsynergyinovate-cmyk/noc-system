@@ -20,6 +20,10 @@ import (
 
 type bsonDoc []bsonElem
 
+// bsonArray ter-encode sebagai array BSON (0x04), bukan dokumen (0x03);
+// server menolak pipeline aggregate yang berbentuk dokumen.
+type bsonArray []bsonDoc
+
 type bsonElem struct {
 	key string
 	val any // string | int32 | int64 | float64 | bool | nil | bsonDoc | time.Time
@@ -47,6 +51,14 @@ func encodeBSON(doc bsonDoc) []byte {
 			body.WriteByte(0x03)
 			writeCString(&body, e.key)
 			body.Write(encodeBSON(v))
+		case bsonArray:
+			body.WriteByte(0x04)
+			writeCString(&body, e.key)
+			arr := make(bsonDoc, len(v))
+			for i, elem := range v {
+				arr[i] = bsonElem{key: fmt.Sprint(i), val: elem}
+			}
+			body.Write(encodeBSON(arr))
 		case bool:
 			body.WriteByte(0x08)
 			writeCString(&body, e.key)
@@ -269,14 +281,12 @@ func readGenieACSMongo(ctx context.Context, addr string) (*GenieACS, error) {
 	}
 	resp, err := mongoCommand(conn, 2, bsonDoc{
 		{"aggregate", "devices"},
-		{"pipeline", bsonDoc{
-			{"0", bsonDoc{
-				{"$group", bsonDoc{
-					{"_id", nil},
-					{"n", bsonDoc{{"$sum", int32(1)}}},
-					{"last", bsonDoc{{"$max", "$_lastInform"}}},
-				}},
-			}},
+		{"pipeline", bsonArray{
+			{{"$group", bsonDoc{
+				{"_id", nil},
+				{"n", bsonDoc{{"$sum", int32(1)}}},
+				{"last", bsonDoc{{"$max", "$_lastInform"}}},
+			}}},
 		}},
 		{"cursor", bsonDoc{}},
 		{"$db", "genieacs"},
@@ -285,7 +295,7 @@ func readGenieACSMongo(ctx context.Context, addr string) (*GenieACS, error) {
 		return nil, fmt.Errorf("aggregate devices Mongo: %w", err)
 	}
 	if ok, _ := bsonNumber(resp["ok"]); ok != 1 {
-		return nil, errors.New("aggregate devices Mongo ditolak server")
+		return nil, fmt.Errorf("aggregate devices Mongo ditolak server: %v", resp["errmsg"])
 	}
 	g := &GenieACS{Source: "Mongo standby BACKUP"}
 	cursor, _ := resp["cursor"].(map[string]any)

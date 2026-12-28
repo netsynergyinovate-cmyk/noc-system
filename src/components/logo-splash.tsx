@@ -6,7 +6,8 @@ import { useEffect, useState } from "react";
 // aplikasi per sesi browser, lalu fade out ke aplikasi. Tidak muncul
 // lagi saat pindah halaman (sessionStorage), bisa dilewati dengan klik,
 // dan prefers-reduced-motion langsung melewatinya. Aset motion
-// per-vektor (animated SVG ringan) terpasang di sini.
+// per-vektor dari crop ACC asli menyusul (motion-v2); splash ini
+// memakai logo statis crop ACC persis, bukan rekonstruksi vektor.
 export function LogoSplash() {
   const [phase, setPhase] = useState<"hidden" | "show" | "fade">("hidden");
 
@@ -38,18 +39,18 @@ export function LogoSplash() {
       type="button"
       aria-label="Lewati pembuka NOC SYSTEM"
       onClick={() => setPhase("hidden")}
-      className={`fixed inset-0 z-[100] flex cursor-pointer items-center justify-center bg-[#0a1210] transition-opacity duration-500 ${
+      className={`fixed inset-0 z-[100] flex cursor-pointer items-center justify-center bg-[#12181b] transition-opacity duration-500 ${
         phase === "fade" ? "pointer-events-none opacity-0" : "opacity-100"
       }`}
     >
       <span className="noc-splash-logo block">
         {/* eslint-disable-next-line @next/next/no-img-element -- SVG animasi lokal, optimizer Next tidak dipakai */}
         <img
-          src="/brand/noc-system-splash.svg"
+          src="/brand/noc-system-ori.png"
           alt="NOC SYSTEM"
-          width={1200}
-          height={700}
-          className="h-auto w-[min(84vw,640px)]"
+          width={500}
+          height={281}
+          className="h-auto w-[min(78vw,520px)]"
         />
       </span>
       <style>{`

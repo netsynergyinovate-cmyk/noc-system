@@ -1,0 +1,305 @@
+<!doctype html>
+<html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BACKUP Lite — NOC NET.SI</title>
+<style>
+*{box-sizing:border-box;margin:0;font-family:Inter,system-ui,-apple-system,Arial,sans-serif}
+body{background:#0a0a0a;color:#f5f5f5}
+.app{display:flex;height:100vh;overflow:hidden}
+.side{width:196px;flex:none;background:#101010;border-right:1px solid #262626;padding:14px 12px;overflow:auto}
+.logo{font-weight:800;font-size:18px;margin:2px 8px 4px}.logo span{color:#f06a4d}
+.sub{color:#737373;font-size:11px;margin:0 8px 14px;line-height:1.5}
+.nav a{display:block;color:#a3a3a3;text-decoration:none;padding:8px 10px;border-radius:10px;font-size:13px;margin:2px 0}
+.nav a.on{background:#3b211c;color:#f06a4d;font-weight:700}
+.side .note{margin:14px 8px 0;font-size:11px;color:#737373;line-height:1.6;border-top:1px solid #262626;padding-top:10px}
+.main{flex:1;min-width:0;padding:10px 16px;display:flex;flex-direction:column;overflow:hidden}
+.head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin-bottom:7px}
+h1{font-size:20px;letter-spacing:.02em}.desc{color:#a3a3a3;font-size:11.5px;margin-top:2px;line-height:1.45}
+.badges{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.badge{border:1px solid #f59e0b;color:#f59e0b;border-radius:999px;padding:4px 10px;font-size:11px;font-weight:700;white-space:nowrap}
+.badge.standby{background:#2a1e08}
+.kpi{display:grid;grid-template-columns:repeat(4,1fr);gap:9px;margin-bottom:8px}
+.card{background:#111;border:1px solid #262626;border-radius:15px;padding:8px 11px;min-width:0}
+.k{color:#a3a3a3;font-size:10.5px;text-transform:uppercase;letter-spacing:.06em}
+.v{font-size:20px;font-weight:800;margin:3px 0 1px}.v small{font-size:12px;color:#a3a3a3}
+.s{color:#737373;font-size:10.5px;line-height:1.45}
+.g{color:#22c55e}.a{color:#f59e0b}.r{color:#ef4444}.o{color:#f06a4d}
+.cols{display:grid;grid-template-columns:1.5fr 1fr;gap:9px;flex:1;min-height:0}
+.stack{display:flex;flex-direction:column;gap:7px;min-height:0}
+.grow{flex:1;min-height:0;display:flex;flex-direction:column}
+.card h2{font-size:13.5px;margin-bottom:2px}.hint{color:#737373;font-size:10.5px;margin-bottom:5px;line-height:1.45}
+.scroll{overflow:auto;min-height:0}
+table{width:100%;border-collapse:collapse;font-size:11.5px}
+th{color:#737373;text-align:left;font-weight:600;padding:4px 6px;border-bottom:1px solid #262626;white-space:nowrap}
+td{padding:3px 6px;border-bottom:1px solid #1c1c1c;vertical-align:top;line-height:1.4}
+.pill{border-radius:999px;padding:2px 8px;font-size:10.5px;font-weight:700;white-space:nowrap}
+.pg{background:#12291a;color:#22c55e}.pa{background:#2a1e08;color:#f59e0b}.pr{background:#2b1212;color:#ef4444}.pn{background:#1c1c1c;color:#a3a3a3}
+.rxbar{height:5px;border-radius:999px;background:#262626;overflow:hidden;min-width:64px;margin-top:4px}
+.rxbar i{display:block;height:100%}
+.tbar{height:7px;border-radius:999px;background:#262626;overflow:hidden;min-width:56px;margin-top:3px}
+.tbar i{display:block;height:100%}
+.rows{display:flex;flex-direction:column;gap:4px;font-size:11.5px}
+.row{display:flex;justify-content:space-between;gap:10px;border-bottom:1px solid #1c1c1c;padding-bottom:4px;line-height:1.4}
+.row:last-child{border-bottom:0;padding-bottom:0}
+.row b{white-space:nowrap;text-align:right}
+.chips{display:flex;flex-wrap:wrap;gap:5px;margin:3px 0 6px}
+.chip{border-radius:999px;padding:3px 8px;font-size:10.5px;font-weight:600}
+.chip.on{background:#12291a;color:#22c55e;border:1px solid #1e4630}
+.chip.off{background:#161616;color:#737373;border:1px dashed #333}
+.modlabel{font-size:10.5px;color:#a3a3a3;text-transform:uppercase;letter-spacing:.06em;margin-top:2px}
+.keybox{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.keybox input{background:#0a0a0a;border:1px solid #333;border-radius:10px;color:#f5f5f5;padding:8px 10px;font-size:13px;min-width:220px}
+.keybox button{background:#3b211c;border:1px solid #f06a4d;color:#f06a4d;border-radius:10px;padding:8px 14px;font-size:13px;font-weight:700;cursor:pointer}
+.hidden{display:none}
+#isi{display:contents}
+#isi.hidden{display:none}
+@media(max-width:640px){
+ .app{height:auto;overflow:visible}.side{display:none}
+ .main{padding:12px;overflow:visible}
+ .head{flex-direction:column}.badges{justify-content:flex-start}
+ .kpi{grid-template-columns:1fr 1fr;gap:8px}
+ .cols{grid-template-columns:1fr}
+ .v{font-size:19px}h1{font-size:17px}
+ .grow{flex:none}.scroll{overflow:visible}
+ td,th{padding:5px 4px}
+}
+</style></head><body>
+<div class="app">
+<aside class="side">
+ <div class="logo">NET<span>.SI</span> NOC</div>
+ <div class="sub">BACKUP SERVER · standby 🟠<br>ORI utama melayani</div>
+ <nav class="nav"><a class="on">BACKUP Lite</a></nav>
+ <div class="note">Satu halaman operasional.<br>Hanya modul yang dipakai sekarang yang dipasang, supaya disk BACKUP kecil.<br><br>Tidak ikut Lite: aplikasi full selengkap ORI tetap di ORI saja.</div>
+</aside>
+<main class="main">
+ <div class="head">
+  <div><h1>BACKUP LITE</h1>
+  <div class="desc">Yang sering dicek bot operator, bot pelanggan &amp; payment — selain itu tidak jalan di BACKUP.<br>
+  <span id="sumber">Memuat…</span></div></div>
+  <div class="badges"><span class="badge standby">🟠 BACKUP STANDBY</span><span class="badge" id="badge-sumber">—</span></div>
+ </div>
+
+ <section class="card hidden" id="keycard" style="margin-bottom:8px">
+  <h2>🔑 API key Lite</h2>
+  <div class="hint" id="keyhint">Masukkan API key sekali; disimpan hanya di tab ini (sessionStorage), tidak dikirim ke mana pun selain API Lite ini.</div>
+  <div class="keybox">
+   <input type="password" id="keyinput" autocomplete="off" placeholder="X-API-Key">
+   <button id="keybtn" type="button">Buka data</button>
+  </div>
+ </section>
+
+ <div id="isi" class="hidden">
+ <div class="kpi">
+  <div class="card"><div class="k">🟢 Server aktif</div><div class="v" id="kpi-server">—</div><div class="s" id="kpi-server-s">—</div></div>
+  <div class="card"><div class="k">👥 Pelanggan</div><div class="v" id="kpi-pelanggan">—</div><div class="s" id="kpi-pelanggan-s">—</div></div>
+  <div class="card"><div class="k">📡 GenieACS</div><div class="v" id="kpi-genie">—</div><div class="s" id="kpi-genie-s">—</div></div>
+  <div class="card"><div class="k">💾 Disk BACKUP</div><div class="v" id="kpi-disk">—</div><div class="s" id="kpi-disk-s">—</div></div>
+ </div>
+
+ <div class="cols">
+  <div class="stack">
+   <section class="card grow" data-module="redaman">
+    <h2>📶 Redaman terlemah</h2><div class="hint" id="redaman-hint">—</div>
+    <div class="scroll"><table>
+     <thead><tr><th>Pelanggan</th><th>Jalur</th><th>Rx</th><th>Keadaan</th></tr></thead>
+     <tbody id="redaman-body"></tbody>
+    </table></div>
+   </section>
+
+   <section class="card" data-module="genieacs">
+    <h2>📡 Perangkat terhubung / GenieACS · PPPoE</h2>
+    <div class="hint">Inform normal tetap ke ORI, tidak mengganggu internet pelanggan · BACKUP standby benar</div>
+    <div class="rows" id="perangkat-rows"></div>
+   </section>
+
+   <section class="card" data-module="trafik">
+    <h2>📈 Trafik</h2><div class="hint" id="trafik-hint">—</div>
+    <table>
+     <thead><tr><th>PON</th><th>Unduh Mbps</th><th></th><th>Unggah Mbps</th><th></th></tr></thead>
+     <tbody id="trafik-body"></tbody>
+    </table>
+   </section>
+  </div>
+
+  <div class="stack">
+   <section class="card grow" data-module="tagihan">
+    <h2>🧾 Tagihan / Isolir / Unisolir</h2><div class="hint" id="tagihan-hint">—</div>
+    <div class="scroll"><table>
+     <thead><tr><th>Pelanggan</th><th>Tagihan</th><th>Status</th></tr></thead>
+     <tbody id="tagihan-body"></tbody>
+    </table></div>
+   </section>
+
+   <section class="card" data-module="payment">
+    <h2>💳 Payment · bukti lunas</h2><div class="hint">Trigger VPS selalu on, tidak antre ke ORI · Lite hanya membaca status</div>
+    <div class="rows" id="payment-rows"></div>
+   </section>
+
+   <section class="card" data-module="notifikasi">
+    <h2>🔔 Catatan sumber data</h2>
+    <div class="hint">Bagian yang tidak terbaca ditampilkan apa adanya, tidak diganti angka karangan.</div>
+    <div class="rows" id="notes-rows"></div>
+   </section>
+
+   <section class="card" data-module="modul">
+    <h2>🧩 Modul</h2>
+    <div class="hint">Hanya yang dipakai sekarang dipasang. Fitur baru ditambah satu-satu sebagai modul terpisah supaya disk tidak boros.</div>
+    <div class="modlabel">✅ Aktif sekarang</div>
+    <div class="chips" id="modul-aktif"></div>
+    <div class="modlabel">🧊 Belum dipasang · tidak makan disk · tambah nanti satu-satu</div>
+    <div class="chips" id="modul-belum"></div>
+   </section>
+  </div>
+ </div>
+ </div>
+</main></div>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const num = (v, d=0) => v == null ? "—" : Number(v).toLocaleString("id-ID",{minimumFractionDigits:d,maximumFractionDigits:d});
+const rp = v => v == null ? "—" : "Rp" + Math.round(Number(v)).toLocaleString("id-ID");
+const jam = t => t ? new Date(t).toLocaleString("id-ID",{day:"2-digit",month:"short",hour:"2-digit",minute:"2-digit",second:"2-digit"}) + " WIB" : "—";
+const gb = b => b == null ? "—" : num(b/1e9,1) + " GB";
+const row = (k,v,cls="") => `<div class="row"><span>${esc(k)}</span><b class="${cls}">${esc(v)}</b></div>`;
+
+function render(d) {
+  const src = d.source || {};
+  $("badge-sumber").textContent = src.label || "—";
+  $("sumber").textContent = "Data dari " + (src.dataSource || "—") +
+    (src.dataAt ? " · data terbaru " + jam(src.dataAt) : "") +
+    " · dimuat " + jam(d.generatedAt);
+
+  const oriSehat = src.oriHealthy === true;
+  $("kpi-server").textContent = oriSehat ? "ORI" : "BACKUP";
+  $("kpi-server").className = "v " + (oriSehat ? "g" : "a");
+  $("kpi-server-s").textContent = src.oriHealthy == null
+    ? "Probe ORI mati · BACKUP standby"
+    : oriSehat ? "ORI sehat utama · BACKUP standby siap ambil alih"
+    : "ORI tidak sehat · BACKUP standby, periksa ORI";
+
+  const c = d.customers;
+  $("kpi-pelanggan").innerHTML = c ? `${num(c.total)} <small>online ${num(c.online)} · offline ${num(c.offline)}</small>` : "—";
+  $("kpi-pelanggan-s").textContent = c
+    ? `Lunas ${num(c.lunas)} · isolir billing ${num(c.isolir)} · isolir-router ${num(c.isolirRouter)} · nama tampil, bukan ID`
+    : "Tidak terbaca";
+
+  const g = d.genieacs;
+  $("kpi-genie").innerHTML = g && g.deviceCount != null
+    ? `${num(g.deviceCount)} <small>device</small>` : `— <small>standby</small>`;
+  $("kpi-genie-s").textContent = g
+    ? (g.deviceCount != null ? "Sumber " + g.source : "Standby di " + g.source + " · inform normal tetap ORI")
+    : "Tidak terbaca";
+
+  const dk = d.disk;
+  $("kpi-disk").textContent = dk ? num(dk.usedPercent,0) + "%" : "—";
+  $("kpi-disk").className = "v " + (dk && dk.usedPercent >= 90 ? "r" : dk && dk.usedPercent >= 80 ? "a" : "g");
+  $("kpi-disk-s").textContent = dk
+    ? `Bebas ${gb(dk.freeBytes)} dari ${gb(dk.totalBytes)} · terpakai ${gb(dk.usedBytes)} · ${dk.path}`
+    : "Tidak terbaca";
+
+  const onu = d.onu;
+  $("redaman-hint").textContent = onu
+    ? `OLT via BACKUP sinkron ${jam(onu.capturedAt)} · ONU ${num(onu.online)} online / ${num(onu.offline)} offline` +
+      (onu.los ? ` / ${num(onu.los)} LOS` : "") + " · pelanggan Terminate disaring"
+    : "Redaman tidak terbaca";
+  $("redaman-body").innerHTML = (d.weakest || []).map(w => {
+    const lemah = w.rxDbm <= -26;
+    const lebar = Math.max(4, Math.min(100, (w.rxDbm + 32) / 14 * 100));
+    return `<tr><td><b>${esc(w.name)}</b></td><td>PON${num(w.pon)}/ONU${num(w.onu)}</td>` +
+      `<td>${num(w.rxDbm,2)} dBm<div class="rxbar"><i style="width:${lebar}%;background:${lemah ? "#f59e0b" : "#22c55e"}"></i></div></td>` +
+      `<td><span class="pill ${lemah ? "pa" : "pg"}">${lemah ? "Lemah · online" : "Online"}</span></td></tr>`;
+  }).join("") || `<tr><td colspan="4">Tidak ada data redaman terbaca.</td></tr>`;
+
+  $("perangkat-rows").innerHTML =
+    (c ? row(`PPPoE terisi ${num(c.pppoeFilled)}/${num(c.total)} · online ${num(c.online)} (isolir-router online ${num(c.onlineIsolirRouter)})`,
+             "offline " + num(c.offline)) : row("PPPoE", "tidak terbaca", "a")) +
+    (g ? row(g.deviceCount != null ? `GenieACS ${num(g.deviceCount)} device · ${g.source}`
+                                   : `GenieACS standby · ${g.source}`,
+             g.deviceCount != null ? "terbaca" : "standby", g.deviceCount != null ? "g" : "a")
+       : row("GenieACS", "tidak terbaca", "a")) +
+    (onu ? row(`ONU total ${num(onu.total)} · captured ${jam(onu.capturedAt)}`,
+               `${num(onu.online)} online`) : row("ONU", "tidak terbaca", "a"));
+
+  const t = d.traffic;
+  $("trafik-hint").innerHTML = t && t.router
+    ? `Router ${jam(t.router.sampledAt)} unduh <b class="g">${num(t.router.rxMbps,2)}</b> / unggah <b class="a">${num(t.router.txMbps,2)} Mbps</b> · per PON sampel terakhir`
+    : "Trafik router tidak terbaca";
+  const pon = (t && t.perPon) || [];
+  const maxDown = Math.max(1, ...pon.map(p => p.downloadMbps));
+  const maxUp = Math.max(1, ...pon.map(p => p.uploadMbps));
+  $("trafik-body").innerHTML = pon.map(p =>
+    `<tr><td><b>PON${num(p.pon)}</b></td><td>${num(p.downloadMbps,2)}</td>` +
+    `<td><div class="tbar"><i style="width:${p.downloadMbps/maxDown*100}%;background:#22c55e"></i></div></td>` +
+    `<td>${num(p.uploadMbps,2)}</td>` +
+    `<td><div class="tbar"><i style="width:${p.uploadMbps/maxUp*100}%;background:#f59e0b"></i></div></td></tr>`
+  ).join("") || `<tr><td colspan="5">Tidak ada sampel trafik PON terbaca.</td></tr>`;
+
+  const b = d.billing;
+  $("tagihan-hint").innerHTML = b
+    ? `Unpaid ${num(b.unpaidCount)} invoice · sisa <b>${rp(b.unpaidTotal)}</b> · RunsNet sync ${jam(b.syncedAt)} · scroll di dalam card`
+    : "Tagihan tidak terbaca";
+  $("tagihan-body").innerHTML = ((b && b.top) || []).map(i =>
+    `<tr><td><b>${esc(i.name)}</b></td><td>${rp(i.amount)}</td>` +
+    `<td><span class="pill pr">${esc(i.status)}${i.dueDate ? " · " + esc(i.dueDate) : ""}</span></td></tr>`
+  ).join("") || `<tr><td colspan="3">Tidak ada tagihan belum lunas terbaca.</td></tr>`;
+
+  const p = d.payment || {};
+  $("payment-rows").innerHTML =
+    row("Antrean WA pending", p.outboxPending == null ? "tidak terbaca" : num(p.outboxPending),
+        p.outboxPending === 0 ? "g" : "a") +
+    row("Bukti lunas + invoice", "sekali · anti-dobel") +
+    (p.lastReceipt
+      ? row(`Bukti terakhir: ${p.lastReceipt.name} ${rp(p.lastReceipt.amount)}`, jam(p.lastReceipt.paidAt))
+      : row("Bukti terakhir", "belum tercatat")) +
+    row("ORI down", "tetap terkirim dari VPS");
+
+  $("notes-rows").innerHTML = (d.notes || []).length
+    ? d.notes.map(n => row(n, "catatan", "a")).join("")
+    : row("Semua bagian terbaca dari Postgres BACKUP", "ok", "g");
+
+  const mods = d.modules || [];
+  $("modul-aktif").innerHTML = mods.filter(m => m.active)
+    .map(m => `<span class="chip on">${esc(m.name)}</span>`).join("");
+  $("modul-belum").innerHTML = mods.filter(m => !m.active)
+    .map(m => `<span class="chip off">${esc(m.name)} · belum dipasang</span>`).join("");
+}
+
+async function muat() {
+  const key = sessionStorage.getItem("liteApiKey") || "";
+  if (!key) { $("sumber").textContent = "Masukkan API key untuk membuka data BACKUP."; $("keycard").classList.remove("hidden"); return; }
+  let resp;
+  try {
+    resp = await fetch("/api/lite/summary", {headers: {"X-API-Key": key}});
+  } catch (e) {
+    $("sumber").textContent = "API Lite tidak terjangkau: " + e.message;
+    return;
+  }
+  if (resp.status === 401) {
+    sessionStorage.removeItem("liteApiKey");
+    $("keyhint").textContent = "API key ditolak. Periksa lagi, lalu buka data.";
+    $("keycard").classList.remove("hidden");
+    return;
+  }
+  if (resp.status === 503) {
+    $("keyhint").textContent = "API Lite mati di server (LITE_API_KEY belum diisi): data tidak keluar.";
+    $("keycard").classList.remove("hidden");
+    return;
+  }
+  if (!resp.ok) { $("sumber").textContent = "API Lite error HTTP " + resp.status; return; }
+  $("keycard").classList.add("hidden");
+  $("isi").classList.remove("hidden");
+  render(await resp.json());
+}
+
+$("keybtn").addEventListener("click", () => {
+  const v = $("keyinput").value.trim();
+  if (!v) return;
+  sessionStorage.setItem("liteApiKey", v);
+  $("keyinput").value = "";
+  muat();
+});
+$("keyinput").addEventListener("keydown", e => { if (e.key === "Enter") $("keybtn").click(); });
+muat();
+setInterval(() => { if (sessionStorage.getItem("liteApiKey")) muat(); }, 30000);
+</script>
+</body></html>

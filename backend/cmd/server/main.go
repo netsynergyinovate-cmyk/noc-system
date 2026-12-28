@@ -34,6 +34,7 @@ import (
 	"noc-isp/backend/internal/fase1"
 	"noc-isp/backend/internal/httpapi"
 	"noc-isp/backend/internal/hub"
+	"noc-isp/backend/internal/lite"
 	"noc-isp/backend/internal/netflow"
 	"noc-isp/backend/internal/olt"
 	"noc-isp/backend/internal/ontweb"
@@ -61,6 +62,13 @@ func main() {
 }
 
 func run() error {
+	// BACKUP Lite tahap 1: bercabang PALING AWAL, sebelum konfigurasi dan
+	// collector/scheduler/syslog/netflow/billing watcher apa pun dibuat.
+	// Proses Lite hanya HTTP baca (nol collector dobel, nol tulis DB).
+	// Tanpa LITE_MODE=1 perilaku existing di bawah tidak berubah sama sekali.
+	if strings.TrimSpace(os.Getenv("LITE_MODE")) == "1" {
+		return lite.Run()
+	}
 	cfg, err := config.Load(os.Getenv)
 	if err != nil {
 		return fmt.Errorf("baca konfigurasi: %w", err)

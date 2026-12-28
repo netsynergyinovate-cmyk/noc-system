@@ -7,7 +7,7 @@ import { useEffect, useState } from "react";
 // lagi saat pindah halaman (sessionStorage), bisa dilewati dengan klik,
 // dan prefers-reduced-motion langsung melewatinya. Aset motion
 // per-vektor dari crop ACC asli menyusul (motion-v2); splash ini
-// memakai logo statis master vektor ORI dari paket pengguna.
+// memakai animasi v8 per elemen vektor asli paket pengguna.
 export function LogoSplash() {
   const [phase, setPhase] = useState<"hidden" | "show" | "fade">("hidden");
 
@@ -23,8 +23,8 @@ export function LogoSplash() {
       // sessionStorage tidak tersedia: tetap tampil sekali mount ini.
     }
     const show = window.setTimeout(() => setPhase("show"), 0);
-    const fade = window.setTimeout(() => setPhase("fade"), 2400);
-    const done = window.setTimeout(() => setPhase("hidden"), 2900);
+    const fade = window.setTimeout(() => setPhase("fade"), 3500);
+    const done = window.setTimeout(() => setPhase("hidden"), 4000);
     return () => {
       window.clearTimeout(show);
       window.clearTimeout(fade);
@@ -46,7 +46,7 @@ export function LogoSplash() {
       <span className="noc-splash-logo block">
         {/* eslint-disable-next-line @next/next/no-img-element -- SVG animasi lokal, optimizer Next tidak dipakai */}
         <img
-          src="/brand/noc-system-ori.svg"
+          src="/brand/noc-system-splash.svg"
           alt="NOC SYSTEM"
           width={1000}
           height={560}

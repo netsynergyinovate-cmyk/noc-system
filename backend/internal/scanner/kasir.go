@@ -46,12 +46,14 @@ func (s *Store) SyncKasir(ctx context.Context, month string) (KasirSync, error) 
 		return out, err
 	}
 	a, _ := s.Latest(ctx, month)
+	// Anti-dobel per pelanggan: PDF bulan ini bisa berisi kode invoice
+	// bulan lama untuk pelanggan yang sama, jadi kode saja tidak cukup.
 	codes := []string{}
 	if a != nil {
 		out.ScannerGross = a.Gross
 		for _, r := range a.Rows {
-			if r.Kode != "" {
-				codes = append(codes, r.Kode)
+			if r.ID != "" {
+				codes = append(codes, r.ID)
 			}
 		}
 	}
@@ -64,10 +66,10 @@ func (s *Store) SyncKasir(ctx context.Context, month string) (KasirSync, error) 
 	out.KasirGross, out.KasirCount = q(`SELECT COUNT(*),COALESCE(SUM(amount),0) FROM runsnet_invoices WHERE COALESCE(periode,'') LIKE $1||'%'`, month)
 	out.KasirCollected, _ = q(`SELECT COUNT(*),COALESCE(SUM(amount),0) FROM runsnet_payments WHERE pay_date LIKE $1||'%'`, month)
 	out.AddedGross, out.AddedCount = q(`SELECT COUNT(*),COALESCE(SUM(amount),0) FROM runsnet_invoices
-		WHERE COALESCE(periode,'') LIKE $1||'%' AND NOT (invoice_code = ANY($2))`, month, codes)
+		WHERE COALESCE(periode,'') LIKE $1||'%' AND NOT (cust_id = ANY($2))`, month, codes)
 	out.AddedCollected, _ = q(`SELECT COUNT(*),COALESCE(SUM(p.amount),0) FROM runsnet_payments p
 		JOIN runsnet_invoices i ON i.invoice_code=p.invoice_code
-		WHERE COALESCE(i.periode,'') LIKE $1||'%' AND NOT (i.invoice_code = ANY($2))`, month, codes)
+		WHERE COALESCE(i.periode,'') LIKE $1||'%' AND NOT (i.cust_id = ANY($2))`, month, codes)
 	out.OverlapGross = out.KasirGross - out.AddedGross
 	out.KasirUncollected = out.KasirGross - out.KasirCollected
 	if out.KasirUncollected < 0 {

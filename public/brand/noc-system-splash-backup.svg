@@ -1,0 +1,236 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 560" width="1000" height="560" role="img" aria-label="NOC SYSTEM">
+<rect width="1000" height="560" fill="#0B1114"/>
+<g id="root">
+<style>
+@keyframes inN{from{opacity:0;transform:translate(-70px,26px) scale(.94)}to{opacity:1;transform:none}}
+@keyframes inC{from{opacity:0;transform:translateX(-14px)}to{opacity:1;transform:none}}
+@keyframes inO{from{opacity:0;transform:scale(.82)}to{opacity:1;transform:none}}
+@keyframes inRoof{from{opacity:0;transform:translateY(-64px)}to{opacity:1;transform:none}}
+@keyframes inStrand{from{opacity:0;transform:scale(.55)}to{opacity:1;transform:none}}
+@keyframes inChar{from{opacity:0;transform:translateY(16px)}to{opacity:1;transform:none}}
+@keyframes inBadge{from{opacity:0;transform:translateX(56px)}to{opacity:1;transform:none}}
+@keyframes pulseDraw{from{stroke-dashoffset:340}to{stroke-dashoffset:0}}
+@keyframes fadeAll{0%,88%{opacity:1}100%{opacity:0}}
+#root{animation:fadeAll 4s ease both}
+#layer-01-letter-N{transform-origin:242px 277px;animation:inN 1.55s cubic-bezier(.16,1,.3,1) .15s both}
+#layer-04-letter-C-fiber{animation:inC 1.45s cubic-bezier(.16,1,.3,1) .05s both}
+#layer-03-letter-O-monitoring{transform-origin:500px 263px;animation:inO 1.35s cubic-bezier(.16,1,.3,1) .55s both}
+#O-monitoring-pulse{stroke-dasharray:340;animation:pulseDraw 1s cubic-bezier(.65,0,.35,1) 1s both}
+#layer-02-ftth-roof{animation:inRoof 1.3s cubic-bezier(.16,1,.3,1) .8s both}
+#C-fiber-strands{transform-origin:845px 330px;animation:inStrand 1.05s cubic-bezier(.16,1,.3,1) 1.25s both}
+#layer-06-badge-BACKUP{animation:inBadge .85s cubic-bezier(.16,1,.3,1) 2.15s both}
+#char-S{animation:inChar .75s cubic-bezier(.16,1,.3,1) 1.7s both}
+#char-Y{animation:inChar .75s cubic-bezier(.16,1,.3,1) 1.81s both}
+#char-S2{animation:inChar .75s cubic-bezier(.16,1,.3,1) 1.92s both}
+#char-T{animation:inChar .75s cubic-bezier(.16,1,.3,1) 2.03s both}
+#char-E{animation:inChar .75s cubic-bezier(.16,1,.3,1) 2.14s both}
+#char-M{animation:inChar .75s cubic-bezier(.16,1,.3,1) 2.25s both}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+</style>
+  <defs>
+    <!-- Green Gradients (Primary / Ori) -->
+    <linearGradient id="grad-n-dark" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#179450"/>
+      <stop offset="100%" stop-color="#0A5C30"/>
+    </linearGradient>
+    <linearGradient id="grad-n-mid" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1EA85D"/>
+      <stop offset="100%" stop-color="#0E703B"/>
+    </linearGradient>
+    <linearGradient id="grad-n-bright" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#30E088"/>
+      <stop offset="100%" stop-color="#19B866"/>
+    </linearGradient>
+    <linearGradient id="grad-roof-green" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#2EE086"/>
+      <stop offset="100%" stop-color="#16A358"/>
+    </linearGradient>
+    <linearGradient id="grad-c-green" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#28D47C"/>
+      <stop offset="55%" stop-color="#158E4E"/>
+      <stop offset="100%" stop-color="#0D6335"/>
+    </linearGradient>
+    <linearGradient id="grad-fiber-core" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#D4F238"/>
+      <stop offset="50%" stop-color="#FFE033"/>
+      <stop offset="100%" stop-color="#FFAE00"/>
+    </linearGradient>
+
+    <!-- Orange Gradients (FTTH / O / Backup) -->
+    <linearGradient id="grad-orange-main" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FF7B1A"/>
+      <stop offset="100%" stop-color="#E65100"/>
+    </linearGradient>
+    <linearGradient id="grad-orange-dark" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#D94E00"/>
+      <stop offset="100%" stop-color="#993300"/>
+    </linearGradient>
+    <linearGradient id="grad-orange-bright" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FF9433"/>
+      <stop offset="100%" stop-color="#FF5E00"/>
+    </linearGradient>
+
+    <!-- Subtle Shadow & Glow -->
+    <linearGradient id="grad-fold-shadow" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#000000" stop-opacity="0.38"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
+    </linearGradient>
+    <filter id="fiber-glow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="4" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+  <g id="layer-01-letter-N">
+    <!-- Left Vertical Ribbon Stem -->
+    <path id="N-left-stem"
+          d="M 135 162 L 195 162 L 195 340 L 135 392 Z"
+          fill="url(#grad-orange-dark)"/>
+    <!-- Right Vertical Ribbon Stem -->
+    <path id="N-right-stem"
+          d="M 290 162 L 350 162 L 350 392 L 290 320 Z"
+          fill="url(#grad-orange-main)"/>
+    <!-- Upper-Left Interlocking Diagonal Ribbon -->
+    <path id="N-diagonal-top"
+          d="M 135 162 L 200 162 L 274 252 L 274 306 L 135 162 Z"
+          fill="url(#grad-orange-bright)"/>
+    <!-- Lower-Right Interlocking Diagonal Ribbon -->
+    <path id="N-diagonal-bottom"
+          d="M 212 246 L 350 392 L 282 392 L 212 314 Z"
+          fill="url(#grad-orange-bright)"/>
+    <!-- Subtle Origami Fold Shadows (Toggleable) -->
+    <g id="N-fold-shadows">
+      <polygon points="195,162 212,162 212,240 195,222" fill="url(#grad-fold-shadow)"/>
+      <polygon points="290,320 350,392 315,392 290,355" fill="#000000" fill-opacity="0.18"/>
+    </g>
+  </g>
+  <g id="layer-03-letter-O-monitoring">
+    <!-- Outer Orange O Body (House-peaked top, rounded bottom) -->
+    <path id="O-outer-body"
+          d="M 378 216
+             L 500 128
+             L 622 216
+             L 622 280
+             C 622 350, 570 398, 500 398
+             C 430 398, 378 350, 378 280
+             Z"
+          fill="url(#grad-orange-main)"/>
+    <!-- Inner Dark Contrast Ring (Cutout) -->
+    <ellipse id="O-inner-cutout" cx="500" cy="278" rx="82" ry="96" fill="#0F1317"/>
+    <!-- Inner White Oval -->
+    <ellipse id="O-inner-oval" cx="500" cy="278" rx="68" ry="82" fill="#FFFFFF"/>
+    <!-- Monitoring Heartbeat / ECG Pulse Line -->
+    <path id="O-monitoring-pulse"
+          d="M 432 278
+             L 462 278
+             L 472 256
+             L 484 304
+             L 499 224
+             L 515 326
+             L 528 262
+             L 538 278
+             L 568 278"
+          fill="none"
+          stroke="#FF6B00"
+          stroke-width="8.5"
+          stroke-linecap="round"
+          stroke-linejoin="round"/>
+  </g>
+  <g id="layer-02-ftth-roof">
+    <!-- Unified Closed Vector Path: Chevron Roof + Chimney -->
+    <path id="roof-chevron-chimney"
+          d="M 326 196
+             C 317 203, 315 215, 322 223
+             C 329 231, 341 232, 350 225
+             L 500 112
+             L 650 225
+             C 659 232, 671 231, 678 223
+             C 685 215, 683 203, 674 196
+             L 514 75
+             C 506 69, 494 69, 486 75
+             L 418 126
+             L 418 96
+             C 418 87, 411 80, 402 80
+             L 382 80
+             C 373 80, 366 87, 366 96
+             L 366 165
+             Z"
+          fill="url(#grad-orange-bright)"/>
+  </g>
+  <g id="layer-04-letter-C-fiber">
+    <!-- Main Tapered Fiber Optic Cable Body (Closed Vector Path) -->
+    <path id="C-cable-body"
+          d="M 828 214
+             C 790 162, 696 156, 654 218
+             C 618 270, 634 352, 698 384
+             C 752 411, 816 392, 856 344
+             L 824 316
+             C 796 348, 750 362, 712 344
+             C 672 324, 662 270, 686 234
+             C 712 194, 774 186, 828 214 Z"
+          fill="url(#grad-orange-main)"/>
+    <!-- Inner Glowing Yellow-Lime Fiber Core -->
+    <path id="C-fiber-core-ribbon"
+          d="M 796 196
+             C 748 178, 684 198, 666 250
+             C 648 302, 680 356, 738 364
+             C 776 370, 810 356, 834 330"
+          fill="none"
+          stroke="url(#grad-fiber-core)"
+          stroke-width="11"
+          stroke-linecap="round"/>
+    <!-- Angled Cable Cut Cross-Section -->
+    <ellipse id="C-cable-cut-face"
+             cx="840" cy="330" rx="10" ry="22"
+             transform="rotate(-41 840 330)"
+             fill="#E8F7EE"/>
+    <ellipse id="C-cable-cut-inner"
+             cx="840" cy="330" rx="5" ry="11"
+             transform="rotate(-41 840 330)"
+             fill="#FFC107"/>
+    <!-- Emitting Fiber Optic Light Strands -->
+    <g id="C-fiber-strands" filter="url(#fiber-glow)">
+      <g stroke="#FFC107" stroke-width="5.5" stroke-linecap="round">
+        <line x1="842" y1="326" x2="876" y2="254"/>
+        <line x1="845" y1="328" x2="898" y2="262"/>
+        <line x1="847" y1="331" x2="914" y2="282"/>
+        <line x1="848" y1="334" x2="916" y2="306"/>
+        <line x1="847" y1="337" x2="900" y2="326"/>
+      </g>
+      <g fill="#FFE566">
+        <circle cx="876" cy="254" r="5.5"/>
+        <circle cx="898" cy="262" r="5.5"/>
+        <circle cx="914" cy="282" r="5.5"/>
+        <circle cx="916" cy="306" r="5"/>
+        <circle cx="900" cy="326" r="4.5"/>
+      </g>
+    </g>
+  </g>
+  <g id="layer-05-text-SYSTEM" fill="#FFFFFF">
+    <!-- Custom Geometric Tech Letterforms (Orbitron-inspired, Outlined Vectors) -->
+    <!-- S -->
+    <path id="char-S" d="M 326 446 H 362 V 454 H 334 V 464 H 358 C 361 464 363 466 363 469 V 483 C 363 486 361 488 358 488 H 324 V 480 H 354 V 471 H 330 C 327 471 325 469 325 466 V 451 C 325 448 327 446 326 446 Z"/>
+    <!-- Y -->
+    <path id="char-Y" d="M 390 446 H 400 L 413 466 L 426 446 H 436 L 418 473 V 488 H 408 V 473 Z"/>
+    <!-- S -->
+    <path id="char-S2" d="M 462 446 H 498 V 454 H 470 V 464 H 494 C 497 464 499 466 499 469 V 483 C 499 486 497 488 494 488 H 460 V 480 H 490 V 471 H 466 C 463 471 461 469 461 466 V 451 C 461 448 463 446 462 446 Z"/>
+    <!-- T -->
+    <path id="char-T" d="M 524 446 H 566 V 454 H 550 V 488 H 540 V 454 H 524 Z"/>
+    <!-- E -->
+    <path id="char-E" d="M 592 446 H 630 V 454 H 602 V 463 H 624 V 471 H 602 V 480 H 630 V 488 H 592 Z"/>
+    <!-- M -->
+    <path id="char-M" d="M 656 446 H 667 L 680 469 L 693 446 H 704 V 488 H 695 V 460 L 683 481 H 677 L 665 460 V 488 H 656 Z"/>
+  </g>
+  <g id="layer-06-badge-BACKUP">
+    <rect id="badge-pill" x="720" y="92" width="196" height="44" rx="22" fill="url(#grad-orange-bright)"/>
+    <text id="badge-label" x="818" y="121"
+          text-anchor="middle"
+          font-family="'Orbitron', 'Segoe UI', Arial, sans-serif"
+          font-size="20"
+          font-weight="800"
+          letter-spacing="2"
+          fill="#FFFFFF">B • BACKUP</text>
+  </g>
+</g></svg>

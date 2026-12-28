@@ -47,6 +47,13 @@ type CustomerQuerier interface {
 	Customers(ctx context.Context) ([]CustomerDetail, error)
 }
 
+// TombstoneLister memberi nama tombstone/Terminate ternormalisasi supaya
+// pencarian nama persis mereka = tidak ditemukan tanpa kandidat orang
+// lain yang kebetulan mirip potongannya.
+type TombstoneLister interface {
+	TombstoneNameList(ctx context.Context) ([]string, error)
+}
+
 // CustomerResponse adalah respons GET /api/lite/customer?q=<nama>.
 // Ambigu = kandidat nama lengkap saja, handler tidak menebak orangnya.
 type CustomerResponse struct {
@@ -275,6 +282,21 @@ func (h *handler) customer(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
+	if tl, ok := h.opts.Querier.(TombstoneLister); ok {
+		if names, err := tl.TombstoneNameList(ctx); err == nil {
+			for _, name := range names {
+				if name == NormalizeName(q) {
+					writeJSON(w, http.StatusOK, CustomerResponse{
+						Mode: "lite", Found: false, Candidates: []string{},
+						OperatorLabel: OperatorLabelBackup,
+						DataSource:    "Postgres BACKUP (sinkron)",
+						GeneratedAt:   h.opts.Now(),
+					})
+					return
+				}
+			}
+		}
+	}
 	all, err := cq.Customers(ctx)
 	if err != nil {
 		h.opts.Logger.Warn("Lite: lookup pelanggan tidak terbaca", "error", err)

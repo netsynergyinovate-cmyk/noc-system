@@ -116,6 +116,7 @@ func TestCustomerLookupUnikTypoAmbiguTerminate(t *testing.T) {
 		{"agus", false, true, ""},                    // ambigu: kandidat, jangan menebak
 		{"atik martini", false, false, ""},
 		{"suci", false, false, ""},
+		{"muhammad abdullah musni", false, false, ""},
 	}
 	for _, tc := range cases {
 		rec := get(t, h, "/api/lite/customer?q="+strings.ReplaceAll(tc.q, " ", "%20"), "k")

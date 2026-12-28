@@ -28,6 +28,10 @@ func (f fakeQuerier) Customers(context.Context) ([]CustomerDetail, error) {
 	return f.customers, nil
 }
 
+func (f fakeQuerier) TombstoneNameList(context.Context) ([]string, error) {
+	return []string{"ATIK MARTINI", "MUHAMMAD ABDULLAH MUSNI", "SUCI"}, nil
+}
+
 func testHandler(t *testing.T, cfg Config, raw *Raw, oriHealthy *bool) http.Handler {
 	t.Helper()
 	now := time.Date(2026, 12, 28, 15, 30, 0, 0, time.UTC)

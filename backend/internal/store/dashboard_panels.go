@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"log/slog"
 	"sync"
 	"time"
 
@@ -161,7 +162,7 @@ func (s *DashboardPanelsStore) DashboardPanels(ctx context.Context, now time.Tim
 			(SELECT count(*) FROM ev WHERE at >= $1 AND role = 'b'),
 			(SELECT count(*) FROM ev WHERE at >= $1 AND role = 'a'),
 			(SELECT count(*) FROM last_msg WHERE role = 'u'),
-			(SELECT count(DISTINCT phone) FROM ev WHERE at >= $2 - interval '15 minutes'),
+			(SELECT count(DISTINCT phone) FROM ev WHERE at >= $2::timestamptz - interval '15 minutes'),
 			(SELECT avg(extract(epoch FROM at - prev_at)) FROM pairs
 				WHERE role IN ('b','a') AND prev_role = 'u'
 				  AND at - prev_at BETWEEN interval '0' AND interval '1 hour'),
@@ -173,7 +174,7 @@ func (s *DashboardPanelsStore) DashboardPanels(ctx context.Context, now time.Tim
 		&balasanTerakhir,
 	)
 	if errBot != nil {
-		out.SectionErrors["botPelanggan"] = "riwayat bot pelanggan gagal dibaca"
+		sectionError(&out, "botPelanggan", "riwayat bot pelanggan gagal dibaca", errBot)
 	} else {
 		okSections++
 	}
@@ -209,7 +210,7 @@ func (s *DashboardPanelsStore) DashboardPanels(ctx context.Context, now time.Tim
 		&out.Aktivitas.AlertKritisHariIni,
 	)
 	if err != nil {
-		out.SectionErrors["whatsapp"] = "log WhatsApp/alert gagal dibaca"
+		sectionError(&out, "whatsapp", "log WhatsApp/alert gagal dibaca", err)
 	} else {
 		okSections++
 		out.BotPelanggan.GangguanHariIni = &out.Aktivitas.AlertHariIni
@@ -230,31 +231,39 @@ func (s *DashboardPanelsStore) DashboardPanels(ctx context.Context, now time.Tim
 	out.Aktivitas.TerkirimHariIni = out.Whatsapp.OutboxTerkirimHariIni + out.Whatsapp.AlertOperatorHariIni
 
 	if out.BotPelanggan.Buckets24Jam, err = s.botBuckets(ctx, bucket24, 24, "1 hour"); err != nil {
-		out.SectionErrors["botBuckets"] = "grafik chat gagal dibaca"
+		sectionError(&out, "botBuckets", "grafik chat gagal dibaca", err)
 		out.BotPelanggan.Buckets24Jam = []PanelBucket{}
 	}
 	minuteStart := now.Truncate(time.Minute).Add(-23 * time.Minute)
 	if out.BotPelanggan.Buckets24Menit, err = s.botBuckets(ctx, minuteStart, 24, "1 minute"); err != nil {
-		out.SectionErrors["botBucketsMenit"] = "grafik chat per menit gagal dibaca"
+		sectionError(&out, "botBucketsMenit", "grafik chat per menit gagal dibaca", err)
 		out.BotPelanggan.Buckets24Menit = []PanelBucket{}
 	}
 	if out.Aktivitas.Buckets12Jam, err = s.aktivitasBuckets(ctx, bucket12); err != nil {
-		out.SectionErrors["aktivitasBuckets"] = "grafik aktivitas gagal dibaca"
+		sectionError(&out, "aktivitasBuckets", "grafik aktivitas gagal dibaca", err)
 		out.Aktivitas.Buckets12Jam = []PanelBucket{}
 	}
 	// Grafik batang BOT Operator memakai bucket alert yang sama (whatsapp_logs).
 	out.BotOperator.Buckets12Jam = out.Aktivitas.Buckets12Jam
 	if out.Aktivitas.Terbaru, err = s.terbaru(ctx); err != nil {
-		out.SectionErrors["terbaru"] = "aktivitas terbaru gagal dibaca"
+		sectionError(&out, "terbaru", "aktivitas terbaru gagal dibaca", err)
 		out.Aktivitas.Terbaru = []AktivitasTerbaru{}
 	}
 	if err := s.fillIngestPanels(ctx, &out, dayStart, now); err != nil {
-		out.SectionErrors["ingest"] = "log perintah/Telegram/dibaca gagal dibaca"
+		sectionError(&out, "ingest", "log perintah/Telegram/dibaca gagal dibaca", err)
 	}
 	if len(out.SectionErrors) == 0 {
 		out.SectionErrors = nil
 	}
 	return out, nil
+}
+
+// sectionError mencatat alasan jujur ke frontend dan error aslinya ke log
+// backend; sebelumnya error ditelan sehingga "gagal dibaca" tidak bisa
+// ditelusuri dari log.
+func sectionError(out *DashboardPanelsData, key, msg string, err error) {
+	out.SectionErrors[key] = msg
+	slog.Warn("panel dashboard bagian gagal dibaca", "section", key, "error", err)
 }
 
 func epochPtr(t *time.Time) *int64 {
@@ -337,16 +346,16 @@ func (s *DashboardPanelsStore) terbaru(ctx context.Context) ([]AktivitasTerbaru,
 		) a
 		UNION ALL
 		SELECT jenis, label, status, at FROM (
-			SELECT CASE kind WHEN 'paid' THEN 'bukti' ELSE 'tagihan' END,
+			SELECT CASE kind WHEN 'paid' THEN 'bukti' ELSE 'tagihan' END AS jenis,
 				CASE kind WHEN 'paid' THEN 'Bukti lunas terkirim'
-					ELSE 'Pengingat tagihan terkirim' END,
-				'sent', sent_at
+					ELSE 'Pengingat tagihan terkirim' END AS label,
+				'sent' AS status, sent_at AS at
 			FROM bot_invoice_notices ORDER BY sent_at DESC LIMIT 4
 		) n
 		UNION ALL
 		SELECT jenis, label, status, at FROM (
-			SELECT 'info', 'Notifikasi operator WhatsApp', status,
-				coalesce(sent_at, created_at)
+			SELECT 'info' AS jenis, 'Notifikasi operator WhatsApp' AS label, status,
+				coalesce(sent_at, created_at) AS at
 			FROM whatsapp_logs ORDER BY created_at DESC LIMIT 4
 		) w
 		ORDER BY at DESC LIMIT 4`)

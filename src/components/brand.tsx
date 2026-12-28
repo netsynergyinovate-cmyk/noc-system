@@ -4,7 +4,7 @@ import Link from "next/link";
 // Logo resmi NOC SYSTEM (ACC 28 Desember 2026): monogram N-O-C dengan
 // home FTTH di huruf O, pulse monitoring, dan C kabel fiber optic.
 // Dipakai halaman masuk/daftar, sidebar, header, dan layout admin.
-// Tanpa kotak latar: aset PNG transparan varian ORI hijau.
+// Tanpa kotak latar: master vektor SVG ORI hijau (paket vektor pengguna 28 Desember 2026).
 export function Brand({ href = "/" }: { href?: string }) {
   return (
     <Link
@@ -13,12 +13,12 @@ export function Brand({ href = "/" }: { href?: string }) {
       className="inline-flex items-center rounded-lg py-0.5 transition-opacity hover:opacity-85 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring"
     >
       <Image
-        src="/brand/noc-system-ori.png"
+        src="/brand/noc-system-ori.svg"
         alt="NOC SYSTEM"
-        width={500}
-        height={281}
+        width={1000}
+        height={560}
         priority
-        className="h-14 w-auto"
+        className="h-[4.5rem] w-auto"
       />
     </Link>
   );

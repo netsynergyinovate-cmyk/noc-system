@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 560" width="1000" height="560">
+  <defs>
+    <!-- Green Gradients (Primary / Ori) -->
+    <linearGradient id="grad-n-dark" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#179450"/>
+      <stop offset="100%" stop-color="#0A5C30"/>
+    </linearGradient>
+    <linearGradient id="grad-n-mid" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1EA85D"/>
+      <stop offset="100%" stop-color="#0E703B"/>
+    </linearGradient>
+    <linearGradient id="grad-n-bright" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#30E088"/>
+      <stop offset="100%" stop-color="#19B866"/>
+    </linearGradient>
+    <linearGradient id="grad-roof-green" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#2EE086"/>
+      <stop offset="100%" stop-color="#16A358"/>
+    </linearGradient>
+    <linearGradient id="grad-c-green" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#28D47C"/>
+      <stop offset="55%" stop-color="#158E4E"/>
+      <stop offset="100%" stop-color="#0D6335"/>
+    </linearGradient>
+    <linearGradient id="grad-fiber-core" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#D4F238"/>
+      <stop offset="50%" stop-color="#FFE033"/>
+      <stop offset="100%" stop-color="#FFAE00"/>
+    </linearGradient>
+
+    <!-- Orange Gradients (FTTH / O / Backup) -->
+    <linearGradient id="grad-orange-main" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FF7B1A"/>
+      <stop offset="100%" stop-color="#E65100"/>
+    </linearGradient>
+    <linearGradient id="grad-orange-dark" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#D94E00"/>
+      <stop offset="100%" stop-color="#993300"/>
+    </linearGradient>
+    <linearGradient id="grad-orange-bright" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FF9433"/>
+      <stop offset="100%" stop-color="#FF5E00"/>
+    </linearGradient>
+
+    <!-- Subtle Shadow & Glow -->
+    <linearGradient id="grad-fold-shadow" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#000000" stop-opacity="0.38"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
+    </linearGradient>
+    <filter id="fiber-glow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="4" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+  <g id="layer-02-ftth-roof">
+    <!-- Unified Closed Vector Path: Chevron Roof + Chimney -->
+    <path id="roof-chevron-chimney"
+          d="M 326 196
+             C 317 203, 315 215, 322 223
+             C 329 231, 341 232, 350 225
+             L 500 112
+             L 650 225
+             C 659 232, 671 231, 678 223
+             C 685 215, 683 203, 674 196
+             L 514 75
+             C 506 69, 494 69, 486 75
+             L 418 126
+             L 418 96
+             C 418 87, 411 80, 402 80
+             L 382 80
+             C 373 80, 366 87, 366 96
+             L 366 165
+             Z"
+          fill="url(#grad-orange-bright)"/>
+  </g>
+</svg>

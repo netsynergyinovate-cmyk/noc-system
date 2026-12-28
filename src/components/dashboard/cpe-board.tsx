@@ -44,6 +44,7 @@ import { selectPreviewEnabled } from "@/lib/session-store";
 import { OltWizardDialog } from "./olt-wizard-dialog";
 import { PonPortsDialog } from "./pon-ports-dialog";
 import { OltDeleteDialog } from "./olt-delete-dialog";
+import { VlanPonTrafficBoard } from "./vlan-pon-traffic-board";
 import { fetchLiveOlts } from "@/lib/dashboard/olt-live";
 import { formatInteger } from "@/lib/dashboard/format";
 import { MetricCard } from "./metric-card";
@@ -54,7 +55,9 @@ const oltTimeFormat = new Intl.DateTimeFormat("id-ID", {
   dateStyle: "medium",
   timeStyle: "medium",
 });
-const VALID_TABS = ["olt", "onus", "diagnostics"] as const;
+// Trafik PON milik OLT (perintah pengguna 28 Des 2026): hanya di tab
+// halaman OLT & Optik ini, tidak di dashboard dan bukan menu sendiri.
+const VALID_TABS = ["olt", "trafik-pon", "onus", "diagnostics"] as const;
 type CpeTab = (typeof VALID_TABS)[number];
 
 export function CpeBoard() {
@@ -168,13 +171,41 @@ export function CpeBoard() {
 
   return (
     <Tabs value={tab} onValueChange={handleTabChange} className="gap-6">
-      <TabsList className="h-auto flex-wrap">
-        <TabsTrigger value="olt">Daftar OLT</TabsTrigger>
-        <TabsTrigger value="onus">Perangkat CPE/ONT</TabsTrigger>
-        <TabsTrigger value="diagnostics">
+      <TabsList className="grid h-auto w-full grid-cols-2 gap-0.5 sm:grid-cols-4">
+        <TabsTrigger
+          value="olt"
+          className="whitespace-normal text-center data-[state=active]:bg-emerald-600 data-[state=active]:text-white dark:data-[state=active]:bg-emerald-600"
+        >
+          Daftar OLT
+        </TabsTrigger>
+        <TabsTrigger
+          value="trafik-pon"
+          className="whitespace-normal text-center data-[state=active]:bg-emerald-600 data-[state=active]:text-white dark:data-[state=active]:bg-emerald-600"
+        >
+          Trafik PON
+        </TabsTrigger>
+        <TabsTrigger
+          value="onus"
+          className="whitespace-normal text-center data-[state=active]:bg-emerald-600 data-[state=active]:text-white dark:data-[state=active]:bg-emerald-600"
+        >
+          Perangkat CPE/ONT
+        </TabsTrigger>
+        <TabsTrigger
+          value="diagnostics"
+          className="whitespace-normal text-center data-[state=active]:bg-emerald-600 data-[state=active]:text-white dark:data-[state=active]:bg-emerald-600"
+        >
           Tugas Diagnostik &amp; Riwayat
         </TabsTrigger>
       </TabsList>
+
+      {/* Board hanya terpasang saat tab aktif (TabsContent Radix melepas
+          tab nonaktif): lazy, skeleton glossy board ditahan sampai data
+          masuk. Scroll hanya di dalam wadah ini, halaman tidak bergeser. */}
+      <TabsContent value="trafik-pon" className="min-h-0">
+        <div className="max-h-[calc(100dvh-19rem)] overflow-y-auto pr-1 sm:max-h-[calc(100dvh-17rem)]">
+          <VlanPonTrafficBoard />
+        </div>
+      </TabsContent>
 
       <TabsContent value="diagnostics" className="flex flex-col gap-6">
         <p

@@ -306,9 +306,7 @@ export function VlanPonTrafficBoard({
                   PON{i + 1}
                 </span>
               </div>
-              <p className="mb-2 text-[11px] text-muted-foreground">
-                Memuat data trafik PON{i + 1}…
-              </p>
+              {/* Skeleton glossy saja, tanpa teks memuat/angka 0. */}
               <div className="h-4 bg-muted rounded w-1/3 mb-2 animate-pulse" />
               <div className="h-12 bg-muted rounded w-full mb-2" />
               <div className="h-28 bg-muted rounded w-full" />

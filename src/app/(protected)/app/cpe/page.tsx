@@ -17,7 +17,8 @@ export default async function CpePage() {
           </h1>
         </div>
         <p className="text-sm text-muted-foreground">
-          Pemantauan OLT, port PON, status ONU, dan pemetaan pelanggan.
+          Pemantauan OLT, port PON, trafik PON, status ONU, dan pemetaan
+          pelanggan.
         </p>
       </div>
       <UnreachableDeviceBanner scope="olt" />

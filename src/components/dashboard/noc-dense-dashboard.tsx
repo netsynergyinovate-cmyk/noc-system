@@ -73,7 +73,6 @@ import {
   evaluateTrafficStaleness,
   staleMessage,
 } from "@/lib/dashboard/staleness";
-import { VlanPonTrafficBoard } from "@/components/dashboard/vlan-pon-traffic-board";
 import { useDashboardPanels, useRunsnetTagihan } from "@/lib/dashboard/panels";
 
 // Peta Leaflet interaktif asli untuk sebaran pelanggan & ODP riil
@@ -1016,8 +1015,8 @@ export function NocDenseDashboard() {
               </div>
             )}
 
-            {/* TRAFIK VLAN PER PON OLT: live dari telemetri backend Go */}
-            <VlanPonTrafficBoard />
+            {/* Trafik PON tidak di dashboard: milik OLT, hanya di tab
+                Trafik PON halaman OLT & Optik (/app/cpe?tab=trafik-pon). */}
           </div>
 
           {

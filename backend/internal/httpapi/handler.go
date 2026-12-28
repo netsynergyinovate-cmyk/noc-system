@@ -140,6 +140,10 @@ type Options struct {
 	// Sla melayani GET /api/v1/sla (SLA & Riwayat Gangguan FTTH
 	// tahap 2, backend Go penuh). Kosong = rute tidak terdaftar.
 	Sla SlaSource
+	// Cuaca melayani GET /api/v1/cuaca (cuaca real BMKG Tunggal
+	// Jaya + frame radar, backend Go penuh). Kosong = rute tidak
+	// terdaftar.
+	Cuaca CuacaSource
 
 	// Netflow melayani GET /api/v1/netflow/status dan /healthz/netflow bila diisi.
 	Netflow NetflowStatusSource
@@ -936,6 +940,9 @@ func NewHandler(opts Options) http.Handler {
 		}
 		if opts.Sla != nil {
 			slaAPI{source: opts.Sla}.register(api)
+		}
+		if opts.Cuaca != nil {
+			cuacaAPI{source: opts.Cuaca}.register(api)
 		}
 		if opts.NetflowQuery != nil {
 			api.Handle("/api/v1/netflow/summary", readOnly(func(w http.ResponseWriter, r *http.Request) {

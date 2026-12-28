@@ -5,6 +5,7 @@ import { MapFocusFromUrl } from "@/components/dashboard/map-focus-from-url";
 import { AnomalyBadge } from "@/components/dashboard/anomaly-badge";
 import { LiveStatus } from "@/components/dashboard/live-status";
 import { NotificationBell } from "@/components/dashboard/notification-bell";
+import { WeatherHeader } from "@/components/dashboard/weather-header";
 import { readFocusId } from "@/lib/dashboard/map-focus";
 import { requireSession } from "@/lib/session";
 
@@ -25,6 +26,8 @@ export default async function DashboardPage({
         <h1 className="sr-only">Dashboard NOC</h1>
         <DashboardVector />
         <div className="flex flex-wrap items-center gap-1">
+          {/* Cuaca Tunggal Jaya varian B (BMKG + radar real, backend Go). */}
+          <WeatherHeader />
           <AnomalyBadge />
           <LiveStatus />
           {/* Aplikasi terputus / router tidak terbaca: lonceng, bukan banner besar. */}

@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 560" width="1000" height="560">
+
+  <g id="layer-05-text-SYSTEM" fill="#FFFFFF">
+    <!-- Custom Geometric Tech Letterforms (Orbitron-inspired, Outlined Vectors) -->
+    <!-- S -->
+    <path id="char-S" d="M 326 446 H 362 V 454 H 334 V 464 H 358 C 361 464 363 466 363 469 V 483 C 363 486 361 488 358 488 H 324 V 480 H 354 V 471 H 330 C 327 471 325 469 325 466 V 451 C 325 448 327 446 326 446 Z"/>
+    <!-- Y -->
+    <path id="char-Y" d="M 390 446 H 400 L 413 466 L 426 446 H 436 L 418 473 V 488 H 408 V 473 Z"/>
+    <!-- S -->
+    <path id="char-S2" d="M 462 446 H 498 V 454 H 470 V 464 H 494 C 497 464 499 466 499 469 V 483 C 499 486 497 488 494 488 H 460 V 480 H 490 V 471 H 466 C 463 471 461 469 461 466 V 451 C 461 448 463 446 462 446 Z"/>
+    <!-- T -->
+    <path id="char-T" d="M 524 446 H 566 V 454 H 550 V 488 H 540 V 454 H 524 Z"/>
+    <!-- E -->
+    <path id="char-E" d="M 592 446 H 630 V 454 H 602 V 463 H 624 V 471 H 602 V 480 H 630 V 488 H 592 Z"/>
+    <!-- M -->
+    <path id="char-M" d="M 656 446 H 667 L 680 469 L 693 446 H 704 V 488 H 695 V 460 L 683 481 H 677 L 665 460 V 488 H 656 Z"/>
+  </g>
+</svg>

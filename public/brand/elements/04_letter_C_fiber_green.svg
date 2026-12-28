@@ -1,0 +1,108 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 560" width="1000" height="560">
+  <defs>
+    <!-- Green Gradients (Primary / Ori) -->
+    <linearGradient id="grad-n-dark" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#179450"/>
+      <stop offset="100%" stop-color="#0A5C30"/>
+    </linearGradient>
+    <linearGradient id="grad-n-mid" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1EA85D"/>
+      <stop offset="100%" stop-color="#0E703B"/>
+    </linearGradient>
+    <linearGradient id="grad-n-bright" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#30E088"/>
+      <stop offset="100%" stop-color="#19B866"/>
+    </linearGradient>
+    <linearGradient id="grad-roof-green" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#2EE086"/>
+      <stop offset="100%" stop-color="#16A358"/>
+    </linearGradient>
+    <linearGradient id="grad-c-green" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#28D47C"/>
+      <stop offset="55%" stop-color="#158E4E"/>
+      <stop offset="100%" stop-color="#0D6335"/>
+    </linearGradient>
+    <linearGradient id="grad-fiber-core" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#D4F238"/>
+      <stop offset="50%" stop-color="#FFE033"/>
+      <stop offset="100%" stop-color="#FFAE00"/>
+    </linearGradient>
+
+    <!-- Orange Gradients (FTTH / O / Backup) -->
+    <linearGradient id="grad-orange-main" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FF7B1A"/>
+      <stop offset="100%" stop-color="#E65100"/>
+    </linearGradient>
+    <linearGradient id="grad-orange-dark" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#D94E00"/>
+      <stop offset="100%" stop-color="#993300"/>
+    </linearGradient>
+    <linearGradient id="grad-orange-bright" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FF9433"/>
+      <stop offset="100%" stop-color="#FF5E00"/>
+    </linearGradient>
+
+    <!-- Subtle Shadow & Glow -->
+    <linearGradient id="grad-fold-shadow" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#000000" stop-opacity="0.38"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
+    </linearGradient>
+    <filter id="fiber-glow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="4" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+  <g id="layer-04-letter-C-fiber">
+    <!-- Main Tapered Fiber Optic Cable Body (Closed Vector Path) -->
+    <path id="C-cable-body"
+          d="M 828 214
+             C 790 162, 696 156, 654 218
+             C 618 270, 634 352, 698 384
+             C 752 411, 816 392, 856 344
+             L 824 316
+             C 796 348, 750 362, 712 344
+             C 672 324, 662 270, 686 234
+             C 712 194, 774 186, 828 214 Z"
+          fill="url(#grad-c-green)"/>
+    <!-- Inner Glowing Yellow-Lime Fiber Core -->
+    <path id="C-fiber-core-ribbon"
+          d="M 796 196
+             C 748 178, 684 198, 666 250
+             C 648 302, 680 356, 738 364
+             C 776 370, 810 356, 834 330"
+          fill="none"
+          stroke="url(#grad-fiber-core)"
+          stroke-width="11"
+          stroke-linecap="round"/>
+    <!-- Angled Cable Cut Cross-Section -->
+    <ellipse id="C-cable-cut-face"
+             cx="840" cy="330" rx="10" ry="22"
+             transform="rotate(-41 840 330)"
+             fill="#E8F7EE"/>
+    <ellipse id="C-cable-cut-inner"
+             cx="840" cy="330" rx="5" ry="11"
+             transform="rotate(-41 840 330)"
+             fill="#FFC107"/>
+    <!-- Emitting Fiber Optic Light Strands -->
+    <g id="C-fiber-strands" filter="url(#fiber-glow)">
+      <g stroke="#FFC107" stroke-width="5.5" stroke-linecap="round">
+        <line x1="842" y1="326" x2="876" y2="254"/>
+        <line x1="845" y1="328" x2="898" y2="262"/>
+        <line x1="847" y1="331" x2="914" y2="282"/>
+        <line x1="848" y1="334" x2="916" y2="306"/>
+        <line x1="847" y1="337" x2="900" y2="326"/>
+      </g>
+      <g fill="#FFE566">
+        <circle cx="876" cy="254" r="5.5"/>
+        <circle cx="898" cy="262" r="5.5"/>
+        <circle cx="914" cy="282" r="5.5"/>
+        <circle cx="916" cy="306" r="5"/>
+        <circle cx="900" cy="326" r="4.5"/>
+      </g>
+    </g>
+  </g>
+</svg>

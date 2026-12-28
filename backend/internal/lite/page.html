@@ -164,7 +164,7 @@ const row = (k,v,cls="") => `<div class="row"><span>${esc(k)}</span><b class="${
 
 function render(d) {
   const src = d.source || {};
-  $("badge-sumber").textContent = src.label || "—";
+  $("badge-sumber").textContent = src.operatorLabel || src.label || "—";
   $("sumber").textContent = "Data dari " + (src.dataSource || "—") +
     (src.dataAt ? " · data terbaru " + jam(src.dataAt) : "") +
     " · dimuat " + jam(d.generatedAt);
@@ -187,7 +187,9 @@ function render(d) {
   $("kpi-genie").innerHTML = g && g.deviceCount != null
     ? `${num(g.deviceCount)} <small>device</small>` : `— <small>standby</small>`;
   $("kpi-genie-s").textContent = g
-    ? (g.deviceCount != null ? "Sumber " + g.source : "Device di " + g.source + " · inform normal tetap ORI")
+    ? (g.deviceCount != null
+        ? "Sumber " + g.source + (g.lastInformAt ? " · inform terakhir " + jam(g.lastInformAt) : "")
+        : "GenieACS " + g.source + " · inform normal tetap ORI")
     : "Tidak terbaca";
 
   const dk = d.disk;
@@ -215,7 +217,7 @@ function render(d) {
              "offline " + num(c.offline)) : row("PPPoE", "tidak terbaca", "a")) +
     (g ? row(g.deviceCount != null ? `GenieACS ${num(g.deviceCount)} device · ${g.source}`
                                    : `GenieACS standby · ${g.source}`,
-             g.deviceCount != null ? "terbaca" : "standby", g.deviceCount != null ? "g" : "a")
+             g.deviceCount != null ? "terbaca" : g.source, g.deviceCount != null ? "g" : "a")
        : row("GenieACS", "tidak terbaca", "a")) +
     (onu ? row(`ONU total ${num(onu.total)} · captured ${jam(onu.capturedAt)}`,
                `${num(onu.online)} online`) : row("ONU", "tidak terbaca", "a"));

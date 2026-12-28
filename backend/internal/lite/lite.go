@@ -23,6 +23,7 @@ import (
 	"os/signal"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -50,7 +51,7 @@ type Module struct {
 // sering dicek bot operator/pelanggan/payment; sisanya belum dipasang.
 var registry = []Module{
 	{ID: "redaman", Name: "📶 Redaman", Active: true},
-	{ID: "genieacs", Name: "📡 GenieACS/perangkat", Active: true},
+	{ID: "genieacs", Name: "📡 GenieACS/perangkat", Active: false}, // aktif hanya bila LITE_GENIEACS_MONGO_ADDR terisi (data benar terbaca)
 	{ID: "pppoe", Name: "🔌 PPPoE", Active: true},
 	{ID: "trafik", Name: "📈 Trafik", Active: true},
 	{ID: "tagihan", Name: "🧾 Tagihan/isolir", Active: true},
@@ -87,18 +88,25 @@ func Modules(override string) []Module {
 
 // Config adalah pengaturan Lite dari environment.
 type Config struct {
-	Addr         string // LITE_ADDR, bawaan DefaultAddr
-	APIKey       string // LITE_API_KEY; kosong = API mati (fail-closed)
+	Addr   string // LITE_ADDR, bawaan DefaultAddr
+	APIKey string // LITE_API_KEY; kosong = API mati (fail-closed)
 	// TrustTailscale (LITE_TRUST_TAILSCALE=1): identitas Tailscale Serve
 	// (header Tailscale-User-Login) diterima sebagai login baca. Hanya
 	// aman bila bind loopback dan satu-satunya jalan masuk adalah
 	// tailscale serve di host yang sama; header itu diset serve, bukan
 	// klien. Di luar pola itu jangan nyalakan.
 	TrustTailscale bool
-	DatabaseURL  string // DATABASE_URL existing (Postgres BACKUP)
-	OriHealthURL string // LITE_ORI_HEALTH_URL; kosong = probe ORI mati
-	DiskPath     string // LITE_DISK_PATH, bawaan "/"
-	Modules      []Module
+	DatabaseURL    string // DATABASE_URL existing (Postgres BACKUP)
+	OriHealthURL   string // LITE_ORI_HEALTH_URL; kosong = probe ORI mati
+	DiskPath       string // LITE_DISK_PATH, bawaan "/"
+	Modules        []Module
+	// TombstoneNames (LITE_TOMBSTONE_NAMES, pisah koma): nama pelanggan
+	// keluar yang barisnya masih tertinggal dan status RunsNet-nya belum
+	// Terminate. Disaring dari agregat, lookup, dan daftar teratas.
+	TombstoneNames []string
+	// GenieACSMongoAddr (LITE_GENIEACS_MONGO_ADDR, host:port Mongo
+	// standby): kosong = modul GenieACS belum dipasang (active=false).
+	GenieACSMongoAddr string
 }
 
 // ConfigFromEnv membaca konfigurasi Lite. lookup membedakan env tidak
@@ -130,8 +138,25 @@ func ConfigFromEnv(lookup func(string) (string, bool)) (Config, error) {
 	if v, ok := lookup("LITE_DISK_PATH"); ok && strings.TrimSpace(v) != "" {
 		cfg.DiskPath = strings.TrimSpace(v)
 	}
+	if v, ok := lookup("LITE_TOMBSTONE_NAMES"); ok {
+		for _, name := range strings.Split(v, ",") {
+			if name = NormalizeName(name); name != "" {
+				cfg.TombstoneNames = append(cfg.TombstoneNames, name)
+			}
+		}
+	}
+	if v, ok := lookup("LITE_GENIEACS_MONGO_ADDR"); ok {
+		cfg.GenieACSMongoAddr = strings.TrimSpace(v)
+	}
 	override, _ := lookup("LITE_MODULES")
 	cfg.Modules = Modules(override)
+	if strings.TrimSpace(override) == "" && cfg.GenieACSMongoAddr != "" {
+		for i := range cfg.Modules {
+			if cfg.Modules[i].ID == "genieacs" {
+				cfg.Modules[i].Active = true
+			}
+		}
+	}
 	return cfg, nil
 }
 
@@ -262,12 +287,13 @@ type Disk struct {
 // Source menjelaskan dari mana angka dibaca, apa adanya: angka selalu dari
 // Postgres BACKUP sinkron; probe ORI hanya menentukan label siapa utama.
 type Source struct {
-	Label        string     `json:"label"`
-	DataSource   string     `json:"dataSource"`
-	OriHealthy   *bool      `json:"oriHealthy"`
-	OriStatus    *int       `json:"oriStatusCode"`
-	OriCheckedAt *time.Time `json:"oriCheckedAt"`
-	DataAt       *time.Time `json:"dataAt"`
+	Label         string     `json:"label"`
+	OperatorLabel string     `json:"operatorLabel"`
+	DataSource    string     `json:"dataSource"`
+	OriHealthy    *bool      `json:"oriHealthy"`
+	OriStatus     *int       `json:"oriStatusCode"`
+	OriCheckedAt  *time.Time `json:"oriCheckedAt"`
+	DataAt        *time.Time `json:"dataAt"`
 }
 
 // Raw adalah hasil baca mentah Querier. Bagian yang gagal dibaca = nil
@@ -285,19 +311,22 @@ type Raw struct {
 
 // Summary adalah respons GET /api/lite/summary.
 type Summary struct {
-	Mode        string     `json:"mode"`
-	GeneratedAt time.Time  `json:"generatedAt"`
-	Source      Source     `json:"source"`
-	Customers   *Customers `json:"customers"`
-	Weakest     []WeakONU  `json:"weakest"`
-	ONU         *ONUCounts `json:"onu"`
-	GenieACS    *GenieACS  `json:"genieacs"`
-	Traffic     *Traffic   `json:"traffic"`
-	Billing     *Billing   `json:"billing"`
-	Payment     *Payment   `json:"payment"`
-	Disk        *Disk      `json:"disk"`
-	Modules     []Module   `json:"modules"`
-	Notes       []string   `json:"notes"`
+	Mode        string    `json:"mode"`
+	GeneratedAt time.Time `json:"generatedAt"`
+	// Cached true bila respons dari cache <=8 detik; GeneratedAt dan jam
+	// data tetap jam aslinya, tidak disegarkan pura-pura.
+	Cached    bool       `json:"cached"`
+	Source    Source     `json:"source"`
+	Customers *Customers `json:"customers"`
+	Weakest   []WeakONU  `json:"weakest"`
+	ONU       *ONUCounts `json:"onu"`
+	GenieACS  *GenieACS  `json:"genieacs"`
+	Traffic   *Traffic   `json:"traffic"`
+	Billing   *Billing   `json:"billing"`
+	Payment   *Payment   `json:"payment"`
+	Disk      *Disk      `json:"disk"`
+	Modules   []Module   `json:"modules"`
+	Notes     []string   `json:"notes"`
 }
 
 // Querier membaca data mentah summary. Implementasi produksi PGQuerier;
@@ -327,6 +356,18 @@ type Options struct {
 // bisa masih tertinggal di customers/olt_onus, tapi tidak boleh tampil.
 func IsTombstone(runsnetStatus string) bool {
 	return strings.EqualFold(strings.TrimSpace(runsnetStatus), "terminate")
+}
+
+// isTombstoneName mencocokkan nama ke daftar tombstone env (sudah
+// ternormalisasi saat config dibaca).
+func isTombstoneName(tombstones []string, name string) bool {
+	n := NormalizeName(name)
+	for _, t := range tombstones {
+		if t == n {
+			return true
+		}
+	}
+	return false
 }
 
 // FilterWeakest membuang tombstone lalu mengambil n terlemah pertama.
@@ -362,7 +403,17 @@ func BuildSummary(raw *Raw, cfg Config, probe ProbeResult, disk *Disk, diskErr e
 	case *probe.Healthy:
 		label = "ORI-utama/BACKUP-standby"
 	}
-	weakest := FilterWeakest(raw.Weakest, 8)
+	weakRows := raw.Weakest
+	if len(cfg.TombstoneNames) > 0 {
+		kept := make([]WeakONU, 0, len(weakRows))
+		for _, w := range weakRows {
+			if !isTombstoneName(cfg.TombstoneNames, w.Name) {
+				kept = append(kept, w)
+			}
+		}
+		weakRows = kept
+	}
+	weakest := FilterWeakest(weakRows, 8)
 	if weakest == nil {
 		weakest = []WeakONU{}
 	}
@@ -373,12 +424,13 @@ func BuildSummary(raw *Raw, cfg Config, probe ProbeResult, disk *Disk, diskErr e
 		Mode:        "lite",
 		GeneratedAt: now,
 		Source: Source{
-			Label:        label,
-			DataSource:   "Postgres BACKUP (sinkron)",
-			OriHealthy:   probe.Healthy,
-			OriStatus:    probe.Status,
-			OriCheckedAt: probe.CheckedAt,
-			DataAt:       dataAt(raw),
+			Label:         label,
+			OperatorLabel: OperatorLabelBackup,
+			DataSource:    "Postgres BACKUP (sinkron)",
+			OriHealthy:    probe.Healthy,
+			OriStatus:     probe.Status,
+			OriCheckedAt:  probe.CheckedAt,
+			DataAt:        dataAt(raw),
 		},
 		Customers: raw.Customers,
 		Weakest:   weakest,
@@ -455,6 +507,24 @@ func ProbeORI(url string, now func() time.Time) func(context.Context) ProbeResul
 	}
 }
 
+// summaryCacheTTL: summary boleh basi maks 8 detik dari cache; jam data
+// di dalam respons tetap jam aslinya (GeneratedAt/DataAt tidak digeser).
+const summaryCacheTTL = 8 * time.Second
+
+// handler menyimpan cache summary + hasil probe ORI terakhir. Probe
+// disegarkan asinkron di latar; permintaan tidak pernah menunggu probe.
+type handler struct {
+	opts Options
+
+	mu        sync.Mutex
+	cached    *Summary
+	cachedAt  time.Time
+	probe     ProbeResult
+	probeAt   time.Time
+	probeBusy bool
+	probeDone chan struct{} // ditutup sesudah probe pertama selesai
+}
+
 // NewHandler memasang rute Lite: halaman statis, health, dan API ber-key.
 func NewHandler(opts Options) http.Handler {
 	if opts.Now == nil {
@@ -469,6 +539,8 @@ func NewHandler(opts Options) http.Handler {
 	if opts.Logger == nil {
 		opts.Logger = slog.Default()
 	}
+	h := &handler{opts: opts, probeDone: make(chan struct{})}
+	h.refreshProbeAsync() // panaskan probe; tidak menahan startup/respons
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "mode": "lite"})
@@ -476,35 +548,92 @@ func NewHandler(opts Options) http.Handler {
 	mux.HandleFunc("GET /lite", func(w http.ResponseWriter, r *http.Request) {
 		servePage(w)
 	})
-	mux.HandleFunc("GET /api/lite/modules", opts.requireKey(func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]any{"mode": "lite", "modules": opts.Config.Modules})
+	mux.HandleFunc("GET /api/lite/modules", h.requireKey(func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]any{"mode": "lite", "modules": h.opts.Config.Modules})
 	}))
-	mux.HandleFunc("GET /api/lite/summary", opts.requireKey(opts.summary))
+	mux.HandleFunc("GET /api/lite/summary", h.requireKey(h.summary))
+	mux.HandleFunc("GET /api/lite/customer", h.requireKey(h.customer))
 	return securityHeaders(mux)
 }
 
-func (opts Options) summary(w http.ResponseWriter, r *http.Request) {
+// refreshProbeAsync menyegarkan probe ORI di latar bila basi >TTL dan
+// belum ada penyegaran berjalan. Hasil lama tetap dipakai apa adanya
+// (oriCheckedAt menunjukkan umurnya).
+func (h *handler) refreshProbeAsync() {
+	h.mu.Lock()
+	if h.probeBusy || (!h.probeAt.IsZero() && h.opts.Now().Sub(h.probeAt) < summaryCacheTTL) {
+		h.mu.Unlock()
+		return
+	}
+	h.probeBusy = true
+	h.mu.Unlock()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		res := h.opts.Probe(ctx)
+		h.mu.Lock()
+		first := h.probeAt.IsZero()
+		h.probe = res
+		h.probeAt = h.opts.Now()
+		h.probeBusy = false
+		h.mu.Unlock()
+		if first {
+			close(h.probeDone)
+		}
+	}()
+}
+
+func (h *handler) summary(w http.ResponseWriter, r *http.Request) {
+	now := h.opts.Now()
+	h.mu.Lock()
+	if h.cached != nil && now.Sub(h.cachedAt) < summaryCacheTTL {
+		sum := *h.cached
+		h.mu.Unlock()
+		sum.Cached = true
+		writeJSON(w, http.StatusOK, sum)
+		return
+	}
+	h.mu.Unlock()
+
+	h.refreshProbeAsync()
+	// Khusus sebelum probe pertama selesai: tunggu sebentar supaya label
+	// sumber tidak salah "probe mati"; sesudah itu tidak pernah menunggu.
+	h.mu.Lock()
+	probePernah := !h.probeAt.IsZero()
+	h.mu.Unlock()
+	if !probePernah {
+		select {
+		case <-h.probeDone:
+		case <-time.After(250 * time.Millisecond):
+		case <-r.Context().Done():
+		}
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
-
-	probeCh := make(chan ProbeResult, 1)
-	go func() { probeCh <- opts.Probe(ctx) }()
-
 	var raw *Raw
-	if opts.Querier == nil {
+	if h.opts.Querier == nil {
 		raw = &Raw{Notes: []string{"DATABASE_URL kosong: data operasional tidak dibaca"}}
 	} else {
-		raw = opts.Querier.Fetch(ctx)
+		raw = h.opts.Querier.Fetch(ctx)
 	}
-	disk, diskErr := opts.Disk(opts.Config.DiskPath)
-	probe := <-probeCh
-	writeJSON(w, http.StatusOK, BuildSummary(raw, opts.Config, probe, disk, diskErr, opts.Now()))
+	disk, diskErr := h.opts.Disk(h.opts.Config.DiskPath)
+	h.mu.Lock()
+	probe := h.probe
+	h.mu.Unlock()
+	sum := BuildSummary(raw, h.opts.Config, probe, disk, diskErr, h.opts.Now())
+	h.mu.Lock()
+	stored := sum
+	h.cached = &stored
+	h.cachedAt = h.opts.Now()
+	h.mu.Unlock()
+	writeJSON(w, http.StatusOK, sum)
 }
 
 // requireKey menjaga /api/lite/*: key kosong = API mati 503 fail-closed,
 // key salah = 401. Perbandingan constant-time atas hash supaya panjang
 // key tidak bocor lewat waktu. Key tidak pernah dicatat ke log.
-func (opts Options) requireKey(next http.HandlerFunc) http.HandlerFunc {
+func (h *handler) requireKey(next http.HandlerFunc) http.HandlerFunc {
+	opts := h.opts
 	return func(w http.ResponseWriter, r *http.Request) {
 		if opts.Config.TrustTailscale && strings.TrimSpace(r.Header.Get("Tailscale-User-Login")) != "" {
 			next(w, r)
@@ -564,7 +693,7 @@ func Run() error {
 			return err
 		}
 		defer pool.Close()
-		querier = &PGQuerier{Pool: pool, Logger: logger}
+		querier = &PGQuerier{Pool: pool, Logger: logger, TombstoneNames: cfg.TombstoneNames, GenieACSMongoAddr: cfg.GenieACSMongoAddr}
 	}
 	if cfg.APIKey == "" {
 		logger.Warn("Lite: LITE_API_KEY kosong, /api/lite/* mati 503 (fail-closed); halaman /lite tetap terbuka tanpa data")

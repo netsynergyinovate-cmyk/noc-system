@@ -31,6 +31,7 @@ export const REALTIME_TICKET_TTL_SECONDS = 60;
 export const REALTIME_PERMS = {
   "alert:handle": { alert: ["handle"] },
   "capture:run": { system: ["manage"] },
+  "inventaris:manage": { inventaris: ["manage"] },
 } satisfies Record<string, Permissions>;
 
 export type RealtimePerm = keyof typeof REALTIME_PERMS;

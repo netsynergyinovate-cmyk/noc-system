@@ -34,6 +34,7 @@ import (
 	"noc-isp/backend/internal/fase1"
 	"noc-isp/backend/internal/httpapi"
 	"noc-isp/backend/internal/hub"
+	"noc-isp/backend/internal/inventaris"
 	"noc-isp/backend/internal/lite"
 	"noc-isp/backend/internal/netflow"
 	"noc-isp/backend/internal/olt"
@@ -234,6 +235,24 @@ func run() error {
 			apiOptions.Cpe = httpapi.NewCpeAPI(cpe.NewService(cpeClient, logger), apiOptions.Routers, pool, logger)
 			logger.Info("cpe genieacs API Go aktif", "nbi_url", genieURL)
 		}
+		// Inventaris & IPAM lengkap (ACC 28 Des 2026): sinkron pool/
+		// sesi MikroTik baca-saja lewat gerbang routerproxy existing,
+		// CPE/rekonsiliasi dari customers+olt_onus, reservasi/stok di
+		// database NOC. Jumlah GenieACS dari NBI bila terhubung.
+		var genieCounter inventaris.GenieCounter
+		if cpeClient != nil {
+			genieCounter = func(ctx context.Context) (int, error) {
+				devices, err := cpeClient.ListDevicesProjected(ctx, "{}", "_id")
+				return len(devices), err
+			}
+		}
+		var invRouter inventaris.RouterReader
+		if apiOptions.Routers != nil {
+			invRouter = apiOptions.Routers
+		}
+		inventarisStore := inventaris.NewStore(pool, logger, invRouter, genieCounter)
+		apiOptions.Inventaris = inventarisStore
+		go inventarisStore.Run(ctx)
 		custSvc := customers.NewService(pool, sessions, cpeClient, logger)
 		apiOptions.Customers = httpapi.NewCustomersAPI(custSvc)
 		logger.Info("customers live status Go API aktif", "genieacs", cpeClient != nil)

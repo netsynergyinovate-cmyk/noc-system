@@ -129,6 +129,14 @@ td{padding:3px 6px;border-bottom:1px solid #1c1c1c;vertical-align:top;line-heigh
     </table></div>
    </section>
 
+   <section class="card" data-module="isolir">
+    <h2>🚫 Daftar isolir penuh</h2><div class="hint" id="isolir-hint">—</div>
+    <div class="scroll" style="max-height:150px"><table>
+     <thead><tr><th>Pelanggan</th><th>Keadaan</th><th>Sisa</th></tr></thead>
+     <tbody id="isolir-body"></tbody>
+    </table></div>
+   </section>
+
    <section class="card" data-module="payment">
     <h2>💳 Payment · bukti lunas</h2><div class="hint">Trigger VPS selalu on, tidak antre ke ORI · Lite hanya membaca status</div>
     <div class="rows" id="payment-rows"></div>
@@ -292,6 +300,39 @@ async function muat() {
   $("keycard").classList.add("hidden");
   $("isi").classList.remove("hidden");
   render(await resp.json());
+  // Daftar penuh (isolir/unpaid/per-PON) dari endpoint lists;
+  // gagal = halaman tetap tampil dari summary, dicatat apa adanya.
+  try {
+    const lr = await fetch("/api/lite/lists", key ? {headers: {"X-API-Key": key}} : {});
+    if (lr.ok) renderLists(await lr.json());
+  } catch (e) { /* summary tetap tampil */ }
+}
+
+function renderLists(d) {
+  $("isolir-hint").textContent = `Isolir ${num(d.isolirCount)} pelanggan · unpaid penuh ${num(d.unpaidCount)} invoice ${rp(d.unpaidTotal)} · scroll di dalam card`;
+  $("isolir-body").innerHTML = (d.isolir || []).map(i =>
+    `<tr><td><b>${esc(i.name)}</b>${i.pon ? `<div class="s">PON${num(i.pon)}/ONU${num(i.onu)}${i.rxDbm != null ? " · " + num(i.rxDbm,2) + " dBm" : ""}</div>` : ""}</td>` +
+    `<td><span class="pill ${i.online ? "pa" : "pr"}">${i.online ? "online" : "offline"}${i.isolirRouter ? " · router" : ""}</span></td>` +
+    `<td>${rp(i.unpaidTotal)}</td></tr>`
+  ).join("") || `<tr><td colspan="3">Tidak ada pelanggan isolir terbaca.</td></tr>`;
+  if ((d.unpaid || []).length) {
+    $("tagihan-body").innerHTML = d.unpaid.map(i =>
+      `<tr><td><b>${esc(i.name)}</b></td><td>${rp(i.amount)}</td>` +
+      `<td><span class="pill pr">${esc(i.status)}${i.dueDate ? " · " + esc(i.dueDate) : ""}</span></td></tr>`
+    ).join("");
+  }
+  if ((d.perPon || []).length) {
+    const pon = d.perPon;
+    const maxDown = Math.max(1, ...pon.map(p => p.downloadMbps || 0));
+    const maxUp = Math.max(1, ...pon.map(p => p.uploadMbps || 0));
+    $("trafik-body").innerHTML = pon.map(p => p.sampledAt
+      ? `<tr><td><b>PON${num(p.pon)}</b></td><td>${num(p.downloadMbps,2)}</td>` +
+        `<td><div class="tbar"><i style="width:${(p.downloadMbps||0)/maxDown*100}%;background:#22c55e"></i></div></td>` +
+        `<td>${num(p.uploadMbps,2)}</td>` +
+        `<td><div class="tbar"><i style="width:${(p.uploadMbps||0)/maxUp*100}%;background:#f59e0b"></i></div></td></tr>`
+      : `<tr><td><b>PON${num(p.pon)}</b></td><td colspan="4"><span class="pill pn">belum ada sampel terbaca</span></td></tr>`
+    ).join("");
+  }
 }
 
 $("keybtn").addEventListener("click", () => {

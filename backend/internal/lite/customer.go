@@ -33,12 +33,16 @@ type CustomerDetail struct {
 	OnuStatus     string          `json:"onuStatus,omitempty"`
 	OnuCapturedAt *time.Time      `json:"onuCapturedAt,omitempty"`
 	Isolir        bool            `json:"isolir"`
+	IsolirRouter  bool            `json:"isolirRouter"`
 	BillingStatus string          `json:"billingStatus"`
 	Unpaid        []UnpaidInvoice `json:"unpaid"`
 	UnpaidTotal   float64         `json:"unpaidTotal"`
 	LastPayment   *Receipt        `json:"lastPayment,omitempty"`
 	PhoneTail     string          `json:"phoneTail,omitempty"`
 	UpdatedAt     *time.Time      `json:"updatedAt,omitempty"`
+	// PPPoEUsername internal saja (kunci pemetaan GenieACS), tidak
+	// pernah dikirim ke halaman/API umum.
+	PPPoEUsername string `json:"-"`
 }
 
 // CustomerQuerier dibaca handler lookup; implementasi produksi PGQuerier.

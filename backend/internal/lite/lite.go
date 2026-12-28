@@ -107,6 +107,14 @@ type Config struct {
 	// GenieACSMongoAddr (LITE_GENIEACS_MONGO_ADDR, host:port Mongo
 	// standby): kosong = modul GenieACS belum dipasang (active=false).
 	GenieACSMongoAddr string
+	// DeviceSecret (DEVICE_SECRET existing BACKUP): membuka password_enc
+	// OLT di Postgres BACKUP untuk baca redaman real-time read-only.
+	// Kosong = redaman real-time mati, fallback snapshot berlabel.
+	DeviceSecret string
+	// OperatorKey (LITE_OPERATOR_KEY): scope operator untuk sandi WiFi.
+	// Kosong = sandi tidak pernah keluar (fail-closed), walau API key
+	// baca/identitas tailnet benar.
+	OperatorKey string
 }
 
 // ConfigFromEnv membaca konfigurasi Lite. lookup membedakan env tidak
@@ -147,6 +155,12 @@ func ConfigFromEnv(lookup func(string) (string, bool)) (Config, error) {
 	}
 	if v, ok := lookup("LITE_GENIEACS_MONGO_ADDR"); ok {
 		cfg.GenieACSMongoAddr = strings.TrimSpace(v)
+	}
+	if v, ok := lookup("DEVICE_SECRET"); ok {
+		cfg.DeviceSecret = v
+	}
+	if v, ok := lookup("LITE_OPERATOR_KEY"); ok {
+		cfg.OperatorKey = v
 	}
 	override, _ := lookup("LITE_MODULES")
 	cfg.Modules = Modules(override)
@@ -553,6 +567,19 @@ func NewHandler(opts Options) http.Handler {
 	}))
 	mux.HandleFunc("GET /api/lite/summary", h.requireKey(h.summary))
 	mux.HandleFunc("GET /api/lite/customer", h.requireKey(h.customer))
+	mux.HandleFunc("GET /api/lite/redaman", h.requireKey(h.redaman))
+	mux.HandleFunc("GET /api/lite/customer/genieacs", h.requireKey(h.customerGenieACS))
+	mux.HandleFunc("GET /api/lite/lists", h.requireKey(h.lists))
+	// Kontrak bot mode uji/shadow read-only (bentuk sama existing
+	// /api/bot/* batch28): GET membaca antrean/status, POST hanya
+	// validasi anti-dobel kering — nol kiriman, nol tulis.
+	mux.HandleFunc("GET /api/bot/outbox", h.requireKey(h.botOutbox))
+	mux.HandleFunc("GET /api/bot/outbox/stats", h.requireKey(h.botOutboxStats))
+	mux.HandleFunc("GET /api/bot/receipts", h.requireKey(h.botReceipts))
+	mux.HandleFunc("GET /api/bot/invoices/notices", h.requireKey(h.botNotices))
+	mux.HandleFunc("GET /api/bot/phones", h.requireKey(h.botPhones))
+	mux.HandleFunc("GET /api/bot/search", h.requireKey(h.botSearch))
+	mux.HandleFunc("POST /api/bot/outbox", h.requireKey(h.botOutboxShadow))
 	return securityHeaders(mux)
 }
 
@@ -693,7 +720,7 @@ func Run() error {
 			return err
 		}
 		defer pool.Close()
-		querier = &PGQuerier{Pool: pool, Logger: logger, TombstoneNames: cfg.TombstoneNames, GenieACSMongoAddr: cfg.GenieACSMongoAddr}
+		querier = &PGQuerier{Pool: pool, Logger: logger, TombstoneNames: cfg.TombstoneNames, GenieACSMongoAddr: cfg.GenieACSMongoAddr, DeviceSecret: cfg.DeviceSecret}
 	}
 	if cfg.APIKey == "" {
 		logger.Warn("Lite: LITE_API_KEY kosong, /api/lite/* mati 503 (fail-closed); halaman /lite tetap terbuka tanpa data")

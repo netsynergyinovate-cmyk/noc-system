@@ -38,6 +38,8 @@ type PGQuerier struct {
 	TombstoneNames []string
 	// GenieACSMongoAddr host:port Mongo standby; kosong = belum dipasang.
 	GenieACSMongoAddr string
+	// DeviceSecret membuka password_enc OLT (DEVICE_SECRET BACKUP).
+	DeviceSecret string
 }
 
 // tombstoneNamesParam tidak pernah nil supaya <> ALL($1) aman.
@@ -357,7 +359,7 @@ func (q *PGQuerier) Customers(ctx context.Context) ([]CustomerDetail, error) {
 		       coalesce(c.isolir_router, false),
 		       coalesce(c.address, ''), coalesce(c.odp_name, ''),
 		       c.last_updated_at,
-		       split_part(c.pppoe_username, '@', 1),
+		       split_part(c.pppoe_username, '@', 1), c.pppoe_username,
 		       coalesce(rc.service_profile, ''), coalesce(rc.ip_address, ''),
 		       coalesce(rc.phone, ''),
 		       o.pon_index, o.onu_index, o.rx_power::float8, o.tx_power::float8,
@@ -386,7 +388,7 @@ func (q *PGQuerier) Customers(ctx context.Context) ([]CustomerDetail, error) {
 		var custID, phone string
 		var lastUp *time.Time
 		if err := rows.Scan(&d.Name, &d.Online, &d.BillingStatus, &isolirRouter,
-			&d.Address, &d.ODP, &d.UpdatedAt, &custID, &d.Package,
+			&d.Address, &d.ODP, &d.UpdatedAt, &custID, &d.PPPoEUsername, &d.Package,
 			&d.IPAddress, &phone, &d.Pon, &d.Onu, &d.RxDbm, &d.TxDbm,
 			&d.OnuStatus, &d.OnuCapturedAt, &lastUp); err != nil {
 			return nil, err
@@ -398,6 +400,7 @@ func (q *PGQuerier) Customers(ctx context.Context) ([]CustomerDetail, error) {
 		} else {
 			d.Status = "offline"
 		}
+		d.IsolirRouter = isolirRouter
 		d.Isolir = d.BillingStatus == "isolir" || isolirRouter
 		d.PhoneTail = phoneTail(phone)
 		d.Unpaid = []UnpaidInvoice{}

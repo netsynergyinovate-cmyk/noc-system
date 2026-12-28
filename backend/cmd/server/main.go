@@ -27,6 +27,7 @@ import (
 	"noc-isp/backend/internal/collector"
 	"noc-isp/backend/internal/config"
 	"noc-isp/backend/internal/cpe"
+	"noc-isp/backend/internal/cuaca"
 	"noc-isp/backend/internal/customers"
 	"noc-isp/backend/internal/diagnostics"
 	"noc-isp/backend/internal/engine"
@@ -90,6 +91,9 @@ func run() error {
 	// Data jaringan di memori; collector mengisinya pada task berikutnya.
 	manager := state.NewManager()
 	apiOptions := httpapi.Options{Logger: logger, Version: version, AllowedOrigins: cfg.AllowedOrigins}
+	// Cuaca header dashboard (backend Go penuh): BMKG Tunggal Jaya +
+	// frame radar real, tanpa database.
+	apiOptions.Cuaca = cuaca.NewService(logger)
 	// notify memberi tahu hub bila status pelanggan berubah; tanpa hub (WebSocket
 	// mati) perubahan tetap tersimpan di state.
 	notify := func(state.Change) {}

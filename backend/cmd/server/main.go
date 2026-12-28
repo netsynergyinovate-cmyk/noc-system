@@ -39,6 +39,7 @@ import (
 	"noc-isp/backend/internal/optical"
 	"noc-isp/backend/internal/routerproxy"
 	"noc-isp/backend/internal/scanner"
+	"noc-isp/backend/internal/sla"
 	"noc-isp/backend/internal/state"
 	"noc-isp/backend/internal/store"
 	"noc-isp/backend/internal/telemetry"
@@ -196,6 +197,10 @@ func run() error {
 		opticalStore := optical.NewStore(pool, logger)
 		apiOptions.OpticalHistory = opticalStore
 		go opticalStore.Run(ctx)
+		// SLA & Riwayat Gangguan FTTH tahap 2 (backend Go penuh):
+		// agregat customer_connection_events + alerts existing,
+		// isolir dipisah, cache 5 menit, tanpa collector baru.
+		apiOptions.Sla = sla.NewStore(pool, logger)
 		netflowReader := netflow.NewReader(pool)
 		apiOptions.NetflowQuery = netflowReader
 		go netflowReader.Warm(ctx)

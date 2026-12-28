@@ -137,6 +137,10 @@ type Options struct {
 	// terdaftar.
 	OpticalHistory OpticalHistorySource
 
+	// Sla melayani GET /api/v1/sla (SLA & Riwayat Gangguan FTTH
+	// tahap 2, backend Go penuh). Kosong = rute tidak terdaftar.
+	Sla SlaSource
+
 	// Netflow melayani GET /api/v1/netflow/status dan /healthz/netflow bila diisi.
 	Netflow NetflowStatusSource
 	// NetflowQuery melayani agregasi dan data sesi NetFlow dari database bila diisi.
@@ -929,6 +933,9 @@ func NewHandler(opts Options) http.Handler {
 		}
 		if opts.OpticalHistory != nil {
 			opticalHistoryAPI{source: opts.OpticalHistory}.register(api)
+		}
+		if opts.Sla != nil {
+			slaAPI{source: opts.Sla}.register(api)
 		}
 		if opts.NetflowQuery != nil {
 			api.Handle("/api/v1/netflow/summary", readOnly(func(w http.ResponseWriter, r *http.Request) {

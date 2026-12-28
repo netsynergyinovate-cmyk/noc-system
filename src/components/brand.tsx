@@ -1,18 +1,25 @@
+import Image from "next/image";
 import Link from "next/link";
-import { Activity } from "lucide-react";
 
-// Merek NOC ISP: ikon dalam kotak dan nama. Dipakai halaman masuk/daftar dan
-// layout admin. Namanya sudah terbaca dari teksnya, jadi tidak perlu aria-label.
+// Logo resmi NOC SYSTEM (ACC 28 Desember 2026): monogram N-O-C dengan
+// home FTTH di huruf O, pulse monitoring, dan C kabel fiber optic.
+// Dipakai halaman masuk/daftar, sidebar, header, dan layout admin.
+// Tanpa kotak latar: aset PNG transparan varian ORI hijau.
 export function Brand({ href = "/" }: { href?: string }) {
   return (
     <Link
       href={href}
-      className="inline-flex items-center gap-2.5 rounded-lg py-1 font-semibold tracking-tight text-foreground transition-opacity hover:opacity-85 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring"
+      aria-label="NOC SYSTEM"
+      className="inline-flex items-center rounded-lg py-0.5 transition-opacity hover:opacity-85 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring"
     >
-      <span className="flex size-7 items-center justify-center rounded-lg bg-primary/10 text-primary border border-primary/20">
-        <Activity className="size-3.5 stroke-[2.2]" aria-hidden="true" />
-      </span>
-      <span className="text-sm font-bold tracking-tight">NOC ISP</span>
+      <Image
+        src="/brand/noc-system-ori.png"
+        alt="NOC SYSTEM"
+        width={500}
+        height={281}
+        priority
+        className="h-14 w-auto"
+      />
     </Link>
   );
 }
